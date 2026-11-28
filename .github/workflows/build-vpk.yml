@@ -21,8 +21,27 @@ jobs:
         run: |
           voice=OFF
           if [ "$VARIANT" = voice-experimental ]; then voice=ON; fi
-          docker run --rm -v "$PWD:/workspace" -w /workspace vitasdk/vitasdk:2026.08 \
-            bash -ec 'bash scripts/build_tls.sh && bash scripts/build_dave.sh && cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE="$VITASDK/share/vita.toolchain.cmake" -DVOICE_JOIN_ENABLE="$1" -DVOICE_DAVE_ENABLE="$1" && cmake --build build --target vitadiscord -j2 && arm-vita-eabi-readelf -r build/vitadiscord > build/relocations.txt && cmake --build build -j2' bash "$voice"
+          docker run --rm -v "$PWD:/workspace" -w /workspace vitasdk/vitasdk:2026.08 bash -ec '
+            # Upstream VitaSDK PR #298 fixes BASE_PREL/GOT relocation handling.
+            # Pin source rather than ignoring unsupported relocations.
+            if command -v apt-get >/dev/null; then
+              apt-get update -qq
+              apt-get install -y -qq build-essential libelf-dev libzip-dev zlib1g-dev libyaml-dev
+            elif command -v apk >/dev/null; then
+              apk add --no-cache build-base elfutils-dev libzip-dev zlib-dev yaml-dev
+            fi
+            git init -q /tmp/vita-toolchain
+            git -C /tmp/vita-toolchain fetch --depth 1 https://github.com/vitasdk/vita-toolchain.git fccf894c28651221d79de87b213f4cdc8f1e9104
+            git -C /tmp/vita-toolchain checkout --detach FETCH_HEAD
+            CC=cc CXX=c++ cmake -S /tmp/vita-toolchain -B /tmp/vita-toolchain/build -DCMAKE_BUILD_TYPE=Release
+            cmake --build /tmp/vita-toolchain/build --target vita-elf-create -j2
+            converter=/tmp/vita-toolchain/build/src/vita-elf-create
+            test -x "$converter"
+            cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE="$VITASDK/share/vita.toolchain.cmake" -DVITA_ELF_CREATE="$converter" -DVOICE_JOIN_ENABLE="$1" -DVOICE_DAVE_ENABLE="$1"
+            cmake --build build --target vitadiscord -j2
+            arm-vita-eabi-readelf -r build/vitadiscord > build/relocations.txt
+            cmake --build build -j2
+          ' bash "$voice"
           test -s build/vitadiscord.vpk
           cp build/vitadiscord.vpk "VitaDiscord-${VARIANT}.vpk"
           sha256sum "VitaDiscord-${VARIANT}.vpk" > "VitaDiscord-${VARIANT}.sha256"
