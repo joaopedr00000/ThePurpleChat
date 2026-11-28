@@ -165,6 +165,9 @@ static int rx_worker(SceSize sz, void *p)
 static SceUID       s_tx_thread = -1;
 static int          s_mic = -1;
 static OpusEncoder *s_enc;
+static int s_muted = 1;  // explicit unmute required; default to privacy
+void voice_audio_set_muted(int muted) { __atomic_store_n(&s_muted, !!muted, __ATOMIC_RELAXED); }
+int voice_audio_muted(void) { return __atomic_load_n(&s_muted, __ATOMIC_RELAXED); }
 
 static void tx_send(const uint8_t *payload, int len, uint16_t *seq, uint32_t *ts, uint32_t *ctr)
 {
@@ -210,6 +213,11 @@ static int tx_worker(SceSize sz, void *p)
     while (s_run) {
         if (s_mic < 0 || !s_enc) { sceKernelDelayThread(20 * 1000); continue; }
         if (sceAudioInInput(s_mic, in16) < 0) { sceKernelDelayThread(10 * 1000); continue; }
+        if (voice_audio_muted()) {
+            accn = 0;
+            if (speaking) { tx_silence(&seq, &ts, &ctr); speaking = quiet = 0; if (s_on_speaking) s_on_speaking(0); }
+            continue;
+        }
         for (int i = 0; i < VA_MIC_GRAIN && accn + 3 <= (int)(sizeof(acc)/sizeof(acc[0])); i++) {
             int a = in16[i], b = (i + 1 < VA_MIC_GRAIN) ? in16[i + 1] : in16[i];
             acc[accn++] = (int16_t)a;  // 16k -> 48k linear
@@ -224,7 +232,7 @@ static int tx_worker(SceSize sz, void *p)
                 if (!speaking) { speaking = 1; quiet = 0; if (s_on_speaking) s_on_speaking(1); }
                 quiet = active ? 0 : quiet + 1;
                 int n = opus_encode(s_enc, acc, VA_FRAME_SAMPLES, opus, sizeof opus);
-                if (n > 0) tx_send(opus, n, &seq, &ts, &ctr);
+                if (n > 0 && !voice_audio_muted()) tx_send(opus, n, &seq, &ts, &ctr);
             } else if (speaking) {  // trailing quiet -> stop
                 tx_silence(&seq, &ts, &ctr);
                 speaking = 0; quiet = 0;
@@ -290,6 +298,7 @@ int voice_audio_start(int udp_fd, unsigned ssrc, const unsigned char secret_key[
 
 void voice_audio_stop(void)
 {
+    voice_audio_set_muted(1);
     s_run = 0;
     if (s_tx_thread >= 0) {
         sceKernelWaitThreadEnd(s_tx_thread, NULL, NULL);

@@ -14,6 +14,7 @@
 #include "api/discord.h"
 #include "gateway/gateway.h"
 #include "voice/voice.h"
+#include "voice/voice_audio.h"
 #include "console.h"
 
 #include <stdio.h>
@@ -33,20 +34,27 @@ static long long now_ms(void)
     return (long long)(t.tick / 1000);
 }
 
-#define CL_VERSION "1.00"  // shown in Settings > About
+#define CL_VERSION "1.01 beta"  // shown in Settings > About
 
-#define RAIL_W     72
+#define RAIL_W     64
 #define SIDE_X     RAIL_W
-#define SIDE_W     240
+#define SIDE_W     256
 #define MSG_X_FULL (SIDE_X + SIDE_W)
 #define MEMBER_W   170
-#define TOPBAR_H   48
+#define TOPBAR_H   52
+#define NAV_H      48
+#define VOICE_BAR_H 44
+
+static int sidebar_bottom(void)
+{
+    return SCREEN_H - NAV_H - (voice_active() ? VOICE_BAR_H : 0);
+}
 
 static char s_token[128];
 static char s_cacert[256];
 static char s_cur_guild_id[24];  // guild whose channel is open (empty = DM)
 static int  s_member_w;  // member panel width this frame (0 = hidden)
-static bool s_members_collapsed;
+static bool s_members_collapsed = true;
 static int  s_memtoggle_r[4];
 static bool s_channels_collapsed;
 static int  s_chtoggle_r[4];
@@ -379,7 +387,7 @@ static int   s_sel_count;
 // must match the row heights drawn in draw_sidebar
 static int sidebar_rowh(int r, bool home)
 {
-    return s_rows[r].is_cat ? 24 : (home ? 30 : 26);
+    return s_rows[r].is_cat ? 27 : (home ? 46 : 34);
 }
 static int sidebar_row_y(int upto, bool home)
 {
@@ -1951,13 +1959,15 @@ void browser_input(unsigned pressed, unsigned held, int ly)
     // on view entry, open the default item: a guild's #general (or its first
     // channel), or the first DM
     if (s_pending_open && ready && s_sel_count > 0) {
-        int def = 0;
+        int def = -1;
+        for (int i = 0; i < s_sel_count; i++) {
+            if (s_rows[s_selectable[i]].ch->type != CH_VOICE) { def = i; break; }
+        }
         if (!home) {
             for (int i = 0; i < s_sel_count; i++)
-                if (strcmp(s_rows[s_selectable[i]].ch->name, "general") == 0) { def = i; break; }
+                if (s_rows[s_selectable[i]].ch->type != CH_VOICE && strcmp(s_rows[s_selectable[i]].ch->name, "general") == 0) { def = i; break; }
         }
-        s_chan_sel = def;
-        open_channel(selected_channel());
+        if (def >= 0) { s_chan_sel = def; open_channel(selected_channel()); }
         s_pending_open = false;
     }
 
@@ -2009,7 +2019,7 @@ void browser_input(unsigned pressed, unsigned held, int ly)
     if (s_chan_sel != s_follow_sel) {
         s_follow_sel = s_chan_sel;
         bool home = (s_guild < 0);
-        int top = TOPBAR_H + 8, view_h = (SCREEN_H - 4) - top;
+        int top = TOPBAR_H + 8, view_h = sidebar_bottom() - top;
         int sel_row = (s_chan_sel < s_sel_count) ? s_selectable[s_chan_sel] : 0;
         int sy = sidebar_row_y(sel_row, home);
         int rowh = (sel_row < s_row_count) ? sidebar_rowh(sel_row, home) : 26;
@@ -2506,14 +2516,14 @@ void browser_touch(int x, int y, int dy, bool tap)
             return;
         }
         if (x < RAIL_W) {  // server rail
-            if (y >= SCREEN_H - 52) {  // bottom user area -> Settings
+            if (y >= SCREEN_H - 62) {  // bottom user area -> Settings
                 open_settings();
             } else if (y > 40 - 26 && y < 40 + 26) {  // Home / DMs button
                 if (s_guild != -1) { s_guild = -1; s_chan_sel = 0;
                                      s_side_scroll = 0; s_pending_open = true; }
             } else if (s_addsrv_y0 >= 0 && y >= s_addsrv_y0 && y < s_addsrv_y1) {
                 s_addserver_open = 1;  // "+" -> Add-a-Server modal
-            } else {
+            } else if (y >= 74) {
                 int gc = 0; store_lock(); store_guilds(&gc); store_unlock();
                 for (int slot = 0; slot < gc; slot++) {
                     int cy = RAIL_G0 + slot * RAIL_PITCH - s_rail_scroll;
@@ -2526,6 +2536,19 @@ void browser_touch(int x, int y, int dy, bool tap)
                 }
             }
         } else if (x < g_msg_x) {  // channel / DM list
+            if (y >= SCREEN_H - NAV_H) {
+                int tab = (x - SIDE_X) * 3 / SIDE_W;
+                if (tab == 0) {
+                    if (s_guild != -1) { s_guild = -1; s_chan_sel = 0; s_side_scroll = 0; s_pending_open = true; }
+                } else if (tab == 1) open_friends();
+                else open_settings();
+                return;
+            }
+            if (voice_active() && y >= sidebar_bottom()) {
+                if (x >= SIDE_X + SIDE_W - 50) voice_leave();
+                else if (x >= SIDE_X + SIDE_W - 102) voice_audio_set_muted(!voice_audio_muted());
+                return;
+            }
             // Home header "Friends" button.
             if (home && s_friends_btn[2] &&
                 x >= s_friends_btn[0] && x < s_friends_btn[0] + s_friends_btn[2] &&
@@ -2545,7 +2568,7 @@ void browser_touch(int x, int y, int dy, bool tap)
             int ry = TOPBAR_H + 8 - s_side_scroll;  // pixel scroll
             for (int r = 0; r < s_row_count; r++) {
                 int rowh = sidebar_rowh(r, home);
-                if (y >= TOPBAR_H && y >= ry && y < ry + rowh) {
+                if (y >= TOPBAR_H && y < sidebar_bottom() && y >= ry && y < ry + rowh) {
                     if (s_rows[r].is_cat) toggle_cat(s_rows[r].ch->id);
                     else for (int j = 0; j < s_sel_count; j++)
                         if (s_selectable[j] == r) {
@@ -2609,7 +2632,7 @@ static void draw_rail(guild *gs, int gcount)
     for (int slot = 0; slot < s_rail_order_n; slot++) {
         int gi = s_rail_order[slot];
         int cy = RAIL_G0 + slot * RAIL_PITCH - s_rail_scroll;
-        if (cy < hy + 30 || cy > SCREEN_H + 30) continue;  // off-rail: skip
+        if (cy < hy + 30 || cy > SCREEN_H - 40) continue;  // off-rail: skip
         unsigned bg = (gi == s_guild) ? COL_BLURPLE : COL_ELEVATED;
 
         // Roll up unread / mention state from this guild's channels.
@@ -2682,7 +2705,7 @@ static void draw_sidebar(guild *g, bool home)
     ui_rect(SIDE_X, 0, SIDE_W, SCREEN_H, COL_SIDEBAR);
 
     int top = TOPBAR_H + 8;
-    int bot = SCREEN_H - 4;
+    int bot = sidebar_bottom();
     int total = sidebar_total_h(home);
     s_side_max = total > (bot - top) ? total - (bot - top) : 0;
     if (s_side_scroll > s_side_max) s_side_scroll = s_side_max;
@@ -2692,7 +2715,7 @@ static void draw_sidebar(guild *g, bool home)
     for (int r = 0; r < s_row_count; r++) {
         row_t *row = &s_rows[r];
         int rowh = sidebar_rowh(r, home);
-        if (y + rowh <= TOPBAR_H || y >= SCREEN_H) { y += rowh; continue; }  // offscreen
+        if (y + rowh <= TOPBAR_H || y >= bot) { y += rowh; continue; }  // offscreen
         if (row->is_cat) {
             char up[80]; int k = 0;
             for (const char *p = row->ch->name; *p && k < 79; p++, k++)
@@ -2707,7 +2730,8 @@ static void draw_sidebar(guild *g, bool home)
             bool sel = (s_chan_sel < s_sel_count && s_selectable[s_chan_sel] == r);
             bool unread = row->ch->unread;
             int  mentions = row->ch->mentions;
-            if (sel) ui_rounded_rect(SIDE_X + 6, y - 2, SIDE_W - 12, rowh - 2, 6, COL_SELECTED);
+            if (sel) ui_rounded_rect(SIDE_X + 7, y + 1, SIDE_W - 14, rowh - 3, 10, COL_SELECTED);
+            int text_y = y + (rowh - FS_CHANNEL) / 2 - 2;
             // unread pill on the far left
             if (unread && !sel)
                 ui_rounded_rect(SIDE_X + 2, y + rowh / 2 - 5, 4, 8, 2, COL_WHITE);
@@ -2723,30 +2747,31 @@ static void draw_sidebar(guild *g, bool home)
                     snprintf(durl, sizeof(durl),
                              "https://cdn.discordapp.com/avatars/%s/%s.png?size=64",
                              row->ch->recipient_id, row->ch->avatar);
-                draw_avatar(SIDE_X + 22, y + 11, 12, durl, row->ch->name, COL_BLURPLE);
-                if (unread) ui_text_bold_clip(SIDE_X + 42, y, FS_CHANNEL, col, row->ch->name, SIDE_W - 78);
-                else        ui_text_clip(SIDE_X + 42, y, FS_CHANNEL, col, row->ch->name, SIDE_W - 78);
+                draw_avatar(SIDE_X + 27, y + rowh / 2, 17, durl, row->ch->name, COL_BLURPLE);
+                if (sel) ui_rounded_rect(SIDE_X + 2, y + 7, 3, rowh - 14, 1, COL_BLURPLE);
+                if (unread) ui_text_bold_clip(SIDE_X + 53, text_y, FS_CHANNEL, col, row->ch->name, SIDE_W - 88);
+                else        ui_text_clip(SIDE_X + 53, text_y, FS_CHANNEL, col, row->ch->name, SIDE_W - 88);
             } else if (ch_is_thread(row->ch->type)) {
                 // Thread: indented under its parent with a branch connector.
                 int tx = SIDE_X + 34;
                 ui_rect(SIDE_X + 22, y - 2, 2, rowh / 2, COL_DIVIDER);  // stub
                 ui_rect(SIDE_X + 22, y + rowh / 2 - 3, 9, 2, COL_DIVIDER);  // hook
-                if (unread) ui_text_bold_clip(tx, y, FS_CHANNEL, col, row->ch->name, SIDE_W - 52);
-                else        ui_text_clip(tx, y, FS_CHANNEL, col, row->ch->name, SIDE_W - 52);
+                if (unread) ui_text_bold_clip(tx, text_y, FS_CHANNEL, col, row->ch->name, SIDE_W - 52);
+                else        ui_text_clip(tx, text_y, FS_CHANNEL, col, row->ch->name, SIDE_W - 52);
             } else {
                 int ty = row->ch->type;
                 const char *pfx = (ty == CH_FORUM)    ? "\xF0\x9F\x93\x8B"  // forum
                                 : (ty == CH_VOICE)    ? "\xF0\x9F\x94\x8A"  // speaker
                                 : (ty == CH_ANNOUNCE) ? "\xF0\x9F\x93\xA2"  // megaphone
                                 : "#";
-                // Voice channels render muted (joining is gated off; see voice.h).
-                unsigned ccol = (ty == CH_VOICE) ? COL_TEXT_MUTED : col;
+                // Experimental voice remains opt-in at build time.
+                unsigned ccol = (ty == CH_VOICE && !VOICE_JOIN_ENABLE) ? COL_TEXT_MUTED : col;
                 if (unread && ty != CH_VOICE) {
-                    ui_text_bold(SIDE_X + 16, y, FS_CHANNEL, ccol, pfx);
-                    ui_text_bold_clip(SIDE_X + 30, y, FS_CHANNEL, ccol, row->ch->name, SIDE_W - 66);
+                    ui_text_bold(SIDE_X + 16, text_y, FS_CHANNEL, ccol, pfx);
+                    ui_text_bold_clip(SIDE_X + 36, text_y, FS_CHANNEL, ccol, row->ch->name, SIDE_W - 66);
                 } else {
-                    ui_text(SIDE_X + 16, y, FS_CHANNEL, ccol, pfx);
-                    ui_text_clip(SIDE_X + 30, y, FS_CHANNEL, ccol, row->ch->name, SIDE_W - 66);
+                    ui_text(SIDE_X + 16, text_y, FS_CHANNEL, ccol, pfx);
+                    ui_text_clip(SIDE_X + 36, text_y, FS_CHANNEL, ccol, row->ch->name, SIDE_W - 66);
                 }
             }
             // red mention badge on the right
@@ -2816,6 +2841,36 @@ static void draw_sidebar(guild *g, bool home)
     if (home && s_sel_count == 0)
         ui_text(SIDE_X + 14, TOPBAR_H + 14, FS_SMALL, COL_TEXT_MUTED,
                 "No conversations yet.");
+
+    // Mobile-style bottom navigation; the list is clipped above this strip.
+    int nav_y = SCREEN_H - NAV_H;
+    ui_rect(SIDE_X, sidebar_bottom(), SIDE_W, SCREEN_H - sidebar_bottom(), COL_GUILDBAR);
+    if (voice_active()) {
+        int vy = sidebar_bottom();
+        ui_rect(SIDE_X, vy, SIDE_W, VOICE_BAR_H, COL_ELEVATED);
+        ui_text_bold_clip(SIDE_X + 10, vy + 3, FS_SMALL,
+                          voice_connected() ? COL_GREEN : COL_TEXT_BRIGHT,
+                          voice_connected() ? "Voice connected" : "Connecting voice", SIDE_W - 112);
+        ui_text_clip(SIDE_X + 10, vy + 22, FS_TINY, COL_TEXT_MUTED,
+                     voice_status(), SIDE_W - 112);
+        ui_rounded_rect(SIDE_X + SIDE_W - 100, vy + 6, 46, 32, 10, COL_SELECTED);
+        ui_text(SIDE_X + SIDE_W - 95, vy + 15, FS_TINY, COL_TEXT_BRIGHT,
+                voice_audio_muted() ? "Unmute" : "Mute");
+        ui_rounded_rect(SIDE_X + SIDE_W - 48, vy + 6, 42, 32, 10, COL_RED);
+        ui_text(SIDE_X + SIDE_W - 41, vy + 15, FS_TINY, COL_WHITE, "Leave");
+    }
+    ui_rect(SIDE_X, nav_y, SIDE_W, 1, COL_DIVIDER);
+    const char *labels[] = { "Messages", "Friends", "You" };
+    const char *icons[] = { "@", "+", "o" };
+    for (int i = 0; i < 3; i++) {
+        int left = SIDE_X + i * SIDE_W / 3;
+        int right = SIDE_X + (i + 1) * SIDE_W / 3;
+        int center = (left + right) / 2;
+        unsigned col = i == 0 && home ? COL_BLURPLE : COL_TEXT_MUTED;
+        if (i == 0 && home) ui_rounded_rect(left + 6, nav_y + 4, right-left-12, 39, 12, COL_ELEVATED);
+        ui_text_bold(center - ui_text_bold_w(FS_HEADER, icons[i]) / 2, nav_y + 3, FS_HEADER, col, icons[i]);
+        ui_text_bold(center - ui_text_bold_w(FS_TINY, labels[i]) / 2, nav_y + 26, FS_TINY, col, labels[i]);
+    }
 }
 
 // Cache of shaped (circle/squircle) RGBA icon textures: mask each source into an
@@ -3536,6 +3591,8 @@ static void draw_topbar(const channel *cc, int msg_w)
     ui_rect(g_msg_x, TOPBAR_H, msg_w, 1, COL_GUILDBAR);
     const channel *c = s_have_open ? &s_open_ch : cc;  // the actual open view
     s_back_r[2] = 0;
+    s_chtoggle_r[2] = s_memtoggle_r[2] = 0;
+    s_pin_btn_x0 = s_pin_btn_x1 = s_search_btn_x0 = s_search_btn_x1 = s_thr_btn_x0 = s_thr_btn_x1 = -1;
     if (c && c->name[0]) {
         // Right-side header buttons, laid out right-to-left.
         int rx = g_msg_x + msg_w;
@@ -3611,8 +3668,9 @@ static void draw_topbar(const channel *cc, int msg_w)
             }
         }
     } else {
-        ui_text(g_msg_x + 16, 14, FS_HEADER, COL_TEXT_MUTED, "Select a channel");
-        s_pin_btn_x0 = s_pin_btn_x1 = -1;
+        ui_text_bold(g_msg_x + 8, 14, FS_HEADER, COL_TEXT_MUTED, s_channels_collapsed ? ">" : "<");
+        s_chtoggle_r[0] = g_msg_x; s_chtoggle_r[1] = 0; s_chtoggle_r[2] = 26; s_chtoggle_r[3] = TOPBAR_H;
+        ui_text(g_msg_x + 36, 14, FS_HEADER, COL_TEXT_MUTED, "Select a channel");
     }
 }
 
@@ -3707,11 +3765,12 @@ static void draw_messages(void)
     static bool     s_udiv[MAX_MESSAGES];  // the NEW/unread divider precedes message i
     static unsigned s_bh_rev = 0xFFFFFFFFu;
     static int      s_bh_tw = -1;
+    static int      s_bh_compact = -1;
     static int      s_bh_fs = -1;   // font size baked into the cached heights
     unsigned rev = store_msg_rev();
-    bool changed = (rev != s_bh_rev) || (tw != s_bh_tw) || (FS_BODY != s_bh_fs);
+    bool changed = (rev != s_bh_rev) || (tw != s_bh_tw) || (FS_BODY != s_bh_fs) || (compact != s_bh_compact);
     if (changed) {
-        s_bh_tw = tw; s_bh_fs = FS_BODY;
+        s_bh_tw = tw; s_bh_fs = FS_BODY; s_bh_compact = compact;
         const char *pa = "";
         for (int i = 0; i < mc; i++) {
             bool blk = store_is_blocked(msgs[i].author_id);
@@ -4016,8 +4075,8 @@ static void draw_messages(void)
 
     // Compose bar (Discord-style). Pressing Triangle opens the keyboard to send. A
     // "+" button on the left opens the photo library to attach an image.
-    int cb_y = SCREEN_H - 44, cb_h = 34;
-    ui_rounded_rect(g_msg_x + 12, cb_y, msg_w - 24, cb_h, 8, COL_ELEVATED);
+    int cb_y = SCREEN_H - 46, cb_h = 40;
+    ui_rounded_rect(g_msg_x + 12, cb_y, msg_w - 24, cb_h, 20, COL_ELEVATED);
     // attach "+" and mention "@" buttons
     int ab_cx = g_msg_x + 30, ab_cy = cb_y + cb_h / 2;
     vita2d_draw_fill_circle(ab_cx, ab_cy, 11, COL_SELECTED);
@@ -4029,18 +4088,12 @@ static void draw_messages(void)
         bool dm = (c->type == CH_DM || c->type == CH_GROUP_DM);
         char ph[128];
         snprintf(ph, sizeof(ph), "Message %s%s", dm ? "" : "#", c->name);
-        ui_text(g_msg_x + 76, cb_y + 8, FS_BODY, COL_TEXT_MUTED, ph);
+        ui_text_clip(g_msg_x + 76, cb_y + 10, FS_BODY, COL_TEXT_MUTED, ph, msg_w - 128);
     }
-    if (s_uploading)
-        ui_text(msg_right - 150, cb_y + 10, FS_SMALL, COL_TEXT_LINK, "Uploading image...");
-    else {
-        // "tap or [triangle] to type" -- real PS button glyph from psexchar.pvf,
-        // drawn inline (falls back to [/\] text if the system font is missing).
-        int hy = cb_y + 10, hx = msg_right - 150;
-        hx += ui_text(hx, hy, FS_SMALL, COL_TEXT_MUTED, "tap or ");
-        hx += ui_pad_glyph(hx, hy, FS_SMALL, COL_TEXT_MUTED, UI_PAD_TRIANGLE, "[/\\]");
-        ui_text(hx, hy, FS_SMALL, COL_TEXT_MUTED, " to type");
-    }
+    int scx = msg_right - 32, scy = cb_y + cb_h / 2;
+    vita2d_draw_fill_circle(scx, scy, 15, COL_BLURPLE);
+    ui_text_bold(scx - 6, scy - 12, FS_BODY, COL_WHITE, s_uploading ? "..." : ">");
+
 }
 
 // The message action menu / emoji picker popup. Also records its rect so touch
@@ -4453,7 +4506,7 @@ static void draw_settings(void)
     y += 12;
     ui_text(cx + 20, y, FS_TINY, COL_TEXT_MUTED, "ABOUT");
     y += 18;
-    ui_text_bold(cx + 20, y, FS_SMALL, COL_TEXT_BRIGHT, "Cordless " CL_VERSION);
+    ui_text_bold(cx + 20, y, FS_SMALL, COL_TEXT_BRIGHT, "VitaDiscord " CL_VERSION);
     y += 18;
     ui_text(cx + 20, y, FS_TINY, COL_TEXT_MUTED, "Log: ux0:data/cordless/log.txt");
     y += 16;

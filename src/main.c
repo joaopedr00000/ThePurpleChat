@@ -208,8 +208,8 @@ static const char *ra_status(ra_state st)
 static void draw_loading(const char *msg, int frame)
 {
     int cx = SCREEN_W / 2, cy = SCREEN_H / 2 - 10;
-    int tw = ui_text_bold_w(FS_TITLE, "Cordless");
-    ui_text_bold(cx - tw / 2, cy - 66, FS_TITLE, COL_TEXT_BRIGHT, "Cordless");
+    int tw = ui_text_bold_w(FS_TITLE, "VitaDiscord");
+    ui_text_bold(cx - tw / 2, cy - 66, FS_TITLE, COL_TEXT_BRIGHT, "VitaDiscord");
     // spinner: 8 dots on a circle, brightness trailing a rotating head
     static const int ox[8] = { 18, 13, 0, -13, -18, -13, 0, 13 };
     static const int oy[8] = { 0, 13, 18, 13, 0, -13, -18, -13 };
@@ -236,7 +236,7 @@ static void draw_qr(void)
                 g_msg[0] ? g_msg : "Preparing QR code...");
     }
 
-    ui_text_bold(470, 96, FS_TITLE, COL_TEXT_BRIGHT, "Log in to Cordless");
+    ui_text_bold(470, 96, FS_TITLE, COL_TEXT_BRIGHT, "Log in to VitaDiscord");
 
     // Saved accounts (accounts.bin): tap one to log in; shown instead of the scan steps.
     s_qr_nacct = accounts_load(s_qr_accts, ACCOUNTS_MAX);
@@ -322,7 +322,7 @@ int main(void)
     if (!ui_init(freg, fsemi, fatlas)) console_logf("ui_init: font load FAILED");
     settings_load();  // load settings + apply theme/font before first draw
 
-    console_dbgf("Cordless booting...");
+    console_dbgf("VitaDiscord booting...");
     // Bring up sceNet + net_lock before imagecache_init spawns its TLS worker.
     // ST_BOOT polls net_is_connected() while Wi-Fi associates.
     int net_mod_ok = (net_init() == 0);

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build Cordless.
+# Build VitaDiscord.
 # Mirror sources to a space-free workspace, build there, copy the vpk back.
 set -euo pipefail
 
@@ -12,7 +12,7 @@ if [[ ! -f "$VITASDK/share/vita.toolchain.cmake" ]]; then
 fi
 
 SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-WORK="$HOME/.cache/cordless_build"
+WORK="$HOME/.cache/vitadiscord_build"
 JOBS="$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)"
 
 echo ">> Mirroring sources to $WORK"
@@ -25,17 +25,17 @@ echo ">> Configuring ${CMAKE_EXTRA:-}"
 # Reset feature options each build with -U.
 cmake -S "$WORK" -B "$WORK/build" \
   -DCMAKE_TOOLCHAIN_FILE="$VITASDK/share/vita.toolchain.cmake" \
-  -UCORDLESS_AUTOEXIT -UCORDLESS_INSECURE_TLS \
+  -UCORDLESS_AUTOEXIT -UCORDLESS_INSECURE_TLS -UVOICE_JOIN_ENABLE -UVOICE_DAVE_ENABLE \
   ${CMAKE_EXTRA:-} \
   >/dev/null
 
 echo ">> Building (-j$JOBS)"
 cmake --build "$WORK/build" -j"$JOBS"
 
-VPK="$WORK/build/cordless.vpk"
+VPK="$WORK/build/vitadiscord.vpk"
 if [[ -f "$VPK" ]]; then
-  cp "$VPK" "$SRC_DIR/cordless.vpk"
-  echo ">> OK: $SRC_DIR/cordless.vpk ($(du -h "$VPK" | cut -f1))"
+  cp "$VPK" "$SRC_DIR/vitadiscord.vpk"
+  echo ">> OK: $SRC_DIR/vitadiscord.vpk ($(du -h "$VPK" | cut -f1))"
 else
   echo ">> BUILD FAILED: no vpk produced" >&2
   exit 1

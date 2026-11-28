@@ -1,4 +1,6 @@
-# Cordless
+# VitaDiscord
+
+Experimental native fork of [Cordless](https://github.com/Brendonm17/Cordless) by Brendonm17, with a landscape mobile-inspired UI. This first beta keeps the upstream MIT license and reimplements its UI using vita2d; Fluxer is a design reference, not a linked runtime or copied code.
 
 A native homebrew Discord client for the PlayStation Vita. It talks straight to
 Discord's REST API and gateway over TLS, with no bridge server and nothing
@@ -22,13 +24,23 @@ Voice (sound) channels are still in progress and untested. The code is there but
 stays off behind `VOICE_JOIN_ENABLE`, since non-stage voice now needs Discord's
 DAVE end-to-end encryption, and none of it has been exercised on hardware yet.
 
+## Beta 1 changes
+
+- Touch-friendly DM and channel rows; mobile navigation for Messages, Friends and You.
+- Member panel starts hidden; L/R and header buttons toggle side panels.
+- Dark palette, rounded composer, clipped placeholders and refreshed hit areas.
+- Experimental voice controls (status, mute, leave), muted by default. Build flags now reach the C/C++ compiler; voice remains disabled in the normal build pending hardware tests.
+- Fix message layout invalidation when density changes and prevent automatic voice joins.
+
+This beta deliberately retains the upstream title ID and data directory for compatibility: it replaces the installed Cordless app and uses its local settings. Back up data before testing. Video calls and Go Live are not implemented. No hardware verification yet.
+
 ## Build
 
 ```bash
 bash scripts/build.sh
 ```
 
-That drops a `cordless.vpk` in the repo root. You'll need
+That drops a `vitadiscord.vpk` in the repo root. You'll need
 [VitaSDK](https://vitasdk.org/) in WSL at `/usr/local/vitasdk`. mbedTLS and mlspp
 come pre-vendored under `third_party/`, so you only rebuild them with
 `scripts/build_tls.sh` or `scripts/build_dave.sh` if you actually change them.
@@ -40,7 +52,7 @@ number Cordless advertises, and `-DVOICE_JOIN_ENABLE=1` together with
 
 ## Install and run
 
-Install `cordless.vpk` in VitaShell on a Vita running HENkaku (firmware 3.60 to
+Install `vitadiscord.vpk` in VitaShell on a Vita running HENkaku (firmware 3.60 to
 3.74). Launch it and sign in with a token or a QR code; both are covered in
 [docs/login.md](docs/login.md). Logs land at `ux0:data/cordless/log.txt`.
 

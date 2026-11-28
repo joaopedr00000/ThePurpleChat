@@ -10,13 +10,13 @@ if(NOT DEFINED CMAKE_TOOLCHAIN_FILE)
   endif()
 endif()
 
-project(cordless C CXX)
+project(vitadiscord C CXX)
 include("${VITASDK}/share/vita.cmake" REQUIRED)
 
 ## App identity ---------------------------------------------------------------
-set(VITA_APP_NAME  "Cordless")
+set(VITA_APP_NAME  "VitaDiscord")
 set(VITA_TITLEID   "CRDL00001")
-set(VITA_VERSION   "01.00")
+set(VITA_VERSION   "01.01")
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_CXX_STANDARD 17)
@@ -93,6 +93,18 @@ endif()
 # Refresh with scripts/refresh_build_number.sh, then pass -DCLIENT_BUILD_NUMBER=NNN.
 if(DEFINED CLIENT_BUILD_NUMBER)
   target_compile_definitions(${PROJECT_NAME} PRIVATE CLIENT_BUILD_NUMBER=${CLIENT_BUILD_NUMBER})
+endif()
+
+option(VOICE_JOIN_ENABLE "Experimental voice channel join (untested)" OFF)
+option(VOICE_DAVE_ENABLE "Experimental DAVE voice encryption (untested)" OFF)
+if(VOICE_JOIN_ENABLE AND NOT VOICE_DAVE_ENABLE)
+  message(FATAL_ERROR "Voice testing requires VOICE_DAVE_ENABLE=ON")
+endif()
+if(VOICE_JOIN_ENABLE)
+  target_compile_definitions(${PROJECT_NAME} PRIVATE VOICE_JOIN_ENABLE=1)
+endif()
+if(VOICE_DAVE_ENABLE)
+  target_compile_definitions(${PROJECT_NAME} PRIVATE VOICE_DAVE_ENABLE=1)
 endif()
 
 ## Link libraries.
