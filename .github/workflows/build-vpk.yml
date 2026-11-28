@@ -1,0 +1,35 @@
+name: Build VitaDiscord VPK
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [standard, voice-experimental]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build with official VitaSDK image
+        env:
+          VARIANT: ${{ matrix.variant }}
+        run: |
+          voice=OFF
+          if [ "$VARIANT" = voice-experimental ]; then voice=ON; fi
+          docker run --rm -v "$PWD:/workspace" -w /workspace vitasdk/vitasdk:2026.08 \
+            sh -ec 'cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE="$VITASDK/share/vita.toolchain.cmake" -DVOICE_JOIN_ENABLE="$1" -DVOICE_DAVE_ENABLE="$1" && cmake --build build -j2' sh "$voice"
+          test -s build/vitadiscord.vpk
+          cp build/vitadiscord.vpk "VitaDiscord-${VARIANT}.vpk"
+          sha256sum "VitaDiscord-${VARIANT}.vpk" > "VitaDiscord-${VARIANT}.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VitaDiscord-${{ matrix.variant }}
+          path: |
+            VitaDiscord-${{ matrix.variant }}.vpk
+            VitaDiscord-${{ matrix.variant }}.sha256
+          if-no-files-found: error
