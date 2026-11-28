@@ -24,6 +24,14 @@ Voice (sound) channels are still in progress and untested. The code is there but
 stays off behind `VOICE_JOIN_ENABLE`, since non-stage voice now needs Discord's
 DAVE end-to-end encryption, and none of it has been exercised on hardware yet.
 
+## Beta 2 changes
+
+- Inline IME now handles bounded UTF-8 to UTF-16 conversion, including emoji, with native CommonDialog fallback on open/update failure.
+- Voice builds require crypto self-tests to pass, drop non-Opus packets and refuse plaintext outgoing speech; voice remains experimental.
+- Build jobs rebuild static dependencies without PIC to investigate unsupported relocation 25.
+- Video calls: receive video + microphone only is the goal; Go Live and video negotiation/decode integration are not implemented yet.
+- See [hardware checklist](docs/test-checklist.md).
+
 ## Beta 1 changes
 
 - Touch-friendly DM and channel rows; mobile navigation for Messages, Friends and You.

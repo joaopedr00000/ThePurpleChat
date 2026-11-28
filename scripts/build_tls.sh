@@ -40,7 +40,8 @@ cmake -B build_vita -G "Unix Makefiles" \
   -DCMAKE_TOOLCHAIN_FILE="$VITASDK/share/vita.toolchain.cmake" \
   -DENABLE_TESTING=OFF -DENABLE_PROGRAMS=OFF \
   -DUSE_SHARED_MBEDTLS_LIBRARY=OFF -DUSE_STATIC_MBEDTLS_LIBRARY=ON \
-  -DCMAKE_BUILD_TYPE=Release
+  -DCMAKE_C_FLAGS="-fno-pic -fno-pie" \
+  -DCMAKE_POSITION_INDEPENDENT_CODE=OFF -DCMAKE_BUILD_TYPE=Release
 cmake --build build_vita -j4
 
 mkdir -p "$DST/lib" "$DST/include"

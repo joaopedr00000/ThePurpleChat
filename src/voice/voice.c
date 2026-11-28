@@ -540,10 +540,11 @@ int voice_join(const char *guild_id, const char *channel_id,
     static int s_crypto_checked;
     if (!s_crypto_checked) {
         s_crypto_checked = 1;
-        voice_audio_selftest();
+        int err = voice_audio_selftest();
 #if VOICE_DAVE_ENABLE
-        dave_selftest();
+        err |= dave_selftest();
 #endif
+        if (err) { s_crypto_checked = 0; console_logf("[voice] selftest failed: %d", err); return -1; }
     }
 
     snprintf(s_guild, sizeof(s_guild), "%s", guild_id);
@@ -557,8 +558,11 @@ int voice_join(const char *guild_id, const char *channel_id,
     gateway_voice_update(guild_id, channel_id);
 
     s_thread = sceKernelCreateThread("cl_voice", worker, 0x40, 0x40000, 0, 0, NULL);
-    if (s_thread < 0) { s_active = 0; s_run = 0; s_status = "Idle"; return -1; }
-    sceKernelStartThread(s_thread, 0, NULL);
+    if (s_thread < 0) { gateway_voice_update(guild_id, ""); s_active = 0; s_run = 0; s_status = "Idle"; return -1; }
+    if (sceKernelStartThread(s_thread, 0, NULL) < 0) {
+        sceKernelDeleteThread(s_thread); s_thread = -1;
+        gateway_voice_update(guild_id, ""); s_active = s_run = 0; s_status = "Start failed"; return -1;
+    }
     console_dbgf("[voice] join #%s", channel_id);
     return 0;
 }

@@ -106,7 +106,7 @@ static int rx_worker(SceSize sz, void *p)
             if (n <= 0) break;
             if (n < 12) continue;
             int ptype = pkt[1] & 0x7F;
-            if (ptype >= 72 && ptype <= 76) continue;  // RTCP, not Opus
+            if (ptype != 120) continue;  // Discord Opus; never feed video/RTCP to decoder
             unsigned ssrc = ((unsigned)pkt[8] << 24) | ((unsigned)pkt[9] << 16) |
                             ((unsigned)pkt[10] << 8) | pkt[11];
             if (ssrc == s_ssrc) continue;  // our own loopback
@@ -136,8 +136,8 @@ static int rx_worker(SceSize sz, void *p)
                                                 dave_plain, sizeof dave_plain, NULL);
                     if (dl <= 0) continue;  // E2EE auth fail: drop
                     opus = dave_plain; olen = dl;
-                }
-            }
+                } else continue; // refuse plaintext in experimental E2EE mode
+            } else continue;
 #endif
             OpusDecoder *d = decoder_for(ssrc);
             if (!d) continue;
@@ -173,21 +173,16 @@ static void tx_send(const uint8_t *payload, int len, uint16_t *seq, uint32_t *ts
 {
     uint8_t hdr[12], pkt[1400];
 #if VOICE_DAVE_ENABLE
-    // Inner E2EE: wrap the Opus payload with the DAVE frame codec at our per-
-    // generation key before transport seal; passthrough until a key is established.
+    // Fail closed: never send speech before a DAVE media key is ready.
     uint8_t wrapped[1400];
-    if (s_dave_hooks && s_dave_hooks->my_key) {
-        uint8_t gen = (uint8_t)(s_tx_nonce >> 24);
-        if (!s_tx_key_ok || s_tx_key_gen != (int)gen) {
-            s_tx_key_ok  = s_dave_hooks->my_key(gen, s_tx_key);
-            s_tx_key_gen = (int)gen;
-        }
-        if (s_tx_key_ok) {
-            int wl = dave_frame_encrypt(s_tx_key, s_tx_nonce, payload, (size_t)len,
-                                        wrapped, sizeof wrapped);
-            if (wl > 0) { payload = wrapped; len = wl; s_tx_nonce++; }
-        }
-    }
+    if (!s_dave_hooks || !s_dave_hooks->my_key) return;
+    uint8_t gen = (uint8_t)(s_tx_nonce >> 24);
+    s_tx_key_ok = s_dave_hooks->my_key(gen, s_tx_key);
+    s_tx_key_gen = (int)gen;
+    if (!s_tx_key_ok || s_tx_nonce == UINT32_MAX) return;
+    int wl = dave_frame_encrypt(s_tx_key, s_tx_nonce, payload, (size_t)len, wrapped, sizeof wrapped);
+    if (wl <= 0) return;
+    payload = wrapped; len = wl; s_tx_nonce++;
 #endif
     voice_rtp_build(hdr, *seq, *ts, s_ssrc);
     int pn = voice_packet_seal(s_mode_id, s_key, hdr, 12, *ctr, payload, (size_t)len, pkt, sizeof pkt);

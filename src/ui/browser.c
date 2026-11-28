@@ -34,7 +34,7 @@ static long long now_ms(void)
     return (long long)(t.tick / 1000);
 }
 
-#define CL_VERSION "1.01 beta"  // shown in Settings > About
+#define CL_VERSION "1.02 beta"  // shown in Settings > About
 
 #define RAIL_W     64
 #define SIDE_X     RAIL_W
@@ -653,7 +653,8 @@ static void open_channel(const channel *c)
     if (c->type == CH_VOICE) {
 #if VOICE_JOIN_ENABLE
         if (voice_active() && strcmp(voice_channel_id(), c->id) == 0) voice_leave();
-        else voice_join(s_cur_guild_id, c->id, s_token, s_cacert);
+        else if (voice_join(s_cur_guild_id, c->id, s_token, s_cacert) < 0)
+            set_toast("Voice join failed. See log.txt.");
 #else
         set_toast("Voice needs Discord's E2EE (DAVE) and is disabled in this build.");
 #endif
@@ -772,6 +773,7 @@ static void compose_with(const char *initial)
     snprintf(s_compose_cid, sizeof(s_compose_cid), "%s", cid);
     snprintf(s_compose_reply, sizeof(s_compose_reply), "%s", s_reply_to);
     if (inlinekbd_open(initial ? initial : "")) s_compose_active = true;
+    else set_toast("Keyboard unavailable. Try again or check log.txt.");
 }
 static void compose_message(void) { compose_with(""); }
 
@@ -792,6 +794,7 @@ void browser_ime_pump(void)
             else
                 code = discord_send_message(s_compose_cid, text, s_token, s_cacert);
             console_dbgf("[ui] send -> %d", code);
+            if (code < 200 || code >= 300) set_toast("Message not sent. Check connection and retry.");
         }
         s_reply_to[0] = '\0';  // consumed the reply target
     }
@@ -1070,7 +1073,7 @@ static void set_toast(const char *msg)
 // dots); GIFs and new images are reported separately via imagecache_*
 bool browser_wants_redraw(void)
 {
-    if (s_compose_active) return true;
+    if (s_compose_active || voice_active()) return true;
     if (s_menu)           return true;
     if (s_toast[0] && now_ms() < s_toast_until) return true;
     bool typing = false;
@@ -1929,7 +1932,10 @@ static void menu_react(int idx)
 void browser_input(unsigned pressed, unsigned held, int ly)
 {
     // compose is modal: ignore app buttons while the inline keyboard is up
-    if (s_compose_active) return;
+    if (s_compose_active) {
+        if (pressed & SCE_CTRL_START) { inlinekbd_close(); s_compose_active = false; }
+        return;
+    }
 
     // first frame after READY: restore the last view per the Open To pref
     if (!s_restored) { s_restored = true; browser_apply_open_pref(); }

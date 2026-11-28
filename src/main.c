@@ -23,6 +23,8 @@
 #include "ui/theme.h"
 #include "ui/qr.h"
 #include "ui/ime.h"
+#include "ui/inlinekbd.h"
+#include "voice/voice.h"
 #include "ui/imagecache.h"
 #include "auth/remoteauth.h"
 #include <psp2/gxm.h>
@@ -349,7 +351,7 @@ int main(void)
         for (int i = 0; i < gc && i < 5; i++)
             console_logf("[test]   %s (%d channels)", gs[i].name, gs[i].channel_count);
         store_unlock();
-        gateway_stop();
+        inlinekbd_close(); voice_leave(); gateway_stop();
     } else {
         console_logf("[test] no stored token; log in first");
     }
@@ -438,7 +440,7 @@ int main(void)
                 // Gateway 4004 (token invalidated): stop gateway, clear saved login, back to QR.
                 if (gateway_auth_failed()) {
                     console_logf("[app] gateway auth failed; clearing saved login");
-                    gateway_stop();
+                    inlinekbd_close(); voice_leave(); gateway_stop();
                     g_app_started = false;
                     store_lock(); store_clear_guilds(); store_unlock();
                     if (g_me.id[0]) accounts_remove(g_me.id);
@@ -451,7 +453,7 @@ int main(void)
                 }
                 // Logout via the Settings -> Log Out button.
                 if (browser_wants_logout()) {
-                    gateway_stop();
+                    inlinekbd_close(); voice_leave(); gateway_stop();
                     g_app_started = false;
                     store_lock(); store_clear_guilds(); store_unlock();
                     if (g_me.id[0]) accounts_remove(g_me.id);  // forget this account
@@ -464,13 +466,13 @@ int main(void)
                 {
                     char swtok[128];
                     if (browser_pending_switch(swtok, sizeof(swtok))) {
-                        gateway_stop();
+                        inlinekbd_close(); voice_leave(); gateway_stop();
                         g_app_started = false;
                         store_lock(); store_clear_guilds(); store_unlock();
                         snprintf(g_token, sizeof(g_token), "%s", swtok);
                         g_state = ST_VALIDATING;
                     } else if (browser_wants_add_account()) {
-                        gateway_stop();
+                        inlinekbd_close(); voice_leave(); gateway_stop();
                         g_app_started = false;
                         store_lock(); store_clear_guilds(); store_unlock();
                         g_token[0] = '\0';
@@ -548,6 +550,7 @@ int main(void)
             default:       draw_loading("Loading\xE2\x80\xA6", frame); break;
         }
         vita2d_end_drawing();
+        inlinekbd_present();
         vita2d_swap_buffers();
 
         // Pump the inline (libime) message keyboard outside the GXM scene,

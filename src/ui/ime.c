@@ -38,6 +38,7 @@ bool ime_get_text(const char *title, const char *initial,
         vita2d_clear_screen();
         inlinekbd_draw(title);
         vita2d_end_drawing();
+        inlinekbd_present();
         vita2d_swap_buffers();
 
         r = inlinekbd_pump();  // sceImeUpdate, outside the GXM scene

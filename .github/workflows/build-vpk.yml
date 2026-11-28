@@ -8,7 +8,7 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
@@ -22,10 +22,16 @@ jobs:
           voice=OFF
           if [ "$VARIANT" = voice-experimental ]; then voice=ON; fi
           docker run --rm -v "$PWD:/workspace" -w /workspace vitasdk/vitasdk:2026.08 \
-            sh -ec 'cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE="$VITASDK/share/vita.toolchain.cmake" -DVOICE_JOIN_ENABLE="$1" -DVOICE_DAVE_ENABLE="$1" && cmake --build build -j2' sh "$voice"
+            bash -ec 'bash scripts/build_tls.sh && bash scripts/build_dave.sh && cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE="$VITASDK/share/vita.toolchain.cmake" -DVOICE_JOIN_ENABLE="$1" -DVOICE_DAVE_ENABLE="$1" && cmake --build build --target vitadiscord -j2 && arm-vita-eabi-readelf -r build/vitadiscord > build/relocations.txt && cmake --build build -j2' bash "$voice"
           test -s build/vitadiscord.vpk
           cp build/vitadiscord.vpk "VitaDiscord-${VARIANT}.vpk"
           sha256sum "VitaDiscord-${VARIANT}.vpk" > "VitaDiscord-${VARIANT}.sha256"
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: relocations-${{ matrix.variant }}
+          path: build/relocations.txt
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         with:
           name: VitaDiscord-${{ matrix.variant }}

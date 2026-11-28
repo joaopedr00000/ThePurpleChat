@@ -9,6 +9,7 @@
 
 #include <vita2d.h>
 #include <psp2/libime.h>
+#include <psp2/ime_dialog.h>
 #include <psp2/sysmodule.h>
 
 // <= SCE_IME_MAX_TEXT_LENGTH (2048); Discord's message cap is 2000.
@@ -22,6 +23,7 @@ static SceWChar16 s_text16[IME_MAXLEN + 1];
 static char       s_text8[(IME_MAXLEN + 1) * 4];
 
 static bool s_open;
+static bool s_dialog;
 static bool s_done;
 static bool s_committed;
 static int  s_caret_tick;  // drives the blinking caret in inlinekbd_draw
@@ -54,19 +56,52 @@ static void utf16_to_utf8(const SceWChar16 *src, uint8_t *dst)
 
 static void utf8_to_utf16(const uint8_t *src, SceWChar16 *dst)
 {
-    for (int i = 0; src[i];) {
-        if ((src[i] & 0xE0) == 0xE0) {
-            *dst++ = ((src[i] & 0x0F) << 12) | ((src[i + 1] & 0x3F) << 6) | (src[i + 2] & 0x3F);
-            i += 3;
-        } else if ((src[i] & 0xC0) == 0xC0) {
-            *dst++ = ((src[i] & 0x1F) << 6) | (src[i + 1] & 0x3F);
-            i += 2;
-        } else {
-            *dst++ = src[i];
-            i += 1;
+    size_t n = 0;
+    while (*src && n < IME_MAXLEN) {
+        uint32_t cp = *src++;
+        unsigned extra = 0;
+        uint32_t minimum = 0;
+        if (cp < 0x80) {}
+        else if (cp >= 0xC2 && cp <= 0xDF) { cp &= 31; extra = 1; minimum = 0x80; }
+        else if (cp >= 0xE0 && cp <= 0xEF) { cp &= 15; extra = 2; minimum = 0x800; }
+        else if (cp >= 0xF0 && cp <= 0xF4) { cp &= 7; extra = 3; minimum = 0x10000; }
+        else cp = 0xFFFD;
+        for (unsigned i = 0; i < extra; i++) {
+            if ((*src & 0xC0) != 0x80) { cp = 0xFFFD; minimum = 0; break; }
+            cp = (cp << 6) | (*src++ & 63);
         }
+        if (cp < minimum || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) cp = 0xFFFD;
+        if (cp > 0xFFFF) {
+            if (n + 2 > IME_MAXLEN) break;
+            cp -= 0x10000; dst[n++] = 0xD800 | (cp >> 10);
+            dst[n++] = 0xDC00 | (cp & 1023);
+        } else dst[n++] = (SceWChar16)cp;
     }
-    *dst = '\0';
+    dst[n] = 0;
+}
+
+static bool dialog_open(void)
+{
+    SceImeDialogParam p;
+    sceImeDialogParamInit(&p);
+    p.supportedLanguages = 0;
+    p.languagesForced = SCE_FALSE;
+    p.type = SCE_IME_TYPE_DEFAULT;
+    p.textBoxMode = SCE_IME_DIALOG_TEXTBOX_MODE_DEFAULT;
+    p.title = (const SceWChar16 *)u"VitaDiscord";
+    p.maxTextLength = IME_MAXLEN;
+    p.initialText = s_initial;
+    p.inputTextBuffer = s_text16;
+    int r = sceImeDialogInit(&p);
+    console_logf("[ime] fallback dialog init 0x%08X", (unsigned)r);
+    if (r < 0) return false;
+    s_dialog = s_open = true;
+    return true;
+}
+
+void inlinekbd_present(void)
+{
+    if (s_dialog && s_open) vita2d_common_dialog_update();
 }
 
 // UTF-8 byte length of the first `units` UTF-16 code units of `s`. Maps the
@@ -118,10 +153,12 @@ bool inlinekbd_open(const char *initial_utf8)
     sceSysmoduleLoadModule(SCE_SYSMODULE_IME);
 
     s_done = s_committed = false;
+    s_dialog = false;
+    s_caret_tick = 0;
     s_kbd_top = 0;  // re-learned via CHANGE_SIZE
     s_initial[0] = 0;
     if (initial_utf8 && initial_utf8[0]) utf8_to_utf16((const uint8_t *)initial_utf8, s_initial);
-    s_text16[0] = 0;
+    memcpy(s_text16, s_initial, sizeof s_text16);
     if (s_initial[0]) utf16_to_utf8(s_initial, (uint8_t *)s_text8);  // seed the UTF-8 view with the draft
     else s_text8[0] = 0;
     s_caret_byte = (int)strlen(s_text8);  // caret starts at the end of the draft
@@ -142,7 +179,8 @@ bool inlinekbd_open(const char *initial_utf8)
     p.enterLabel         = SCE_IME_ENTER_LABEL_SEND;
 
     int r = sceImeOpen(&p);
-    if (r < 0) { console_logf("[ime] inline open 0x%08X", (unsigned)r); return false; }
+    if (r < 0) { console_logf("[ime] inline open 0x%08X", (unsigned)r); return dialog_open(); }
+    console_dbgf("[ime] inline opened");
     s_open = true;
     return true;
 }
@@ -150,9 +188,26 @@ bool inlinekbd_open(const char *initial_utf8)
 int inlinekbd_pump(void)
 {
     if (!s_open) return -1;
-    if (sceImeUpdate() < 0) s_done = true;
+    if (s_dialog) {
+        if (sceImeDialogGetStatus() != SCE_COMMON_DIALOG_STATUS_FINISHED) return 0;
+        SceImeDialogResult result = {0};
+        int r = sceImeDialogGetResult(&result);
+        bool ok = r >= 0 && result.button == SCE_IME_DIALOG_BUTTON_ENTER;
+        if (ok) utf16_to_utf8(s_text16, (uint8_t *)s_text8);
+        sceImeDialogTerm();
+        s_open = s_dialog = false;
+        return ok ? 1 : -1;
+    }
+    int update = sceImeUpdate();
+    if (update < 0 && !s_done) {
+        console_logf("[ime] update failed 0x%08X; trying dialog", (unsigned)update);
+        memcpy(s_initial, s_text16, sizeof s_initial);
+        inlinekbd_close();
+        return dialog_open() ? 0 : -1;
+    }
     if (s_done) {
         int r = s_committed ? 1 : -1;
+        if (s_committed) utf16_to_utf8(s_text16, (uint8_t *)s_text8);
         inlinekbd_close();  // close exactly once
         return r;
     }
@@ -164,8 +219,12 @@ const char *inlinekbd_text(void)   { return s_text8; }
 void inlinekbd_close(void)
 {
     if (!s_open) return;  // idempotent
-    sceImeClose();
-    s_open = false;
+    if (s_dialog) {
+        // Dialog termination is valid after completion only; allow it to finish.
+        sceImeDialogAbort();
+        sceImeDialogTerm();
+    } else sceImeClose();
+    s_open = s_dialog = false;
 }
 
 
@@ -252,7 +311,7 @@ static void draw_live_text(int x, int y_bottom, int maxw, int size,
 
 void inlinekbd_draw(const char *header)
 {
-    if (!s_open) return;
+    if (!s_open || s_dialog) return;
     ui_prime_glyphs();
     s_caret_tick++;
 
@@ -278,7 +337,8 @@ void inlinekbd_draw(const char *header)
     const char *t = inlinekbd_text();
     if (t && t[0]) {
         char cnt[24];
-        snprintf(cnt, sizeof(cnt), "%d/2000", (int)strlen(t));
+        int units = 0; while (units < IME_MAXLEN && s_text16[units]) units++;
+        snprintf(cnt, sizeof(cnt), "%d/2000", units);
         ui_text(bx + bw - pad - ui_text_w(FS_TINY, cnt), by + 12, FS_TINY, COL_TEXT_MUTED, cnt);
     }
 

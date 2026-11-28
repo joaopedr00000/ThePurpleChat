@@ -16,12 +16,12 @@ include("${VITASDK}/share/vita.cmake" REQUIRED)
 ## App identity ---------------------------------------------------------------
 set(VITA_APP_NAME  "VitaDiscord")
 set(VITA_TITLEID   "CRDL00001")
-set(VITA_VERSION   "01.01")
+set(VITA_VERSION   "01.02")
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
-add_compile_options(-Wall -Wextra -Wno-unused-parameter -O2 -g)
+add_compile_options(-Wall -Wextra -Wno-unused-parameter -O2 -g -fno-pic -fno-pie)
 # Enable RTTI and exceptions; silence psabi notes.
 set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -frtti -fexceptions -Wno-psabi")
 

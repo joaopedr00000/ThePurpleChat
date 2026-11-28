@@ -31,7 +31,7 @@ INCFLAGS=(
 
 # C++ compile flags.
 CXXFLAGS=(
-    -std=c++17 -frtti -O2 -DNDEBUG
+    -std=c++17 -frtti -O2 -DNDEBUG -fno-pic -fno-pie
     -ffunction-sections -fdata-sections -Wno-psabi
     "${INCFLAGS[@]}"
 )
