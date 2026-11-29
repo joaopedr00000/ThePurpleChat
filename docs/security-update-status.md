@@ -14,3 +14,6 @@ Remaining before stable release: integrate vault with UI password/rotation, cali
 - Restricted experimental VPK option added, with standard permissions preserved until hardware validation; see docs/permissions-review.md.
 - CycloneDX SBOM generator, host CodeQL and DAVE-frame fuzzing added; dependency findings in DEPENDENCIES.md. Unknown versions and coverage gaps are explicit.
 No other requested enhancements were pursued in this follow-up. Validate both normal and restricted variants on Vita/PS TV; no hardware performance or stability conclusion is claimed. Existing updater trust-key limitation remains.
+
+## Optional personal vault follow-up
+Encrypted persistent sessions now default to automatic unlock with a random local wrapping key. Settings > Security & privacy enables or disables password protection without changing account/data keys. Existing password vaults require their current password to unlock or disable protection. Canceling a password unlock remains temporary. Automatic mode does not resist a complete copy of storage including its key; no hardware binding is claimed. Host tests cover reopen, wrong password, failed transition and unchanged data keys. Hardware testing remains pending.
