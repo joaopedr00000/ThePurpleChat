@@ -24,6 +24,8 @@ static char       s_text8[(IME_MAXLEN + 1) * 4];
 
 static bool s_open;
 static bool s_dialog;
+static int s_pending_dialog;
+static bool s_abort;
 static bool s_done;
 static bool s_committed;
 static int  s_caret_tick;  // drives the blinking caret in inlinekbd_draw
@@ -33,25 +35,17 @@ static int  s_kbd_top;  // keyboard panel top (screen y) from CHANGE_SIZE; 0=unk
 // UTF-16 -> UTF-8 (surrogate-pair aware).
 static void utf16_to_utf8(const SceWChar16 *src, uint8_t *dst)
 {
-    for (int i = 0; src[i]; i++) {
-        if ((src[i] & 0xFF80) == 0) {
-            *dst++ = src[i] & 0xFF;
-        } else if ((src[i] & 0xF800) == 0) {
-            *dst++ = ((src[i] >> 6) & 0xFF) | 0xC0;
-            *dst++ = (src[i] & 0x3F) | 0x80;
-        } else if ((src[i] & 0xFC00) == 0xD800 && (src[i + 1] & 0xFC00) == 0xDC00) {
-            *dst++ = (((src[i] + 64) >> 8) & 0x3) | 0xF0;
-            *dst++ = (((src[i] >> 2) + 16) & 0x3F) | 0x80;
-            *dst++ = ((src[i] >> 4) & 0x30) | 0x80 | ((src[i + 1] << 2) & 0xF);
-            *dst++ = (src[i + 1] & 0x3F) | 0x80;
-            i += 1;
-        } else {
-            *dst++ = ((src[i] >> 12) & 0xF) | 0xE0;
-            *dst++ = ((src[i] >> 6) & 0x3F) | 0x80;
-            *dst++ = (src[i] & 0x3F) | 0x80;
-        }
+    for(int i=0;i<IME_MAXLEN && src[i];i++){
+        uint32_t cp=src[i];
+        if(cp>=0xd800&&cp<=0xdbff&&i+1<IME_MAXLEN&&src[i+1]>=0xdc00&&src[i+1]<=0xdfff){
+            cp=0x10000+((cp-0xd800)<<10)+(src[++i]-0xdc00);
+        }else if(cp>=0xd800&&cp<=0xdfff)cp=0xfffd;
+        if(cp<0x80)*dst++=cp;
+        else if(cp<0x800){*dst++=0xc0|(cp>>6);*dst++=0x80|(cp&63);}
+        else if(cp<0x10000){*dst++=0xe0|(cp>>12);*dst++=0x80|((cp>>6)&63);*dst++=0x80|(cp&63);}
+        else {*dst++=0xf0|(cp>>18);*dst++=0x80|((cp>>12)&63);*dst++=0x80|((cp>>6)&63);*dst++=0x80|(cp&63);}
     }
-    *dst = '\0';
+    *dst=0;
 }
 
 static void utf8_to_utf16(const uint8_t *src, SceWChar16 *dst)
@@ -110,6 +104,7 @@ void inlinekbd_present(void)
 static int u16_prefix_bytes(const SceWChar16 *s, int units)
 {
     int bytes = 0;
+    if(units>IME_MAXLEN)units=IME_MAXLEN;
     for (int i = 0; i < units && s[i]; i++) {
         SceWChar16 c = s[i];
         if ((c & 0xFC00) == 0xD800 && i + 1 < units && (s[i + 1] & 0xFC00) == 0xDC00) {
@@ -148,13 +143,13 @@ static void ime_handler(void *arg, const SceImeEventData *e)
     }
 }
 
-bool inlinekbd_open(const char *initial_utf8)
+static bool open_mode(const char *initial_utf8,bool system)
 {
     if (s_open) return true;
     sceSysmoduleLoadModule(SCE_SYSMODULE_IME);
 
     s_done = s_committed = false;
-    s_dialog = false;
+    s_dialog = false; s_pending_dialog=0; s_abort=false;
     s_caret_tick = 0;
     s_kbd_top = 0;  // re-learned via CHANGE_SIZE
     s_initial[0] = 0;
@@ -179,20 +174,33 @@ bool inlinekbd_open(const char *initial_utf8)
     p.inputTextBuffer    = s_text16;
     p.enterLabel         = SCE_IME_ENTER_LABEL_SEND;
 
-    // Use system keyboard directly, avoiding failed inline -> dialog transitions.
     vita2d_wait_rendering_done();
-    console_logf("[ime] opening standalone system keyboard");
-    return dialog_open();
+    if(system)return dialog_open();
+    int r=sceImeOpen(&p);
+    console_logf("[ime] inline open 0x%08X",(unsigned)r);
+    s_open=true;
+    if(r<0)s_pending_dialog=3; // wait for separate frames before opening system dialog
+    return true;
 }
+
+bool inlinekbd_open(const char *initial_utf8){return open_mode(initial_utf8,false);}
+bool inlinekbd_open_system(const char *initial_utf8){return open_mode(initial_utf8,true);}
+bool inlinekbd_system_modal(void){return s_dialog||s_pending_dialog>0;}
 
 int inlinekbd_pump(void)
 {
     if (!s_open) return -1;
+    if(s_pending_dialog){
+        if(--s_pending_dialog>0)return 0;
+        vita2d_wait_rendering_done();
+        s_open=false;
+        return dialog_open()?0:-1;
+    }
     if (s_dialog) {
         if (sceImeDialogGetStatus() != SCE_COMMON_DIALOG_STATUS_FINISHED) return 0;
         SceImeDialogResult result = {0};
         int r = sceImeDialogGetResult(&result);
-        bool ok = r >= 0 && result.button == SCE_IME_DIALOG_BUTTON_ENTER;
+        bool ok = !s_abort && r >= 0 && result.button == SCE_IME_DIALOG_BUTTON_ENTER;
         if (ok) utf16_to_utf8(s_text16, (uint8_t *)s_text8);
         vita2d_wait_rendering_done();
         int tr = sceImeDialogTerm();
@@ -205,7 +213,8 @@ int inlinekbd_pump(void)
         console_logf("[ime] update failed 0x%08X; trying dialog", (unsigned)update);
         memcpy(s_initial, s_text16, sizeof s_initial);
         inlinekbd_close();
-        return dialog_open() ? 0 : -1;
+        s_open=true;s_pending_dialog=3;
+        return 0;
     }
     if (s_done) {
         int r = s_committed ? 1 : -1;
@@ -222,8 +231,9 @@ bool inlinekbd_active(void) { return s_open; }
 void inlinekbd_close(void)
 {
     if (!s_open) return;  // idempotent
+    if(s_pending_dialog){s_pending_dialog=0;s_open=false;return;}
     if (s_dialog) {
-        sceImeDialogAbort();
+        s_abort=true; sceImeDialogAbort();
         for (int i=0;i<180 && sceImeDialogGetStatus()!=SCE_COMMON_DIALOG_STATUS_FINISHED;i++) {
             vita2d_start_drawing(); vita2d_clear_screen(); vita2d_end_drawing();
             vita2d_common_dialog_update(); vita2d_wait_rendering_done(); vita2d_swap_buffers();
@@ -320,7 +330,7 @@ static void draw_live_text(int x, int y_bottom, int maxw, int size,
 
 void inlinekbd_draw(const char *header)
 {
-    if (!s_open || s_dialog) return;
+    if (!s_open || s_dialog || s_pending_dialog) return;
     ui_prime_glyphs();
     s_caret_tick++;
 

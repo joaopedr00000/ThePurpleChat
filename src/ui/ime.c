@@ -17,7 +17,7 @@ bool ime_get_text(const char *title, const char *initial,
                   char *out, size_t out_cap)
 {
     console_dbgf("[ime] get_text '%s'", title ? title : "");
-    if (!inlinekbd_open(initial ? initial : "")) {
+    if (!inlinekbd_open_system(initial ? initial : "")) {
         console_logf("[ime] open FAILED");
         return false;
     }

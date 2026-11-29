@@ -1295,14 +1295,15 @@ int discord_react(const char *channel_id, const char *message_id,
                   const char *emoji, bool add, const char *token,
                   const char *cacert_path)
 {
+    if(!channel_id||!channel_id[0]||!message_id||!message_id[0]||!emoji||!emoji[0])return -1;
     char enc[256]; url_encode(emoji, enc, sizeof(enc));
-    char url[256];
+    char url[512];
     snprintf(url, sizeof(url),
              DISCORD_API_BASE "/channels/%s/messages/%s/reactions/%s/@me",
              channel_id, message_id, enc);
-    int r = api_perform(add ? "PUT" : "DELETE", url,
-                        add ? "" : NULL, token, cacert_path);
-    return r;
+    char *resp=NULL;int r=(int)rest_call(add?"PUT":"DELETE",url,add?"":NULL,token,cacert_path,&resp);
+    if(r>=400&&resp){json_t *j=json_loads(resp,0,NULL);if(j){console_logf("[reaction] HTTP=%d API=%ld",r,(long)json_integer_value(json_object_get(j,"code")));json_decref(j);}}
+    free(resp);return r;
 }
 
 // Fetch up to 50 messages before before_id and prepend them (older history).

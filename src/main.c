@@ -537,7 +537,9 @@ int main(void)
         // Give the system keyboard exclusive ownership of rendering and input.
         if (inlinekbd_active()) {
             tw_down = false;
-            vita2d_start_drawing(); vita2d_clear_screen(); vita2d_end_drawing();
+            vita2d_start_drawing(); vita2d_clear_screen();
+            if(!inlinekbd_system_modal() && g_state==ST_HOME)browser_draw();
+            vita2d_end_drawing();
             inlinekbd_present(); vita2d_swap_buffers();
             browser_ime_pump();
             if (inlinekbd_active() && (pressed & SCE_CTRL_START)) inlinekbd_close();

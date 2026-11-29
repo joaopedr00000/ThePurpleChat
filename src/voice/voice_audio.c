@@ -11,6 +11,7 @@
 #include <sys/socket.h>
 #include <fcntl.h>
 #include <unistd.h>
+#include <errno.h>
 
 #include <opus/opus.h>
 #include <psp2/audioout.h>
@@ -36,6 +37,7 @@ static unsigned char s_key[32];
 static unsigned      s_ssrc;  // our own ssrc (ignore our loopback)
 static void        (*s_on_speaking)(int);
 static SceUID        s_rx_thread = -1;
+static unsigned s_played;
 
 static struct { unsigned ssrc; OpusDecoder *dec; } s_spk[VA_MAX_SPEAKERS];
 
@@ -67,7 +69,7 @@ static int rxkey_get(unsigned ssrc, uint8_t gen, uint8_t out[16])
                 slot = i; s_rxkey[i].ssrc = ssrc; s_rxkey[i].gen = -1; s_rxkey[i].ok = 0; break;
             }
     if (slot < 0) return 0;  // cache full
-    if (!s_rxkey[slot].ok || s_rxkey[slot].gen != (int)gen) {  // (re)derive only on change
+    { // Epoch changes may reuse a generation number; resolve current key.  // (re)derive only on change
         s_rxkey[slot].ok  = s_dave_hooks->sender_key(ssrc, gen, s_rxkey[slot].key);
         s_rxkey[slot].gen = (int)gen;
     }
@@ -97,13 +99,17 @@ static int rx_worker(SceSize sz, void *p)
     static uint8_t pkt[1600], plain[1600];
     static int16_t frame[VA_FRAME_SAMPLES * 2], mix[VA_FRAME_SAMPLES * 2];
 
+    unsigned packets=0,outer=0,no_key=0,inner=0,decoded=0,outfail=0,ticks=0;
     while (s_run) {
         memset(mix, 0, sizeof mix);
+        // Local join cue: two short gentle tones, independent of Discord voice.
+        if(ticks<8){unsigned period=ticks<4?80:60;for(unsigned i=0;i<VA_FRAME_SAMPLES;i++){int phase=(i+ticks*VA_FRAME_SAMPLES)%period;int v=(phase<(int)period/2?phase:(int)period-phase)*160-1600;mix[i*2]=mix[i*2+1]=(int16_t)v;}}
         for (int guard = 0; guard < 64 && s_run; guard++) {  // drain this tick's packets
             net_lock();
             int n = (int)recv(s_udp, pkt, sizeof pkt, 0);  // O_NONBLOCK: returns fast
             net_unlock();
             if (n <= 0) break;
+            packets++;
             if (n < 12) continue;
             int ptype = pkt[1] & 0x7F;
             if (ptype != 120) continue;  // Discord Opus; never feed video/RTCP to decoder
@@ -111,7 +117,7 @@ static int rx_worker(SceSize sz, void *p)
                             ((unsigned)pkt[10] << 8) | pkt[11];
             if (ssrc == s_ssrc) continue;  // our own loopback
             int plen = voice_packet_open(s_mode_id, s_key, pkt, (size_t)n, plain, sizeof plain);
-            if (plen < 0) continue;  // auth fail / malformed
+            if (plen < 0) {outer++;continue;}  // auth fail / malformed
             const uint8_t *opus = plain; int olen = plen;
             if (pkt[0] & 0x10) {  // extension body is encrypted
                 size_t hl = voice_rtp_header_len(pkt, (size_t)n);
@@ -131,27 +137,30 @@ static int rx_worker(SceSize sz, void *p)
                 if (dave_frame_peek_nonce(opus, (size_t)olen, &fnonce) == 0) {
                     uint8_t key[16];
                     if (!rxkey_get(ssrc, (uint8_t)(fnonce >> 24), key))
-                        continue;  // no key for sender/gen: drop
+                        {no_key++;continue;}  // no key for sender/gen: drop
                     int dl = dave_frame_decrypt(key, opus, (size_t)olen,
                                                 dave_plain, sizeof dave_plain, NULL);
-                    if (dl <= 0) continue;  // E2EE auth fail: drop
+                    if (dl <= 0) {inner++;continue;}  // E2EE auth fail: drop
                     opus = dave_plain; olen = dl;
-                } else continue; // refuse plaintext in experimental E2EE mode
+                } else {inner++;continue;} // refuse plaintext in experimental E2EE mode
             } else continue;
 #endif
             OpusDecoder *d = decoder_for(ssrc);
             if (!d) continue;
             int got = opus_decode(d, opus, olen, frame, VA_FRAME_SAMPLES, 0);
             if (got <= 0) continue;
+            decoded++;
             int ns = got * 2; if (ns > VA_FRAME_SAMPLES * 2) ns = VA_FRAME_SAMPLES * 2;
             for (int i = 0; i < ns; i++) {  // sum + clip
                 int v = (int)mix[i] + (int)frame[i];
                 mix[i] = (int16_t)(v > 32767 ? 32767 : (v < -32768 ? -32768 : v));
             }
         }
-        if (s_aport >= 0) sceAudioOutOutput(s_aport, mix);  // blocks ~20ms -> paces us
+        if (s_aport >= 0) {if(sceAudioOutOutput(s_aport,mix)<0){outfail++;sceKernelDelayThread(20000);}else s_played++;} // ~20ms
         else sceKernelDelayThread(20 * 1000);
+        if(++ticks%250==0)console_logf("[voice-rx] UDP=%u outer_fail=%u no_key=%u inner_fail=%u opus=%u out_fail=%u",packets,outer,no_key,inner,decoded,outfail);
     }
+    console_logf("[voice-rx] final UDP=%u outer_fail=%u no_key=%u inner_fail=%u opus=%u out_fail=%u",packets,outer,no_key,inner,decoded,outfail);
     return 0;
 }
 
@@ -207,12 +216,12 @@ static int tx_worker(SceSize sz, void *p)
 
     while (s_run) {
         if (s_mic < 0 || !s_enc) { sceKernelDelayThread(20 * 1000); continue; }
-        if (sceAudioInInput(s_mic, in16) < 0) { sceKernelDelayThread(10 * 1000); continue; }
         if (voice_audio_muted()) {
             accn = 0;
             if (speaking) { tx_silence(&seq, &ts, &ctr); speaking = quiet = 0; if (s_on_speaking) s_on_speaking(0); }
-            continue;
+            sceKernelDelayThread(16000);continue;
         }
+        if (sceAudioInInput(s_mic, in16) < 0) { sceKernelDelayThread(10 * 1000); continue; }
         for (int i = 0; i < VA_MIC_GRAIN && accn + 3 <= (int)(sizeof(acc)/sizeof(acc[0])); i++) {
             int a = in16[i], b = (i + 1 < VA_MIC_GRAIN) ? in16[i + 1] : in16[i];
             acc[accn++] = (int16_t)a;  // 16k -> 48k linear
@@ -258,17 +267,22 @@ int voice_audio_start(int udp_fd, unsigned ssrc, const unsigned char secret_key[
 
     // Non-blocking so RX recv never holds net_lock across a wait.
     int fl = fcntl(s_udp, F_GETFL, 0);
-    if (fl >= 0) fcntl(s_udp, F_SETFL, fl | O_NONBLOCK);
+    int nb=fl>=0?fcntl(s_udp,F_SETFL,fl|O_NONBLOCK):-1;
+    console_logf("[voice] UDP nonblocking result=%d",nb);
+    if(nb<0)return -1;
 
     s_aport = sceAudioOutOpenPort(SCE_AUDIO_OUT_PORT_TYPE_MAIN, VA_FRAME_SAMPLES,
                                   48000, SCE_AUDIO_OUT_MODE_STEREO);
-    if (s_aport < 0) console_logf("[voice] audio out open failed 0x%08x", (unsigned)s_aport);
+    if (s_aport < 0) {console_logf("[voice] audio out open failed 0x%08x", (unsigned)s_aport);return -1;}
+    int vol[2]={SCE_AUDIO_VOLUME_0DB,SCE_AUDIO_VOLUME_0DB};
+    int vr=sceAudioOutSetVolume(s_aport,SCE_AUDIO_VOLUME_FLAG_L_CH|SCE_AUDIO_VOLUME_FLAG_R_CH,vol);
+    console_logf("[voice] output volume result=%d",vr);s_played=0;voice_audio_set_muted(1);
 
     s_run = 1;
     s_rx_thread = sceKernelCreateThread("cl_voice_rx", rx_worker, 0x40, 0x10000, 0,
                                         SCE_KERNEL_CPU_MASK_USER_2, NULL);
     if (s_rx_thread < 0) { voice_audio_stop(); return -1; }
-    sceKernelStartThread(s_rx_thread, 0, NULL);
+    if(sceKernelStartThread(s_rx_thread,0,NULL)<0){sceKernelDeleteThread(s_rx_thread);s_rx_thread=-1;voice_audio_stop();return -1;}
 
     // TX: Opus encoder (mono 48k) + mic (VOICE port, 16kHz mono).
     int eerr = 0;
@@ -285,7 +299,8 @@ int voice_audio_start(int udp_fd, unsigned ssrc, const unsigned char secret_key[
     if (s_mic < 0) console_logf("[voice] mic open failed 0x%08x", (unsigned)s_mic);
     s_tx_thread = sceKernelCreateThread("cl_voice_tx", tx_worker, 0x40, 0x10000, 0,
                                         SCE_KERNEL_CPU_MASK_USER_2, NULL);
-    if (s_tx_thread >= 0) sceKernelStartThread(s_tx_thread, 0, NULL);
+    if (s_tx_thread >= 0 && sceKernelStartThread(s_tx_thread,0,NULL)<0){sceKernelDeleteThread(s_tx_thread);s_tx_thread=-1;}
+    console_logf("[voice] audio start out=%d mic=%d encoder=%d tx=%d",s_aport,s_mic,s_enc!=NULL,s_tx_thread>=0);
 
     console_dbgf("[voice] audio started (mode=%d out=%d mic=%d)", s_mode_id, s_aport, s_mic);
     return 0;
@@ -309,6 +324,9 @@ void voice_audio_stop(void)
     if (s_enc) { opus_encoder_destroy(s_enc); s_enc = NULL; }
     for (int i = 0; i < VA_MAX_SPEAKERS; i++)
         if (s_spk[i].dec) { opus_decoder_destroy(s_spk[i].dec); s_spk[i].dec = NULL; }
-    if (s_aport >= 0) { sceAudioOutReleasePort(s_aport); s_aport = -1; }
+    if (s_aport >= 0) {
+        if(s_played){static int16_t cue[VA_FRAME_SAMPLES*2];for(int j=0;j<6;j++){int period=j<3?60:90;for(int i=0;i<VA_FRAME_SAMPLES;i++){int phase=i%period;int v=(phase<period/2?phase:period-phase)*100-1200;cue[i*2]=cue[i*2+1]=(int16_t)v;}sceAudioOutOutput(s_aport,cue);}}
+        sceAudioOutReleasePort(s_aport);s_aport=-1;s_played=0;
+    }
     s_udp = -1;
 }

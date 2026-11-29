@@ -24,6 +24,14 @@ Voice (sound) channels are still in progress and untested. The code is there but
 stays off behind `VOICE_JOIN_ENABLE`, since non-stage voice now needs Discord's
 DAVE end-to-end encryption, and none of it has been exercised on hardware yet.
 
+## Beta 10 changes
+
+- Restore inline chat keyboard by default; form entry keeps isolated system keyboard. Delay fallback by three render frames and preserve modal isolation. Bound UTF-16 conversion and add a chat emoji picker.
+- Physical controls: left/right server cycle, Square last visible message actions, Select friends, Start settings; D-pad/Cross/Circle on forward and mention pickers. Not all modals have controller navigation yet.
+- Reaction target is the actual opened channel; log safe API error codes and show action status. DM mention fallback.
+- Send initial DAVE MLS key package on Session Description with nonzero protocol version. Add local join/leave cues, audio init diagnostics, receive counters and enforce muted microphone capture. No encryption downgrade.
+- Voice remains experimental and no end-to-end playback validation has occurred. Login unchanged.
+
 ## Beta 9 changes
 
 - Hardware report: Beta 8 email/password plus authenticator login succeeded. QR remains default, password optional; no authentication changes here.

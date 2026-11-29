@@ -34,7 +34,7 @@ static long long now_ms(void)
     return (long long)(t.tick / 1000);
 }
 
-#define CL_VERSION "1.09 beta"  // shown in Settings > About
+#define CL_VERSION "1.10 beta"  // shown in Settings > About
 
 #define RAIL_W     64
 #define SIDE_X     RAIL_W
@@ -237,6 +237,9 @@ static int     s_nvidhit;
 
 static int  s_menu = 0;  // 0 closed, 1 action menu, 2 quick reactions, 3 emoji grid
 static int  s_menu_sel = 0;
+static bool s_emoji_compose;
+static int s_picker_sel;
+static int s_act_result=0,s_act_done=0;
 static int  s_menu_x, s_menu_y;
 static char s_act_msg[24];  // message id the menu acts on
 static bool s_act_own;
@@ -867,7 +870,7 @@ static int act_thread(SceSize sz, void *p)
     (void)sz;
     struct act *a = *(struct act **)p;
     switch (a->kind) {
-    case 0: discord_react(a->cid, a->mid, a->emoji, a->arg != 0, s_token, s_cacert); break;
+    case 0: {int rc=discord_react(a->cid,a->mid,a->emoji,a->arg!=0,s_token,s_cacert);console_logf("[action] reaction HTTP=%d",rc);__atomic_store_n(&s_act_result,rc,__ATOMIC_RELAXED);__atomic_store_n(&s_act_done,1,__ATOMIC_RELEASE);break;}
     case 1: discord_send_reply(a->cid, a->text, a->mid, s_token, s_cacert); break;
     case 2: discord_edit_message(a->cid, a->mid, a->text, s_token, s_cacert); break;
     case 3: if (discord_delete_message_api(a->cid, a->mid, s_token, s_cacert) < 300) {
@@ -876,7 +879,7 @@ static int act_thread(SceSize sz, void *p)
     case 4: discord_poll_vote(a->cid, a->mid, a->arg, s_token, s_cacert); break;
     case 5: discord_create_thread(a->cid, a->mid, a->text, s_token, s_cacert); break;
     // forward: cid = destination channel, emoji = source channel, mid = message
-    case 6: discord_forward_message(a->cid, a->emoji, a->mid, s_token, s_cacert); break;
+    case 6: {int rc=discord_forward_message(a->cid,a->emoji,a->mid,s_token,s_cacert);console_logf("[action] forward HTTP=%d",rc);__atomic_store_n(&s_act_result,rc,__ATOMIC_RELAXED);__atomic_store_n(&s_act_done,2,__ATOMIC_RELEASE);break;}
     case 7: discord_crosspost(a->cid, a->mid, s_token, s_cacert); break;
     case 8: discord_pin_message(a->cid, a->mid, a->arg, s_token, s_cacert); break;
     }
@@ -886,7 +889,8 @@ static int act_thread(SceSize sz, void *p)
 static void spawn_act(struct act *a)
 {
     SceUID th = sceKernelCreateThread("cl_act", act_thread, 0x40, 0x40000, 0, SCE_KERNEL_CPU_MASK_USER_1, NULL);
-    if (th >= 0) sceKernelStartThread(th, sizeof(a), &a); else free(a);
+    if (th >= 0 && sceKernelStartThread(th, sizeof(a), &a)>=0)return;
+    if(th>=0)sceKernelDeleteThread(th);free(a);set_toast("Could not start action.");
 }
 
 // tap-to-vote on a poll: optimistically update the local counts, then PUT the
@@ -1261,7 +1265,7 @@ static void open_forward(const char *src_cid, const char *src_mid)
 {
     snprintf(s_fwd_src_cid, sizeof(s_fwd_src_cid), "%s", src_cid);
     snprintf(s_fwd_src_mid, sizeof(s_fwd_src_mid), "%s", src_mid);
-    s_fwd_n = 0; s_fwd_scroll = 0;
+    s_fwd_n = 0; s_fwd_scroll = 0; s_picker_sel=0;
     store_lock();
     // DMs first, then the current guild's visible text channels
     int dn = 0; channel *dms = store_dms(&dn);
@@ -1346,7 +1350,7 @@ static char s_mention_av[MAX_MENTION][40];
 static int  s_mention_hit_y0[MAX_MENTION], s_mention_hit_y1[MAX_MENTION];
 static void open_mention_picker(void)
 {
-    s_mention_n = 0; s_mention_scroll = 0;
+    s_mention_n = 0; s_mention_scroll = 0; s_picker_sel=0;
     store_lock();
     int mc = 0; member_row *ms = store_members(&mc);
     for (int i = 0; i < mc && s_mention_n < MAX_MENTION; i++) {
@@ -1355,6 +1359,11 @@ static void open_mention_picker(void)
         snprintf(s_mention_name[s_mention_n], 64, "%s", ms[i].text);
         snprintf(s_mention_av[s_mention_n], 40, "%s", ms[i].avatar);
         s_mention_n++;
+    }
+    if(!s_mention_n&&s_have_open&&s_open_ch.type==CH_DM&&s_open_ch.recipient_id[0]){
+        snprintf(s_mention_id[0],24,"%s",s_open_ch.recipient_id);
+        snprintf(s_mention_name[0],64,"%s",s_open_ch.name);
+        snprintf(s_mention_av[0],40,"%s",s_open_ch.avatar);s_mention_n=1;
     }
     store_unlock();
     s_mention_open = 1;
@@ -1857,7 +1866,7 @@ static void menu_do(int sel)
     if (!cid || !cid[0] || !s_act_msg[0]) { s_menu = 0; return; }
     if (sel < 0 || sel >= s_menu_rows) { s_menu = 0; return; }
     switch (s_menu_acts[sel]) {
-    case ACT_REACT: s_menu = 2; s_menu_sel = 0; return;  // emoji picker
+    case ACT_REACT: s_emoji_compose=false; s_menu = 2; s_menu_sel = 0; return;  // emoji picker
     case ACT_REPLY:
         snprintf(s_reply_to, sizeof(s_reply_to), "%s", s_act_msg);
         s_menu = 0; compose_message(); return;
@@ -1917,10 +1926,11 @@ static void menu_do(int sel)
 
 static void menu_react(int idx)
 {
-    const channel *c = selected_channel();
+    const channel *c = s_have_open?&s_open_ch:NULL;
     const char *e = NULL;
     if (s_menu == 2 && idx >= 0 && idx < 6)               e = k_react[idx];
     else if (s_menu == 3 && idx >= 0 && idx < K_EMOJI_N)  e = k_emoji[idx];
+    if(s_emoji_compose){s_menu=0;s_emoji_compose=false;if(e)compose_with(e);return;}
     if (c && s_act_msg[0] && e) {
         struct act *a = calloc(1, sizeof(*a)); if (a) {
             a->kind = 0; a->arg = 1; snprintf(a->cid, 24, "%s", c->id);
@@ -1932,6 +1942,8 @@ static void menu_react(int idx)
 
 void browser_input(unsigned pressed, unsigned held, int ly)
 {
+    int completed=__atomic_exchange_n(&s_act_done,0,__ATOMIC_ACQ_REL);
+    if(completed){int rc=__atomic_load_n(&s_act_result,__ATOMIC_RELAXED);char msg[96];snprintf(msg,sizeof msg,"%s: %s (HTTP %d)",completed==1?"Reaction":"Forward",rc>=200&&rc<300?"OK":"failed",rc);set_toast(msg);}
     // compose is modal: ignore app buttons while the inline keyboard is up
     if (s_compose_active) {
         if (pressed & SCE_CTRL_START) { inlinekbd_close(); s_compose_active = false; }
@@ -1978,6 +1990,23 @@ void browser_input(unsigned pressed, unsigned held, int ly)
         s_pending_open = false;
     }
 
+    if(s_forward_open||s_mention_open){
+        int n=s_forward_open?s_fwd_n:s_mention_n;
+        int *scroll=s_forward_open?&s_fwd_scroll:&s_mention_scroll;
+        int step=s_forward_open?30:34;
+        if((pressed&SCE_CTRL_UP)&&s_picker_sel>0)s_picker_sel--;
+        if((pressed&SCE_CTRL_DOWN)&&s_picker_sel+1<n)s_picker_sel++;
+        if(s_picker_sel*step<*scroll)*scroll=s_picker_sel*step;
+        if((s_picker_sel+1)*step>*scroll+340)*scroll=(s_picker_sel+1)*step-340;
+        if((pressed&SCE_CTRL_CROSS)&&n>0){if(s_forward_open)forward_to(s_picker_sel);else mention_pick(s_picker_sel);}
+        if(pressed&SCE_CTRL_CIRCLE){s_forward_open=0;s_mention_open=0;}
+        return;
+    }
+    if(s_lightbox_open||s_prof_open||s_settings_open||s_friends_open){
+        if(pressed&SCE_CTRL_CIRCLE){s_lightbox_open=false;s_prof_open=false;s_settings_open=false;s_friends_open=false;}
+        if(s_friends_open){if(pressed&SCE_CTRL_UP)s_friends_scroll-=42;if(pressed&SCE_CTRL_DOWN)s_friends_scroll+=42;if(s_friends_scroll<0)s_friends_scroll=0;if(s_friends_scroll>s_friends_max)s_friends_scroll=s_friends_max;}
+        return;
+    }
     // action menu captures input while open
     if (s_menu) {
         if (s_menu == 3) {  // full emoji grid: 2-D nav
@@ -2001,10 +2030,25 @@ void browser_input(unsigned pressed, unsigned held, int ly)
             else if (s_menu == 2 && s_menu_sel == 6) { s_menu = 3; s_emoji_scroll = 0; s_menu_sel = 0; }
             else menu_react(s_menu_sel);
         }
-        if (pressed & SCE_CTRL_CIRCLE) s_menu = 0;
+        if (pressed & SCE_CTRL_CIRCLE) {s_menu = 0;s_emoji_compose=false;}
         return;
     }
 
+    // Left/right cycle the server rail (home is -1); SELECT opens friends,
+    // START opens settings, Square opens the last visible message's actions.
+    if(pressed&(SCE_CTRL_LEFT|SCE_CTRL_RIGHT)){
+        int next=s_guild+((pressed&SCE_CTRL_RIGHT)?1:-1);
+        if(next>=gcount)next=-1;
+        if(next < -1)next=gcount-1;
+        if(next!=s_guild){s_guild=next;s_chan_sel=0;s_side_scroll=0;s_pending_open=true;s_channels_collapsed=false;return;}
+    }
+    if(pressed&SCE_CTRL_SELECT){open_friends();return;}
+    if(pressed&SCE_CTRL_START){open_settings();return;}
+    if((pressed&SCE_CTRL_CIRCLE)&&voice_active()){voice_leave();return;}
+    if((pressed&SCE_CTRL_SQUARE)&&s_have_open&&s_nmhit>0){
+        msg_hit *hb=&s_mhit[s_nmhit-1];snprintf(s_act_msg,sizeof s_act_msg,"%s",hb->id);
+        s_act_own=hb->own;s_menu=1;s_menu_sel=0;s_menu_x=SCREEN_W/2;s_menu_y=SCREEN_H/3;return;
+    }
     // L toggles the channel list, R toggles the member list
     if (pressed & SCE_CTRL_LTRIGGER) s_channels_collapsed = !s_channels_collapsed;
     if (pressed & SCE_CTRL_RTRIGGER) s_members_collapsed  = !s_members_collapsed;
@@ -2449,7 +2493,8 @@ void browser_touch(int x, int y, int dy, bool tap)
         // Mention "@" button -> member picker.
         if (y >= SCREEN_H - 46 && x >= g_msg_x + 46 && x < g_msg_x + 74 &&
             selected_channel()) { open_mention_picker(); return; }
-        // Compose bar at the bottom -> open the system keyboard to type/send.
+        if(y>=SCREEN_H-46&&x>=g_msg_x+74&&x<g_msg_x+106&&s_have_open){s_emoji_compose=true;s_menu=3;s_menu_sel=0;s_emoji_scroll=0;return;}
+        // Compose bar at the bottom -> open the keyboard to type/send.
         if (y >= SCREEN_H - 46 && x >= g_msg_x + 12 && x < msg_right0 - 12 &&
             selected_channel()) { compose_message(); return; }
         if (x >= g_msg_x && x < msg_right0 && y > TOPBAR_H && y < SCREEN_H - 52) {
@@ -4091,11 +4136,12 @@ static void draw_messages(void)
     int at_cx = g_msg_x + 58;
     vita2d_draw_fill_circle(at_cx, ab_cy, 11, COL_SELECTED);
     ui_text_bold(at_cx - 5, ab_cy - 12, FS_BODY, COL_TEXT_BRIGHT, "@");
+    ui_draw_emoji(k_react[0],g_msg_x+78,cb_y+7,26);
     if (c) {
         bool dm = (c->type == CH_DM || c->type == CH_GROUP_DM);
         char ph[128];
         snprintf(ph, sizeof(ph), "Message %s%s", dm ? "" : "#", c->name);
-        ui_text_clip(g_msg_x + 76, cb_y + 10, FS_BODY, COL_TEXT_MUTED, ph, msg_w - 128);
+        ui_text_clip(g_msg_x + 110, cb_y + 10, FS_BODY, COL_TEXT_MUTED, ph, msg_w - 162);
     }
     int scx = msg_right - 32, scy = cb_y + cb_h / 2;
     vita2d_draw_fill_circle(scx, scy, 15, COL_BLURPLE);
@@ -4825,6 +4871,7 @@ static void draw_mention(void)
         s_mention_hit_y0[i] = vis ? y : -9999;
         s_mention_hit_y1[i] = vis ? y + 32 : -9999;
         if (vis) {
+            if(i==s_picker_sel)ui_rounded_rect(cx+8,y,cw-16,32,6,COL_SELECTED);
             char url[256] = "";
             if (s_mention_av[i][0] && s_mention_id[i][0])
                 snprintf(url, sizeof(url),
@@ -4859,6 +4906,7 @@ static void draw_forward(void)
         s_fwd_hit_y0[i] = vis ? y : -9999;
         s_fwd_hit_y1[i] = vis ? y + 28 : -9999;
         if (vis) {
+            if(i==s_picker_sel)ui_rounded_rect(cx+8,y,cw-16,28,6,COL_SELECTED);
             char label[96];
             snprintf(label, sizeof(label), "%s%s", s_fwd_is_dm[i] ? "@" : "#", s_fwd_name[i]);
             ui_text_clip(cx + 16, y + 4, FS_SMALL, COL_TEXT_BRIGHT, label, cw - 32);

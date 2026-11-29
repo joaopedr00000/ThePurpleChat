@@ -442,7 +442,8 @@ static int worker(SceSize argsz, void *argp)
                 } else if (op == 4) {  // Session Description
                     const char *mode = json_string_value(json_object_get(d, "mode"));
                     json_t *key = json_object_get(d, "secret_key");
-                    if (json_is_array(key)) {
+                    s_have_secret=0;
+                    if (json_is_array(key)&&json_array_size(key)==32) {
                         size_t kn = json_array_size(key);
                         for (size_t i = 0; i < kn && i < sizeof(s_secret); i++)
                             s_secret[i] = (unsigned char)json_integer_value(json_array_get(key, i));
@@ -453,8 +454,17 @@ static int worker(SceSize argsz, void *argp)
                     json_t *dpv = json_object_get(d, "dave_protocol_version");
                     if (dpv) { s_dave_ver = (int)json_integer_value(dpv);
                                console_logf("[voice] negotiated dave_protocol_version=%d", s_dave_ver); }
+                    // Initial Select Protocol ACK requires a fresh MLS key package.
+                    if(s_dave_ver>0&&s_dave){
+                        uint8_t kp[8192];size_t kl=0;
+                        dave_lock();
+                        int kr=dave_make_key_package(s_dave,kp,&kl,sizeof kp);
+                        dave_unlock();
+                        if(kr==0){dave_send_binary(ws,DAVE_OP_KEY_PACKAGE,kp,kl);console_logf("[dave] initial key package sent");}
+                        else console_logf("[dave] initial key package failed");
+                    }
 #endif
-                    s_connected = 1; s_status = "Connected";
+                    s_connected = 0; s_status = "Starting audio";
                     console_dbgf("[voice] SESSION DESCRIPTION mode=%s key=%d bytes -> CONNECTED",
                                  s_mode, s_have_secret ? 32 : 0);
                     // start audio only when the secret_key changes
@@ -465,13 +475,15 @@ static int worker(SceSize argsz, void *argp)
                         // register the E2EE key resolvers before the audio threads start
                         voice_audio_set_dave(&s_dave_audio_hooks);
 #endif
-                        voice_audio_start(s_udp, s_ssrc, s_secret, s_mode, voice_send_speaking);
-                        memcpy(audio_key, s_secret, 32);
-                        audio_started = 1;
+                        int ar=voice_audio_start(s_udp,s_ssrc,s_secret,s_mode,voice_send_speaking);
+                        if(ar==0){memcpy(audio_key,s_secret,32);audio_started=1;}
+                        else{audio_started=0;s_status="Audio init failed";console_logf("[voice] audio start failed");}
+                    }
+                    if(audio_started){s_connected=1;s_status="Transport ready";
                     }
                 } else if (op == 5) {  // incoming Speaking: ssrc<->user_id
 #if VOICE_DAVE_ENABLE
-                    dave_note_speaker(d);
+                    dave_lock();dave_note_speaker(d);dave_unlock();
 #endif
                 } else if (op == 6) {  // Heartbeat ACK: ignore
                 }

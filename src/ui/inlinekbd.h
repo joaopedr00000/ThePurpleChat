@@ -8,6 +8,8 @@
 
 // Open with an initial UTF-8 string. Returns false on failure.
 bool inlinekbd_open(const char *initial_utf8);
+bool inlinekbd_open_system(const char *initial_utf8);
+bool inlinekbd_system_modal(void);
 
 // Pump once per frame on the render thread, after end_drawing + swap. Returns
 // 0 active, 1 Enter/Send pressed (read inlinekbd_text()), -1 closed/cancelled.
