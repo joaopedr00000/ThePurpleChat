@@ -18,6 +18,7 @@
 #include "console.h"
 #include "net_common.h"
 #include "update/updater.h"
+#include "update/notice.h"
 #include "tls/https_get.h"
 #include "tls/ca_bundle.h"
 #include "ui/ui.h"
@@ -858,9 +859,39 @@ int main(void)
 
         // Startup update: no Discord session, audio or image workers yet.
         if(g_state==ST_BOOT){
-            static bool first_frame,checked;static unsigned long long finished;
+            static bool first_frame,checked,notice_started,notice_shown;static notice_state previous_notice=NOTICE_OFF;static unsigned long long finished;
             int pc=0;update_state us=update_poll(&pc);
             if(first_frame&&net_is_connected()&&!checked){checked=true;update_start(g_cacert);us=update_poll(&pc);}
+            if(notice_started){
+                notice_state ns=notice_poll();
+                if(ns!=previous_notice){notice_shown=false;previous_notice=ns;}
+                if(ns==NOTICE_OFF||ns==NOTICE_CLEAR){boot_after_network();continue;}
+                if(notice_shown&&(pressed&SCE_CTRL_CIRCLE)){sceKernelExitProcess(0);return 0;}
+                if(ns!=NOTICE_CHECKING&&notice_shown&&(pressed&SCE_CTRL_CROSS)){boot_after_network();continue;}
+                vita2d_start_drawing();vita2d_clear_screen();
+                if(ns==NOTICE_CHECKING){
+                    draw_loading(TR("Checking safety notices...","Verificando avisos de segurança..."),frame);
+                    ui_text(60,SCREEN_H-55,FS_BODY,COL_TEXT,TR("Circle: exit","Círculo: sair"));
+                }else{
+                    ui_rounded_rect(36,70,SCREEN_W-72,380,16,COL_ELEVATED);
+                    ui_text(62,105,FS_HEADER,COL_RED,TR("Safety notice","Aviso de segurança"));
+                    if(ns==NOTICE_WARNING){
+                        ui_text(62,170,FS_BODY,COL_TEXT,TR("Account suspension risk reported.","Risco de suspensão de contas reportado."));
+                        ui_text(62,210,FS_BODY,COL_TEXT,TR("We recommend stopping use of this unofficial client.","Recomendamos interromper o uso deste cliente não oficial."));
+                    }else if(ns==NOTICE_ADVISORY){
+                        ui_text(62,170,FS_BODY,COL_TEXT,TR("This unofficial client carries an account risk.","Este cliente não oficial apresenta risco para a conta."));
+                        ui_text(62,210,FS_BODY,COL_TEXT,TR("Avoid using an account you cannot afford to lose.","Evite utilizar uma conta que você não pode perder."));
+                    }else{
+                        ui_text(62,170,FS_BODY,COL_TEXT,TR("Could not verify the current safety notice.","Não foi possível verificar o aviso de segurança atual."));
+                        ui_text(62,210,FS_BODY,COL_TEXT,TR("This does not mean the service is safe.","Isso não significa que o serviço esteja seguro."));
+                    }
+                    ui_text(62,315,FS_BODY,COL_TEXT_BRIGHT,TR("Circle: exit (recommended)","Círculo: sair (recomendado)"));
+                    ui_text(62,365,FS_BODY,COL_TEXT_MUTED,TR("X: continue at your own risk","X: continuar por sua conta e risco"));
+                }
+                ui_prime_glyphs();vita2d_end_drawing();vita2d_swap_buffers();
+                notice_shown=true;
+                continue;
+            }
             if((pressed&SCE_CTRL_CIRCLE)&&(us==UP_CHECKING||us==UP_DOWNLOADING||us==UP_VERIFYING))update_cancel();
             char status[160];
             switch(us){
@@ -887,7 +918,7 @@ int main(void)
             }
             if(us==UP_CURRENT||us==UP_FAILED||us==UP_CANCELLED||us==UP_MANUAL){
                 if(!finished)finished=clock_ms();
-                if(clock_ms()-finished>=(us==UP_MANUAL?2500:600))boot_after_network();
+                if(clock_ms()-finished>=(us==UP_MANUAL?2500:600)){notice_started=true;notice_start(g_cacert);}
             }
             continue;
         }

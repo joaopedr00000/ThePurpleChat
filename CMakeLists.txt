@@ -35,6 +35,8 @@ option(CORDLESS_INSECURE_TLS "Obsolete insecure TLS option (rejected)" OFF)
 add_executable(${PROJECT_NAME}
   src/main.c
   src/update/updater.c
+  src/update/notice.c
+  src/update/notice_format.c
   src/console.c
   src/net_common.c
   src/tls/vita_mbedtls_port.c
@@ -177,6 +179,25 @@ if(NOT VD_UPDATE_PUBLIC_KEY STREQUAL "")
   target_compile_definitions(${PROJECT_NAME} PRIVATE VD_UPDATE_SIGNING_KEY="${VD_UPDATE_PUBLIC_KEY}")
 else()
   message(STATUS "No release trust key: automatic updates disabled")
+endif()
+
+# Independent public trust anchor for startup notices.
+set(VD_NOTICE_PUBLIC_KEY "" CACHE STRING "Ed25519 notice public key (64 hex characters)")
+if(NOT VD_NOTICE_PUBLIC_KEY STREQUAL "")
+  string(LENGTH "${VD_NOTICE_PUBLIC_KEY}" VD_NOTICE_KEY_LEN)
+  if(NOT VD_NOTICE_KEY_LEN EQUAL 64 OR NOT VD_NOTICE_PUBLIC_KEY MATCHES "^[0-9a-fA-F]+$")
+    message(FATAL_ERROR "Invalid Ed25519 notice public key")
+  endif()
+  find_library(VD_SODIUM_LIB sodium)
+  find_path(VD_SODIUM_INCLUDE sodium.h)
+  if(NOT VD_SODIUM_LIB OR NOT VD_SODIUM_INCLUDE)
+    message(FATAL_ERROR "Signed notices require the VitaSDK libsodium port")
+  endif()
+  target_include_directories(${PROJECT_NAME} PRIVATE ${VD_SODIUM_INCLUDE})
+  target_link_libraries(${PROJECT_NAME} ${VD_SODIUM_LIB})
+  target_compile_definitions(${PROJECT_NAME} PRIVATE VD_NOTICE_SIGNING_KEY="${VD_NOTICE_PUBLIC_KEY}")
+else()
+  message(STATUS "No notice trust key: remote safety notices disabled")
 endif()
 
 # Optional echo cancellation, using the VitaSDK portlib if present.

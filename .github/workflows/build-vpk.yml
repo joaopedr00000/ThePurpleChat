@@ -19,6 +19,7 @@ jobs:
       - run: sudo apt-get update -qq && sudo apt-get install -y libmbedtls-dev
       - run: bash tests/host_vault.sh
       - run: bash tests/host_i18n.sh
+      - run: bash tests/host_notice.sh
   build:
     needs: vault-host
     runs-on: ubuntu-latest
@@ -36,12 +37,13 @@ jobs:
       - name: Build with official VitaSDK image
         env:
           VARIANT: ${{ matrix.variant }}
+          VD_NOTICE_PUBLIC_KEY: ${{ vars.VD_NOTICE_PUBLIC_KEY }}
         run: |
           voice=OFF
           unsafe=ON
           if [ "$VARIANT" = voice-experimental ]; then voice=ON; fi
           if [ "$VARIANT" = restricted-experimental ]; then unsafe=OFF; fi
-          docker run --rm -v "$PWD:/workspace" -w /workspace vitasdk/vitasdk:2026.08 bash -ec '
+          docker run --rm -e VD_NOTICE_PUBLIC_KEY -v "$PWD:/workspace" -w /workspace vitasdk/vitasdk:2026.08 bash -ec '
             # Upstream VitaSDK PR #298 fixes BASE_PREL/GOT relocation handling.
             # Pin source rather than ignoring unsupported relocations.
             if command -v apt-get >/dev/null; then
@@ -82,7 +84,7 @@ jobs:
             cmake --build /tmp/vita-toolchain/build --target vita-elf-create -j2
             converter=/tmp/vita-toolchain/build/src/vita-elf-create
             test -x "$converter"
-            cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE="$VITASDK/share/vita.toolchain.cmake" -DVITA_ELF_CREATE="$converter" -DVOICE_JOIN_ENABLE="$1" -DVOICE_DAVE_ENABLE="$1" -DVD_UNSAFE_VPK="$2"
+            cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE="$VITASDK/share/vita.toolchain.cmake" -DVITA_ELF_CREATE="$converter" -DVOICE_JOIN_ENABLE="$1" -DVOICE_DAVE_ENABLE="$1" -DVD_UNSAFE_VPK="$2" -DVD_NOTICE_PUBLIC_KEY="$VD_NOTICE_PUBLIC_KEY"
             cmake --build build --target discord -j2
             arm-vita-eabi-readelf -r build/discord > build/relocations.txt
             cmake --build build -j2
