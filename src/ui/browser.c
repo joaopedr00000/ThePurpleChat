@@ -388,7 +388,14 @@ static char     s_jump_to[24];  // if set, next open_channel loads around this m
 static char     s_pin_anchor[24];  // pin this msg near the top each frame (search jump)
 
 #define FRIEND_PAGE_MAX 512
-#define FRIEND_ROW_H 58
+#define FRIEND_ROW_H 62
+#define FRIEND_LIST_TOP 154
+#define FRIEND_LIST_BOT 506
+#define COMPOSE_H 56
+#define COMPOSE_TOP (SCREEN_H-COMPOSE_H)
+#define CHAT_BOTTOM (COMPOSE_TOP-28)
+#define COMPOSE_SLOT 46
+#define TOPBAR_SLOT 44
 static int       s_friends_btn[4];
 static bool      s_friends_open;
 static int       s_confirm_open;
@@ -400,7 +407,12 @@ static volatile bool s_friends_loading;
 static int       s_friends_scroll, s_friends_max;
 static int       s_friends_hit_y0[FRIEND_PAGE_MAX], s_friends_hit_y1[FRIEND_PAGE_MAX];
 static int       s_fbtn_a[FRIEND_PAGE_MAX][4], s_fbtn_b[FRIEND_PAGE_MAX][4];
-static int s_friend_edit,s_friend_tab,s_friend_result,s_friend_result_ready;
+static int s_friend_edit,s_friend_tab,s_friend_result,s_friend_result_ready,s_friend_filter,s_friend_load_error;
+static store_known_user s_known[24];
+static int s_known_n,s_known_scroll;
+static int s_known_hit[24][4];
+static void refresh_known(void);
+static void refresh_friends(void);
 static char s_friend_query[128],s_friend_add_name[80];
 static int s_friend_hit_x0[FRIEND_PAGE_MAX],s_friend_hit_x1[FRIEND_PAGE_MAX];
 static bool istrstr(const char *hay,const char *needle);
@@ -843,7 +855,7 @@ void browser_init(const char *token, const char *cacert_path)
     s_have_open=false;s_open_gid[0]=0;s_discover_open=false;
     snprintf(s_token,sizeof s_token,"%s",token);snprintf(s_cacert,sizeof s_cacert,"%s",cacert_path);store_unlock();
     s_compose_active=false;s_compose_reply[0]=0;
-    s_friend_edit=0;s_friends_open=false;s_friend_query[0]=s_friend_add_name[0]=0;
+    s_friend_edit=0;s_friends_open=false;s_friends_n=0;s_friend_query[0]=s_friend_add_name[0]=0;
     s_restored = false;  // re-run the last-view restore for this login
 }
 
@@ -906,7 +918,7 @@ void browser_ime_pump(void)
             if(rc==1){
                 const char *v=inlinekbd_text();
                 if(mode==1){snprintf(s_friend_query,sizeof s_friend_query,"%s",v);s_friends_scroll=0;}
-                else{snprintf(s_friend_add_name,sizeof s_friend_add_name,"%s",v);__atomic_store_n(&s_friend_result_ready,0,__ATOMIC_RELEASE);}
+                else{snprintf(s_friend_add_name,sizeof s_friend_add_name,"%s",v);__atomic_store_n(&s_friend_result_ready,0,__ATOMIC_RELEASE);refresh_known();}
             }
         }
         return;
@@ -1680,7 +1692,8 @@ static int friends_worker(SceSize sz, void *p)
     (void)sz; (void)p;
     static discord_relationship tmp[FRIEND_PAGE_MAX];
     int n = discord_get_relationships(tmp, FRIEND_PAGE_MAX, s_token, s_cacert);
-    if(n<0){__atomic_store_n(&s_friends_loading,false,__ATOMIC_RELEASE);return sceKernelExitDeleteThread(0);}
+    if(n<0){__atomic_store_n(&s_friend_load_error,1,__ATOMIC_RELEASE);__atomic_store_n(&s_friends_loading,false,__ATOMIC_RELEASE);return sceKernelExitDeleteThread(0);}
+    __atomic_store_n(&s_friend_load_error,0,__ATOMIC_RELEASE);
     // sort: group (incoming/friends/outgoing), then online-first, then name
     store_lock();
     for (int i = 1; i < n; i++) {
@@ -1702,9 +1715,13 @@ static int friends_worker(SceSize sz, void *p)
 }
 static void open_friends(void)
 {
-    s_friends_open=true;s_friend_tab=0;s_friend_query[0]=0;s_friends_scroll=0;
+    s_friends_open=true;s_friend_tab=0;s_friend_filter=0;s_friend_query[0]=0;s_friends_scroll=0;
+    refresh_friends();
+}
+static void refresh_friends(void)
+{
     if(__atomic_load_n(&s_friends_loading,__ATOMIC_ACQUIRE))return;
-    s_friends_n=0;__atomic_store_n(&s_friend_result_ready,0,__ATOMIC_RELEASE);__atomic_store_n(&s_friends_loading,true,__ATOMIC_RELEASE);
+    __atomic_store_n(&s_friend_result_ready,0,__ATOMIC_RELEASE);__atomic_store_n(&s_friends_loading,true,__ATOMIC_RELEASE);
     SceUID th = sceKernelCreateThread("cl_friends", friends_worker, 0x40, 0x40000, 0, SCE_KERNEL_CPU_MASK_USER_1, NULL);
     if(th>=0&&sceKernelStartThread(th,0,NULL)>=0)return;
     if(th>=0)sceKernelDeleteThread(th);__atomic_store_n(&s_friends_loading,false,__ATOMIC_RELEASE);
@@ -1719,8 +1736,9 @@ static int friend_act_worker(SceSize sz, void *p)
     if (a->kind == 0)      code = discord_friend_accept(a->id, s_token, s_cacert);
     else if (a->kind == 1) code = discord_friend_remove(a->id, s_token, s_cacert);
     else if (a->kind == 2) code = discord_friend_add(a->username, s_token, s_cacert);
+    else if (a->kind == 3) code = discord_friend_accept(a->id,s_token,s_cacert);
     console_dbgf("[ui] friend act %d -> %d", a->kind, code);
-    if(a->kind==2){__atomic_store_n(&s_friend_result,code,__ATOMIC_RELAXED);__atomic_store_n(&s_friend_result_ready,1,__ATOMIC_RELEASE);}
+    if(a->kind>=2){__atomic_store_n(&s_friend_result,code,__ATOMIC_RELAXED);__atomic_store_n(&s_friend_result_ready,1,__ATOMIC_RELEASE);}
     free(a);
     // refresh the list; keep last known rows if the refresh fails
     static discord_relationship tmp[FRIEND_PAGE_MAX];
@@ -1762,7 +1780,19 @@ static void friend_edit(int mode){
     if(inlinekbd_open_login(mode==1?s_friend_query:s_friend_add_name,false,mode==1?100:72))s_friend_edit=mode;
     else set_toast(TR("Keyboard unavailable","Teclado indisponível"));
 }
-static void add_friend_prompt(void){s_friend_tab=1;__atomic_store_n(&s_friend_result_ready,0,__ATOMIC_RELEASE);}
+static void refresh_known(void){
+    s_known_n=0;s_known_scroll=0;
+    const char *q=s_friend_add_name;while(*q==' '||*q=='@')q++;
+    store_lock();s_known_n=store_search_known_users(q,s_known,24);store_unlock();
+}
+static void add_friend_prompt(void){s_friend_tab=1;refresh_known();__atomic_store_n(&s_friend_result_ready,0,__ATOMIC_RELEASE);}
+static int friend_match(const discord_relationship *f,const char *q){
+    if(*q&&!istrstr(f->name,q)&&!istrstr(f->username,q))return 0;
+    if(s_friend_filter==1)return f->type==1&&store_member_status(f->id)>0;
+    if(s_friend_filter==2)return f->type==1;
+    if(s_friend_filter==3)return f->type==3||f->type==4;
+    return 1;
+}
 static void friend_submit(void){
     if(__atomic_load_n(&s_friends_loading,__ATOMIC_ACQUIRE))return;
     char *u=s_friend_add_name;
@@ -2159,9 +2189,11 @@ void browser_input(unsigned pressed, unsigned held, int ly)
     if(s_friends_open){
         if(s_confirm_open){if(pressed&SCE_CTRL_CIRCLE)s_confirm_open=0;return;}
         if(pressed&SCE_CTRL_CIRCLE){if(s_friend_tab)s_friend_tab=0;else s_friends_open=false;}
-        else if(pressed&SCE_CTRL_TRIANGLE){s_friend_tab=!s_friend_tab;__atomic_store_n(&s_friend_result_ready,0,__ATOMIC_RELEASE);}
+        else if(pressed&SCE_CTRL_TRIANGLE){if(s_friend_tab)s_friend_tab=0;else add_friend_prompt();}
         else if(pressed&SCE_CTRL_SQUARE)friend_edit(s_friend_tab?2:1);
         else if((pressed&SCE_CTRL_CROSS)&&s_friend_tab)friend_submit();
+        if(!s_friend_tab&&(pressed&(SCE_CTRL_LEFT|SCE_CTRL_RIGHT))){s_friend_filter=(s_friend_filter+((pressed&SCE_CTRL_RIGHT)?1:3))%4;s_friends_scroll=0;}
+        if(s_friend_tab){if(pressed&SCE_CTRL_UP&&s_known_scroll>0)s_known_scroll-=2;if(pressed&SCE_CTRL_DOWN&&s_known_scroll+4<s_known_n)s_known_scroll+=2;return;}
         if(pressed&SCE_CTRL_UP)s_friends_scroll-=FRIEND_ROW_H;
         if(pressed&SCE_CTRL_DOWN)s_friends_scroll+=FRIEND_ROW_H;
         if(s_friends_scroll<0)s_friends_scroll=0;if(s_friends_scroll>s_friends_max)s_friends_scroll=s_friends_max;
@@ -2364,18 +2396,26 @@ void browser_touch(int x, int y, int dy, bool tap)
     if(s_friends_open){
         if(tap){
             if(y<54&&x>=898){s_friends_open=false;return;}
-            if(y<54&&x>=684){s_friend_tab=!s_friend_tab;__atomic_store_n(&s_friend_result_ready,0,__ATOMIC_RELEASE);return;}
+            if(y<54&&x>=684){if(s_friend_tab)s_friend_tab=0;else add_friend_prompt();return;}
             if(s_friend_tab){
-                if(y>=168&&y<224&&x>=56&&x<904)friend_edit(2);
-                else if(y>=246&&y<302&&x>=56&&x<904)friend_submit();
+                if(y>=140&&y<194&&x>=24&&x<652)friend_edit(2);
+                else if(y>=140&&y<194&&x>=666&&x<936)friend_submit();
+                else if(!__atomic_load_n(&s_friends_loading,__ATOMIC_ACQUIRE)){
+                    for(int i=0;i<s_known_n;i++){int *a=s_known_hit[i];if(a[2]&&x>=a[0]&&x<a[0]+a[2]&&y>=a[1]&&y<a[1]+a[3]){friend_act(3,s_known[i].id,NULL);return;}}
+                }
                 return;
             }
-            if(y>=58&&y<108){
-                if(x>=820){s_friend_query[0]=0;s_friends_scroll=0;}
+            if(y>=58&&y<98){
+                if(x>=850)refresh_friends();
+                else if(x>=20&&x<820){s_friend_filter=(x-20)/200;s_friends_scroll=0;}
+                return;
+            }
+            if(y>=102&&y<146){
+                if(x>=880){s_friend_query[0]=0;s_friends_scroll=0;}
                 else friend_edit(1);
                 return;
             }
-            if(y<116||y>=506||__atomic_load_n(&s_friends_loading,__ATOMIC_ACQUIRE))return;
+            if(y<FRIEND_LIST_TOP||y>=FRIEND_LIST_BOT||__atomic_load_n(&s_friends_loading,__ATOMIC_ACQUIRE))return;
             #define FRIEND_HIT(r) ((r)[2]&&x>=(r)[0]&&x<(r)[0]+(r)[2]&&y>=(r)[1]&&y<(r)[1]+(r)[3])
             for(int i=0;i<s_friends_n;i++){
                 if(FRIEND_HIT(s_fbtn_a[i])){if(s_friends[i].type==3)friend_act(0,s_friends[i].id,NULL);else confirm_friend_remove(i);return;}
@@ -2389,7 +2429,8 @@ void browser_touch(int x, int y, int dy, bool tap)
             #undef FRIEND_HIT
         }else if(!s_friend_tab){
             s_friends_scroll-=dy;if(s_friends_scroll<0)s_friends_scroll=0;if(s_friends_scroll>s_friends_max)s_friends_scroll=s_friends_max;
-        }
+        }else if(dy<-12&&s_known_scroll+4<s_known_n)s_known_scroll+=2;
+        else if(dy>12&&s_known_scroll>0)s_known_scroll-=2;
         return;
     }
 
@@ -2671,17 +2712,15 @@ void browser_touch(int x, int y, int dy, bool tap)
                 s_want_bottom = true; s_want_unread = false; return;
             }
         }
-        // Attach "+" at the left of the compose bar -> attachment sheet.
-        if (y >= SCREEN_H - 46 && ((x>=g_msg_x+5&&x<g_msg_x+42)||(x>=msg_right0-70&&x<msg_right0-38)) &&
-            s_have_open && !s_uploading) { s_attach_open = 1; return; }
-        // Mention "@" button -> member picker.
-        if (y >= SCREEN_H - 46 && x >= msg_right0-100 && x < msg_right0-70 &&
-            s_have_open) { open_mention_picker(); return; }
-        if(y>=SCREEN_H-46&&x>=msg_right0-38&&x<msg_right0-5&&s_have_open){s_emoji_compose=true;s_menu=3;s_menu_sel=0;s_emoji_scroll=0;return;}
-        // Compose bar at the bottom -> open the keyboard to type/send.
-        if (y >= SCREEN_H - 46 && x >= g_msg_x + 5 && x < msg_right0 - 5 &&
-            s_have_open) { compose_message(); return; }
-        if (x >= g_msg_x && x < msg_right0 && y > TOPBAR_H && y < SCREEN_H - 52) {
+        if(y>=COMPOSE_TOP&&x>=g_msg_x&&x<msg_right0&&s_have_open){
+            int left=g_msg_x+6,right=msg_right0-6;
+            if(x<left+COMPOSE_SLOT){if(!s_uploading)s_attach_open=1;return;}
+            if(x>=right-COMPOSE_SLOT){s_emoji_compose=true;s_menu=3;s_menu_sel=0;s_emoji_scroll=0;return;}
+            if(x>=right-2*COMPOSE_SLOT){if(!s_uploading)attach_photo();return;}
+            if(x>=right-3*COMPOSE_SLOT){open_mention_picker();return;}
+            compose_message();return;
+        }
+        if(x>=g_msg_x&&x<msg_right0&&y>TOPBAR_H&&y<CHAT_BOTTOM){
             // Tapping a video card plays it fullscreen (hardware decode).
             for (int i = 0; i < s_nvidhit; i++)
                 if (x >= s_vidhit[i].x0 && x < s_vidhit[i].x1 &&
@@ -3117,9 +3156,9 @@ static void draw_sidebar(guild *g, bool home)
     ui_text_bold_clip(SIDE_X+12,nav_y+8,FS_SMALL,COL_TEXT_BRIGHT,store_me_name(),SIDE_W-(voice_active()?128:92));
     const char *st=s_my_status==1?TR("Online","Online"):s_my_status==2?TR("Idle","Ausente"):s_my_status==3?TR("Do not disturb","Não perturbe"):TR("Invisible","Invisível");
     ui_text_clip(SIDE_X+12,nav_y+31,FS_TINY,COL_TEXT_MUTED,st,SIDE_W-(voice_active()?128:92));
-    if(voice_active())pi_draw(voice_deafened()?PI_HEADPHONES_SLASH:PI_HEADPHONES,SIDE_X+SIDE_W-96,nav_y+29,28,voice_deafened()?COL_RED:COL_TEXT_BRIGHT);
-    pi_draw(voice_active()&&!voice_audio_muted()?PI_MICROPHONE:PI_MICROPHONE_SLASH,SIDE_X+SIDE_W-58,nav_y+29,28,voice_active()?(voice_audio_muted()?COL_RED:COL_GREEN):COL_TEXT_MUTED);
-    pi_draw(PI_GEAR,SIDE_X+SIDE_W-20,nav_y+29,28,COL_TEXT_BRIGHT);
+    if(voice_active())pi_draw(voice_deafened()?PI_HEADPHONES_SLASH:PI_HEADPHONES,SIDE_X+SIDE_W-96,nav_y+29,22,voice_deafened()?COL_RED:COL_TEXT_BRIGHT);
+    pi_draw(voice_active()&&!voice_audio_muted()?PI_MICROPHONE:PI_MICROPHONE_SLASH,SIDE_X+SIDE_W-58,nav_y+29,22,voice_active()?(voice_audio_muted()?COL_RED:COL_GREEN):COL_TEXT_MUTED);
+    pi_draw(PI_GEAR,SIDE_X+SIDE_W-20,nav_y+29,22,COL_TEXT_BRIGHT);
 }
 
 // Cache of shaped (circle/squircle) RGBA icon textures: mask each source into an
@@ -3837,91 +3876,52 @@ static void draw_members(void)
 
 // The channel top bar, drawn after the messages so it sits on top of anything
 // scrolled up into it (GXM region-clipping crashes Vita3K; mask + overdraw).
-static void draw_topbar(const channel *cc, int msg_w)
+static void draw_topbar(const channel *cc,int msg_w)
 {
-    ui_rect(g_msg_x, 0, msg_w, TOPBAR_H, COL_TOPBAR);
-    ui_rect(g_msg_x, TOPBAR_H, msg_w, 1, COL_GUILDBAR);
-    const channel *c = s_have_open ? &s_open_ch : cc;  // the actual open view
-    s_back_r[2] = 0;
-    s_chtoggle_r[2] = s_memtoggle_r[2] = 0;
-    s_call_x0=s_call_x1=-1;
-    s_pin_btn_x0 = s_pin_btn_x1 = s_search_btn_x0 = s_search_btn_x1 = s_thr_btn_x0 = s_thr_btn_x1 = -1;
-    if (c && c->name[0]) {
-        // Right-side header buttons, laid out right-to-left.
-        int rx = g_msg_x + msg_w;
-
-        // Right-panel toggle arrow (far right): shows/hides the member list
-        // (server) or friends list (DM/home). Mirrors the R button.
-        {
-            int ax = rx - 26;
-            const char *gl = s_members_collapsed ? "\xE2\x80\xB9" : "\xE2\x80\xBA";  // chevron
-            pi_draw(s_members_collapsed?PI_CARET_LEFT:PI_CARET_RIGHT,ax+13,TOPBAR_H/2,24,COL_TEXT_MUTED);
-            s_memtoggle_r[0] = ax; s_memtoggle_r[1] = 0;
-            s_memtoggle_r[2] = 26; s_memtoggle_r[3] = TOPBAR_H;
-            rx = ax;
-        }
-        if(c->type==CH_DM||c->type==CH_GROUP_DM){
-            int bx=rx-42;bool active=voice_active()&&!strcmp(voice_channel_id(),c->id);
-            ui_rounded_rect(bx,8,36,34,10,active?COL_RED:COL_ELEVATED);
-            // Compact phone handset drawn without external assets.
-            pi_draw(active?PI_PHONE_DISCONNECT:PI_PHONE,bx+18,TOPBAR_H/2,28,active?COL_WHITE:COL_TEXT_BRIGHT);
-            s_call_x0=bx;s_call_x1=bx+36;rx=bx;
-        }
-        // Pins
-        int pw=38,px=rx-pw;pi_draw(PI_PUSH_PIN,px+19,TOPBAR_H/2,27,COL_TEXT_BRIGHT);
-        s_pin_btn_x0 = px; s_pin_btn_x1 = px + pw;
-        rx = px;
-        // Search (guild view).
-        s_search_btn_x0 = s_search_btn_x1 = -1;
-        if (s_have_open) {
-            int sw=38,sx=rx-sw;pi_draw(PI_MAGNIFYING_GLASS,sx+19,TOPBAR_H/2,27,COL_TEXT_BRIGHT);
-            s_search_btn_x0 = sx; s_search_btn_x1 = sx + sw;
-            rx = sx;
-        }
-        // Threads (text/announce).
-        s_thr_btn_x0 = s_thr_btn_x1 = -1;
-        if (c->type == CH_TEXT || c->type == CH_ANNOUNCE) {
-            int tw2=38,tx2=rx-tw2;pi_draw(PI_LIST,tx2+19,TOPBAR_H/2,27,COL_TEXT_BRIGHT);
-            s_thr_btn_x0 = tx2; s_thr_btn_x1 = tx2 + tw2;
-            rx = tx2;
-        }
-
-        // Channel-column collapse arrow (far left): toggles the channel drawer,
-        // mirroring the member arrow on the right.
-        const char *cg = s_channels_collapsed ? "\xE2\x80\xBA" : "\xE2\x80\xB9";  // chevron
-        pi_draw(s_channels_collapsed?PI_CARET_RIGHT:PI_CARET_LEFT,g_msg_x+13,TOPBAR_H/2,24,COL_TEXT_MUTED);
-        s_chtoggle_r[0] = g_msg_x; s_chtoggle_r[1] = 0; s_chtoggle_r[2] = 26; s_chtoggle_r[3] = TOPBAR_H;
-
-        int base = g_msg_x + 26;  // content after the collapse arrow
-        int namex = base + 22;
-        if (ch_is_thread(c->type)) {  // back arrow into the thread's parent
-            ui_text_bold(base + 4, 11, FS_HEADER, COL_TEXT_BRIGHT, "\xE2\x80\xB9");
-            s_back_r[0] = base; s_back_r[1] = 0; s_back_r[2] = 34; s_back_r[3] = TOPBAR_H;
-            namex = base + 32;
-        } else {
-            bool dm = (c->type == CH_DM || c->type == CH_GROUP_DM);
-            if(dm){char u[256]="";if(c->recipient_id[0]&&c->avatar[0])snprintf(u,sizeof u,"https://cdn.discordapp.com/avatars/%s/%s.png?size=64",c->recipient_id,c->avatar);draw_avatar(base+17,TOPBAR_H/2,15,u,c->name,COL_BLURPLE);namex=base+37;}
-            else pi_draw(PI_HASH,base+12,TOPBAR_H/2,24,COL_TEXT_MUTED);
-        }
-        if(rx>namex+8)ui_text_bold_clip(namex,11,FS_HEADER,COL_TEXT_BRIGHT,c->name,rx-namex-8);
-        // Channel topic after the name (single line, clipped), like Discord.
-        if (c->topic[0]) {
-            int namew = ui_text_bold_w(FS_HEADER, c->name);
-            int avail = rx - namex - 8; if (namew > avail) namew = avail;
-            int tx = namex + namew + 14, troom = rx - tx - 8;
-            if (troom > 40) {
-                char tp[256]; int k = 0;
-                for (const char *p = c->topic; *p && k < 255; p++)
-                    tp[k++] = (*p == '\n' || *p == '\r') ? ' ' : *p;
-                tp[k] = '\0';
-                ui_rect(tx - 8, 16, 1, TOPBAR_H - 32, COL_DIVIDER);
-                ui_text_clip(tx, 15, FS_SMALL, COL_TEXT_MUTED, tp, troom);
-            }
-        }
-    } else {
-        ui_text_bold(g_msg_x + 8, 14, FS_HEADER, COL_TEXT_MUTED, s_channels_collapsed ? ">" : "<");
-        s_chtoggle_r[0] = g_msg_x; s_chtoggle_r[1] = 0; s_chtoggle_r[2] = 26; s_chtoggle_r[3] = TOPBAR_H;
-        ui_text(g_msg_x + 36, 14, FS_HEADER, COL_TEXT_MUTED, TR("Select a channel","Selecione um canal"));
+    ui_rect(g_msg_x,0,msg_w,TOPBAR_H,COL_TOPBAR);
+    ui_rect(g_msg_x,TOPBAR_H,msg_w,1,COL_GUILDBAR);
+    const channel *c=s_have_open?&s_open_ch:cc;
+    s_back_r[2]=s_chtoggle_r[2]=s_memtoggle_r[2]=0;
+    s_call_x0=s_call_x1=s_pin_btn_x0=s_pin_btn_x1=s_search_btn_x0=s_search_btn_x1=s_thr_btn_x0=s_thr_btn_x1=-1;
+    const int slot=TOPBAR_SLOT,cy=TOPBAR_H/2;
+    int lx=g_msg_x+4,rx=g_msg_x+msg_w-4;
+    s_chtoggle_r[0]=lx;s_chtoggle_r[1]=0;s_chtoggle_r[2]=slot;s_chtoggle_r[3]=TOPBAR_H;
+    pi_draw(s_channels_collapsed?PI_CARET_RIGHT:PI_CARET_LEFT,lx+slot/2,cy,22,COL_TEXT_MUTED);lx+=slot;
+    if(!c||!c->name[0]){
+        ui_text_clip(lx+6,(TOPBAR_H-FS_HEADER)/2,FS_HEADER,COL_TEXT_MUTED,TR("Select a channel","Selecione um canal"),rx-lx-10);return;
+    }
+    rx-=slot;s_memtoggle_r[0]=rx;s_memtoggle_r[1]=0;s_memtoggle_r[2]=slot;s_memtoggle_r[3]=TOPBAR_H;
+    pi_draw(PI_USERS,rx+slot/2,cy,22,s_members_collapsed?COL_TEXT_MUTED:COL_BLURPLE);
+    rx-=slot;s_search_btn_x0=rx;s_search_btn_x1=rx+slot;
+    pi_draw(PI_MAGNIFYING_GLASS,rx+slot/2,cy,22,COL_TEXT_BRIGHT);
+    rx-=slot;s_pin_btn_x0=rx;s_pin_btn_x1=rx+slot;
+    pi_draw(PI_PUSH_PIN,rx+slot/2,cy,22,COL_TEXT_BRIGHT);
+    bool dm=c->type==CH_DM||c->type==CH_GROUP_DM;
+    if(dm){
+        rx-=slot;s_call_x0=rx;s_call_x1=rx+slot;
+        bool active=voice_active()&&!strcmp(voice_channel_id(),c->id);
+        ui_rounded_rect(rx+2,5,slot-4,TOPBAR_H-10,9,active?COL_RED:COL_ELEVATED);
+        pi_draw(active?PI_PHONE_DISCONNECT:PI_PHONE,rx+slot/2,cy,22,active?COL_WHITE:COL_GREEN);
+    }else if(c->type==CH_TEXT||c->type==CH_ANNOUNCE){
+        rx-=slot;s_thr_btn_x0=rx;s_thr_btn_x1=rx+slot;pi_draw(PI_LIST,rx+slot/2,cy,22,COL_TEXT_BRIGHT);
+    }
+    int namex=lx+4;
+    if(ch_is_thread(c->type)){
+        s_back_r[0]=lx;s_back_r[1]=0;s_back_r[2]=slot;s_back_r[3]=TOPBAR_H;
+        pi_draw(PI_CARET_LEFT,lx+slot/2,cy,22,COL_TEXT_BRIGHT);namex=lx+slot;
+    }else if(rx-lx>140){
+        if(dm){char u[256]="";if(c->recipient_id[0]&&c->avatar[0])snprintf(u,sizeof u,"https://cdn.discordapp.com/avatars/%s/%s.png?size=64",c->recipient_id,c->avatar);draw_avatar(lx+17,cy,15,u,c->name,COL_BLURPLE);}
+        else pi_draw(PI_HASH,lx+16,cy,21,COL_TEXT_MUTED);
+        namex=lx+36;
+    }
+    int room=rx-namex-8;if(room<=0)return;
+    int nw=ui_text_bold_w(FS_HEADER,c->name);
+    ui_text_bold_clip(namex,(TOPBAR_H-FS_HEADER)/2,FS_HEADER,COL_TEXT_BRIGHT,c->name,room);
+    if(c->topic[0]&&room-nw>130){
+        int tx=namex+nw+14;char tp[256];int k=0;
+        for(const char *p=c->topic;*p&&k<255;p++)tp[k++]=(*p=='\n'||*p=='\r')?' ':*p;
+        tp[k]=0;ui_rect(tx-8,12,1,TOPBAR_H-24,COL_DIVIDER);
+        ui_text_clip(tx,(TOPBAR_H-FS_SMALL)/2,FS_SMALL,COL_TEXT_MUTED,tp,rx-tx-8);
     }
 }
 
@@ -3982,7 +3982,7 @@ static void draw_messages(void)
     }
 
     int pane_top = TOPBAR_H + 8;
-    int pane_bot = SCREEN_H - 52;  // leave room for the compose bar
+    int pane_bot = CHAT_BOTTOM;
     int pane_h = pane_bot - pane_top;
     // Density: compact hides the avatar (author drawn inline) and tightens spacing.
     int compact = (g_settings.density == 1);
@@ -4228,8 +4228,9 @@ static void draw_messages(void)
                     draw_status_dot(g_msg_x + 16 + 18 + 12, my + 18 + 12,
                                     store_member_status(msgs[i].author_id), COL_CHAT);
                 }
-                ui_text_bold(txt_x, my, FS_CHANNEL, COL_TEXT_BRIGHT, dispname);
-                int aw = ui_text_bold_w(FS_CHANNEL, dispname);
+                int name_room=tw-(msgs[i].is_bot?150:90);if(name_room<32)name_room=32;
+                ui_text_bold_clip(txt_x,my,FS_CHANNEL,COL_TEXT_BRIGHT,dispname,name_room);
+                int aw=ui_text_bold_w(FS_CHANNEL,dispname);if(aw>name_room)aw=name_room;
                 int hx = txt_x + aw + 10;
                 if (msgs[i].is_bot) {  // blurple BOT tag
                     int bw = ui_text_bold_w(FS_TINY, "BOT") + 8;
@@ -4238,10 +4239,10 @@ static void draw_messages(void)
                     hx += bw + 8;
                 }
                 char tm[12]; hhmm(msgs[i].timestamp, tm);
-                if (tm[0]) { ui_text(hx, my + 4, FS_TINY, COL_TEXT_MUTED, tm);
+                if (tm[0]) { ui_text_clip(hx,my+4,FS_TINY,COL_TEXT_MUTED,tm,txt_x+tw-hx);
                              hx += ui_text_w(FS_TINY, tm) + 8; }
                 if (msgs[i].edited)
-                    ui_text(hx, my + 4, FS_TINY, COL_TEXT_MUTED, TR("(edited)","(editada)"));
+                    ui_text_clip(hx,my+4,FS_TINY,COL_TEXT_MUTED,TR("(edited)","(editada)"),txt_x+tw-hx);
                 int cy = my + hdr_h;
                 if (msgs[i].content[0]) {
                     ui_set_spoiler_reveal(spoiler_shown(msgs[i].id));
@@ -4293,7 +4294,7 @@ static void draw_messages(void)
     // Cover message content that scrolled out of the pane, then paint the header
     // on top - messages flow *under* the header/compose bar (no GXM clipping).
     ui_rect(g_msg_x, 0, msg_w, pane_top, COL_CHAT);  // top overflow
-    ui_rect(g_msg_x, pane_bot, msg_w, (SCREEN_H - 44) - pane_bot, COL_CHAT);  // bottom
+    ui_rect(g_msg_x,pane_bot,msg_w,SCREEN_H-pane_bot,COL_CHAT);
     draw_topbar(c, msg_w);
 
     // capture typing state while locked
@@ -4309,10 +4310,8 @@ static void draw_messages(void)
     store_unlock();
 
     if (typing) {
-        ui_rect(g_msg_x, SCREEN_H - 62, msg_w, 18, COL_CHAT);  // mask overlap
-        char t[128];
-        snprintf(t, sizeof(t), "%s is typing...", typ_name);
-        ui_text(g_msg_x + 16, SCREEN_H - 60, FS_SMALL, COL_TEXT_MUTED, t);
+        char t[128];snprintf(t,sizeof t,TR("%s is typing...","%s está digitando..."),typ_name);
+        ui_text_clip(g_msg_x+12,CHAT_BOTTOM+3,FS_TINY,COL_TEXT_MUTED,t,msg_w-24);
     }
 
     // Scrollbar (only when the content overflows).
@@ -4334,20 +4333,20 @@ static void draw_messages(void)
         s_jump_r[0] = jx; s_jump_r[1] = jy; s_jump_r[2] = 18;
     }
 
-    // Compose bar (Discord-style). Pressing Triangle opens the keyboard to send. A
-    // "+" button on the left opens the photo library to attach an image.
-    int cb_y = SCREEN_H - 46, cb_h = 40;
-    ui_rect(g_msg_x,cb_y-7,msg_w,47,COL_CHAT);
-    ui_rounded_rect(g_msg_x+5,cb_y,msg_w-10,cb_h,7,COL_ELEVATED);
-    // Fluxer-style composer: plus at left, tools at right, larger editable area.
-    int cy=cb_y+cb_h/2;
-    pi_draw(PI_PLUS,g_msg_x+26,cy,28,COL_TEXT_MUTED);
-    pi_draw(PI_AT,msg_right-85,cy,26,COL_TEXT_MUTED);
-    pi_draw(PI_IMAGE,msg_right-54,cy,26,COL_TEXT_MUTED);
-    pi_draw(PI_SMILEY,msg_right-22,cy,26,COL_TEXT_MUTED);
-    if(c){char ph[128];bool dm=c->type==CH_DM||c->type==CH_GROUP_DM;
-        snprintf(ph,sizeof ph,TR("Message %s%s","Enviar mensagem para %s%s"),dm?"@":"#",c->name);
-        ui_text_clip(g_msg_x+44,cb_y+10,FS_BODY,COL_TEXT_MUTED,ph,msg_w-151);
+    const int y=COMPOSE_TOP+4,h=COMPOSE_H-8,left=g_msg_x+6,right=msg_right-6,slot=COMPOSE_SLOT;
+    ui_rect(g_msg_x,COMPOSE_TOP,msg_w,COMPOSE_H,COL_CHAT);
+    ui_rounded_rect(left,y,slot-4,h,9,COL_ELEVATED);
+    pi_draw(PI_PLUS,left+(slot-4)/2,y+h/2,24,COL_TEXT_BRIGHT);
+    int inputx=left+slot,inputw=right-3*slot-inputx-4;
+    if(inputw>0){
+        ui_rounded_rect(inputx,y,inputw,h,9,COL_ELEVATED);
+        if(c)ui_text_clip(inputx+12,y+(h-FS_BODY)/2,FS_BODY,COL_TEXT_MUTED,TR("Message...","Mensagem..."),inputw-24);
+    }
+    const phosphor_icon tools[]={PI_AT,PI_IMAGE,PI_SMILEY};
+    for(int i=0;i<3;i++){
+        int x=right-(3-i)*slot;
+        ui_rounded_rect(x,y,slot-4,h,9,COL_ELEVATED);
+        pi_draw(tools[i],x+(slot-4)/2,y+h/2,23,COL_TEXT_BRIGHT);
     }
 }
 
@@ -4653,7 +4652,7 @@ static void draw_settings(void)
     ui_rect(12,416,SETTINGS_NAV_W-24,1,COL_DIVIDER);
     for(int i=0;i<8;i++){int yy=s_settings_nav_y[i];if(i==s_settings_page)ui_rounded_rect(8,yy,SETTINGS_NAV_W-16,36,8,COL_SELECTED);
         unsigned col=i==7?COL_RED:i==s_settings_page?COL_TEXT_BRIGHT:COL_TEXT_MUTED;
-        pi_draw(ico[i],29,yy+18,27,col);ui_text_clip(49,yy+8,FS_BODY,col,lab[i],SETTINGS_NAV_W-57);
+        pi_draw(ico[i],29,yy+18,22,col);ui_text_clip(51,yy+7,FS_SMALL,col,lab[i],SETTINGS_NAV_W-61);
     }
     const int cx=SETTINGS_NAV_W+30,cw=SCREEN_W-cx-40;
     int y=88;
@@ -5080,42 +5079,58 @@ static void draw_friends(void)
     ui_rect(0,0,SCREEN_W,SCREEN_H,COL_CHAT);
     ui_rect(0,0,SCREEN_W,54,COL_TOPBAR);
     char hdr[80];int count=__atomic_load_n(&s_friends_loading,__ATOMIC_ACQUIRE)?0:s_friends_n;snprintf(hdr,sizeof hdr,TR("Friends - %d","Amigos - %d"),count);
-    ui_text_bold(24,13,FS_TITLE,COL_TEXT_BRIGHT,s_friend_tab?TR("Add friend","Adicionar amigo"):hdr);
+    ui_text_bold_clip(24,12,FS_TITLE,COL_TEXT_BRIGHT,s_friend_tab?TR("Add friend","Adicionar amigo"):hdr,630);
     ui_rounded_rect(684,7,206,40,9,s_friend_tab?COL_ELEVATED:COL_GREEN);
     pi_draw(s_friend_tab?PI_CARET_LEFT:PI_PLUS,704,27,25,COL_WHITE);
     ui_text_clip(726,15,FS_SMALL,COL_WHITE,s_friend_tab?TR("Friends","Meus amigos"):TR("Add friend","Adicionar amigo"),157);
     pi_draw(PI_X,930,27,28,COL_TEXT_BRIGHT);
     if(s_friend_tab){
-        ui_text_bold(56,82,FS_HEADER,COL_TEXT_BRIGHT,TR("Find a friend by username","Encontre um amigo pelo nome de usuário"));
-        ui_text_wrapped(56,122,FS_SMALL,COL_TEXT_MUTED,TR("Use the exact Discord username, not the display name.","Use o @username exato do Discord, não o nome de exibição."),848,FS_SMALL+5);
-        ui_rounded_rect(56,168,848,56,10,COL_ELEVATED);
-        pi_draw(PI_MAGNIFYING_GLASS,82,196,27,COL_TEXT_MUTED);
-        ui_text_clip(110,183,FS_BODY,COL_TEXT_BRIGHT,s_friend_add_name[0]?s_friend_add_name:TR("Enter username","Pesquisar @username"),772);
+        ui_text_bold(24,70,FS_HEADER,COL_TEXT_BRIGHT,TR("Find people","Encontrar pessoas"));
+        ui_text_wrapped(24,103,FS_SMALL,COL_TEXT_MUTED,TR("Send by exact @username or find people already seen in chats and servers.","Envie pelo @username exato ou busque pessoas já vistas em conversas e servidores."),912,FS_SMALL+5);
+        ui_rounded_rect(24,140,628,54,10,COL_ELEVATED);
+        pi_draw(PI_MAGNIFYING_GLASS,50,167,24,COL_TEXT_MUTED);
+        ui_text_clip(78,154,FS_BODY,COL_TEXT_BRIGHT,s_friend_add_name[0]?s_friend_add_name:TR("Name or @username","Nome ou @username"),552);
         int loading=__atomic_load_n(&s_friends_loading,__ATOMIC_ACQUIRE);
-        ui_rounded_rect(56,246,848,56,10,loading?COL_ELEVATED:COL_BLURPLE);
-        ui_text_bold(78,261,FS_BODY,COL_WHITE,loading?TR("Please wait...","Aguarde..."):TR("Send friend request","Enviar pedido de amizade"));
+        ui_rounded_rect(666,140,270,54,10,loading?COL_ELEVATED:COL_BLURPLE);
+        ui_text_bold_clip(680,155,FS_SMALL,COL_WHITE,loading?TR("Please wait...","Aguarde..."):TR("Send by @username","Enviar pelo @username"),242);
         if(__atomic_load_n(&s_friend_result_ready,__ATOMIC_ACQUIRE)){
             int code=__atomic_load_n(&s_friend_result,__ATOMIC_RELAXED);
-            if(code>=200&&code<300)ui_text(56,326,FS_BODY,COL_GREEN,TR("Friend request sent!","Pedido de amizade enviado!"));
-            else{char err[160];snprintf(err,sizeof err,TR("Request failed (HTTP %d). Check the exact username.","Pedido não enviado (HTTP %d). Confira o @username."),code);ui_text_wrapped(56,326,FS_SMALL,COL_RED,err,848,FS_SMALL+5);}
+            if(code>=200&&code<300)ui_text(24,204,FS_SMALL,COL_GREEN,TR("Friend request sent!","Pedido de amizade enviado!"));
+            else{char err[120];snprintf(err,sizeof err,TR("Request failed (HTTP %d). Check username and privacy settings.","Pedido não enviado (HTTP %d). Confira o @username e a privacidade."),code);ui_text_clip(24,204,FS_SMALL,COL_RED,err,912);}
         }
-        ui_text_clip(56,505,FS_SMALL,COL_TEXT_MUTED,TR("Square: type   X: send   Circle: back","Quadrado: digitar   X: enviar   Círculo: voltar"),848);
+        ui_text_bold(24,249,FS_SMALL,COL_TEXT_MUTED,TR("KNOWN PEOPLE (LOCAL RESULTS)","PESSOAS CONHECIDAS (RESULTADOS LOCAIS)"));
+        memset(s_known_hit,0,sizeof s_known_hit);
+        if(!loading){
+            int shown=0;
+            for(int i=s_known_scroll;i<s_known_n&&shown<6;i++){
+                int already=0;for(int j=0;j<s_friends_n;j++)if(!strcmp(s_friends[j].id,s_known[i].id)){already=1;break;}if(already)continue;
+                int x=24+(shown%2)*466,y=280+(shown/2)*68;shown++;
+                ui_rounded_rect(x,y,446,60,8,COL_ELEVATED);
+                char url[256]="";if(s_known[i].avatar[0])snprintf(url,sizeof url,"https://cdn.discordapp.com/avatars/%s/%s.png?size=64",s_known[i].id,s_known[i].avatar);
+                draw_avatar(x+30,y+30,20,url,s_known[i].name,COL_BLURPLE);
+                ui_text_bold_clip(x+58,y+17,FS_BODY,COL_TEXT_BRIGHT,s_known[i].name,326);
+                ui_rounded_rect(x+392,y+8,46,44,9,COL_GREEN);pi_draw(PI_PLUS,x+415,y+30,24,COL_WHITE);
+                s_known_hit[i][0]=x+392;s_known_hit[i][1]=y+8;s_known_hit[i][2]=46;s_known_hit[i][3]=44;
+            }
+            if(!shown)ui_text_clip(24,288,FS_SMALL,COL_TEXT_MUTED,TR("No local matches. You can still send by exact username.","Sem resultados locais. Você ainda pode enviar pelo @username exato."),912);
+        }
+        ui_text_clip(24,514,FS_TINY,COL_TEXT_MUTED,TR("Square: type   X: send by username   Circle: back","Quadrado: digitar   X: enviar pelo @username   Círculo: voltar"),912);
         return;
     }
-    const int top=116,bot=506,w=452;
+    const int top=FRIEND_LIST_TOP,bot=FRIEND_LIST_BOT,w=452;
     int loading=__atomic_load_n(&s_friends_loading,__ATOMIC_ACQUIRE);
     for(int i=0;i<FRIEND_PAGE_MAX;i++){s_friends_hit_y0[i]=s_friends_hit_y1[i]=-9999;s_fbtn_a[i][2]=s_fbtn_b[i][2]=0;}
     int matched=0;
     // Do not consume the array while a REST worker can replace it.
     if(!loading){
         const char *q=s_friend_query[0]=='@'?s_friend_query+1:s_friend_query;
-        for(int i=0;i<s_friends_n;i++)if(!*q||istrstr(s_friends[i].name,q)||istrstr(s_friends[i].username,q))matched++;
+        store_lock();for(int i=0;i<s_friends_n;i++)if(friend_match(&s_friends[i],q))matched++;store_unlock();
         s_friends_max=(((matched+1)/2)-(bot-top)/FRIEND_ROW_H)*FRIEND_ROW_H;if(s_friends_max<0)s_friends_max=0;
         if(s_friends_scroll>s_friends_max)s_friends_scroll=s_friends_max;
         int n=0,scroll=(s_friends_scroll/FRIEND_ROW_H)*FRIEND_ROW_H;
         for(int i=0;i<s_friends_n;i++){
             discord_relationship *f=&s_friends[i];
-            if(*q&&!istrstr(f->name,q)&&!istrstr(f->username,q))continue;
+            store_lock();int match=friend_match(f,q);store_unlock();if(!match)continue;
             int x=20+(n%2)*468,y=top+(n/2)*FRIEND_ROW_H-scroll;n++;
             // Only complete rows accept taps or draw, avoiding header/footer overlap.
             if(y<top||y+FRIEND_ROW_H>bot)continue;
@@ -5139,12 +5154,16 @@ static void draw_friends(void)
             s_friend_hit_x0[i]=x;s_friend_hit_x1[i]=x+w;s_friends_hit_y0[i]=y;s_friends_hit_y1[i]=y+FRIEND_ROW_H-5;
         }
     }
-    if(loading)ui_text(24,136,FS_BODY,COL_TEXT_MUTED,TR("Loading friends...","Carregando amigos..."));
-    else if(!matched)ui_text(24,136,FS_BODY,COL_TEXT_MUTED,TR("No matching friends.","Nenhum amigo encontrado."));
-    ui_rounded_rect(20,58,920,50,9,COL_ELEVATED);
-    pi_draw(PI_MAGNIFYING_GLASS,44,83,27,COL_TEXT_MUTED);
-    ui_text_clip(68,69,FS_BODY,COL_TEXT_BRIGHT,s_friend_query[0]?s_friend_query:TR("Search friends by name or username","Buscar amigos por nome ou @username"),735);
-    pi_draw(PI_X,912,83,24,COL_TEXT_MUTED);
+    if(loading)ui_text(24,174,FS_BODY,COL_TEXT_MUTED,TR("Loading friends...","Carregando amigos..."));
+    else if(__atomic_load_n(&s_friend_load_error,__ATOMIC_ACQUIRE)&&!matched)ui_text_clip(24,174,FS_SMALL,COL_RED,TR("Could not load. Tap refresh.","Não foi possível carregar. Toque em atualizar."),912);
+    else if(!matched)ui_text(24,174,FS_BODY,COL_TEXT_MUTED,TR("No matching friends.","Nenhum amigo encontrado."));
+    const char *filters[]={TR("All","Todos"),TR("Online","Online"),TR("Friends","Amigos"),TR("Pending","Pendentes")};
+    for(int j=0;j<4;j++){int x=20+j*200;ui_rounded_rect(x,58,190,40,8,s_friend_filter==j?COL_BLURPLE:COL_ELEVATED);int tw=ui_text_bold_w(FS_SMALL,filters[j]);ui_text_bold(x+(190-tw)/2,68,FS_SMALL,s_friend_filter==j?COL_WHITE:COL_TEXT_BRIGHT,filters[j]);}
+    ui_rounded_rect(850,58,90,40,8,COL_ELEVATED);ui_text_bold_clip(860,68,FS_SMALL,COL_TEXT_BRIGHT,TR("Refresh","Atualizar"),74);
+    ui_rounded_rect(20,102,920,44,9,COL_ELEVATED);
+    pi_draw(PI_MAGNIFYING_GLASS,44,124,24,COL_TEXT_MUTED);
+    ui_text_clip(68,112,FS_BODY,COL_TEXT_BRIGHT,s_friend_query[0]?s_friend_query:TR("Search friends by name or username","Buscar amigos por nome ou @username"),800);
+    pi_draw(PI_X,912,124,22,COL_TEXT_MUTED);
     ui_rect(0,506,SCREEN_W,38,COL_TOPBAR);
     ui_text_clip(24,514,FS_TINY,COL_TEXT_MUTED,TR("Square: search   Triangle: add   Circle: close","Quadrado: buscar   Triângulo: adicionar   Círculo: fechar"),912);
 }
@@ -5447,8 +5466,8 @@ static void draw_call_panel(void){
         if(speaking)ui_rounded_rect(x-2,y-2,220,112,12,RGBA8(35,165,90,255));
         ui_rounded_rect(x,y,216,108,10,COL_ELEVATED);
         draw_avatar(x+108,y+34,24,url,name,COL_BLURPLE);
-        if(deafened){pi_draw(PI_HEADPHONES_SLASH,x+194,y+18,24,COL_RED);pi_draw(PI_MICROPHONE_SLASH,x+164,y+18,22,COL_RED);}
-        else if(muted)pi_draw(PI_MICROPHONE_SLASH,x+194,y+18,24,COL_RED);
+        if(deafened){pi_draw(PI_HEADPHONES_SLASH,x+194,y+18,20,COL_RED);pi_draw(PI_MICROPHONE_SLASH,x+164,y+18,19,COL_RED);}
+        else if(muted)pi_draw(PI_MICROPHONE_SLASH,x+194,y+18,20,COL_RED);
         else if(speaking)pi_draw(PI_MICROPHONE,x+194,y+18,22,RGBA8(35,165,90,255));
         ui_text_clip(x+12,y+64,FS_BODY,COL_TEXT_BRIGHT,name,192);
         if(peers[i].streaming||peers[i].video)ui_text_clip(x+12,y+88,FS_TINY,COL_GREEN,peers[i].streaming?TR("Streaming (view unsupported)","Ao vivo (sem player)"):TR("Camera on","Câmera ligada"),192);

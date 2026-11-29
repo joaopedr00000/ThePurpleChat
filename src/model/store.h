@@ -220,6 +220,8 @@ const char *store_member_nick(const char *user_id);
 // Caller holds store lock. Copy identity instead of exposing cache pointers.
 void store_user_cache(const char *id,const char *name,const char *avatar);
 int store_user_identity(const char *id,char name[80],char avatar[40]);
+typedef struct {char id[24],name[80],avatar[40];} store_known_user;
+int store_search_known_users(const char *query,store_known_user *out,int max); // caller holds store lock
 // Update a member's presence (PRESENCE_UPDATE). Returns true if an entry
 // changed. status: 0 offline, 1 online, 2 idle, 3 dnd.
 bool store_set_presence(const char *user_id, int status);

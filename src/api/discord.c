@@ -1030,7 +1030,7 @@ int discord_get_relationships(discord_relationship *out, int max,
 
 int discord_friend_add(const char *username, const char *token, const char *cacert_path)
 {
-    json_t *body = json_pack("{s:s}", "username", username);
+    json_t *body = json_pack("{s:s,s:n}", "username", username,"discriminator");
     char *bs = json_dumps(body, JSON_COMPACT);
     json_decref(body);
     int r = api_perform("POST", DISCORD_API_BASE "/users/@me/relationships",

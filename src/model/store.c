@@ -476,6 +476,25 @@ int store_user_identity(const char *id,char name[80],char avatar[40]){
     return 0;
 }
 
+static int known_match(const char *name,const char *q){
+    if(!q||!*q)return 0;
+    for(const char *s=name;*s;s++){const char *a=s,*b=q;while(*a&&*b){unsigned x=(unsigned char)*a,y=(unsigned char)*b;if(x>='A'&&x<='Z')x+=32;if(y>='A'&&y<='Z')y+=32;if(x!=y)break;a++;b++;}if(!*b)return 1;}
+    return 0;
+}
+static void known_add(const char *id,const char *name,const char *avatar,const char *q,store_known_user *out,int *n,int max){
+    if(*n>=max||!id||!*id||!name||!*name||!strcmp(id,S->me_id)||store_is_blocked(id)||!known_match(name,q))return;
+    for(int i=0;i<*n;i++)if(!strcmp(out[i].id,id))return;
+    store_known_user *u=&out[(*n)++];snprintf(u->id,sizeof u->id,"%s",id);snprintf(u->name,sizeof u->name,"%s",name);snprintf(u->avatar,sizeof u->avatar,"%s",avatar?avatar:"");
+}
+int store_search_known_users(const char *query,store_known_user *out,int max){
+    int n=0;if(!query||!*query||!out||max<=0)return 0;
+    for(int i=0;i<S->dm_count&&n<max;i++)if(S->dms[i].type==CH_DM)known_add(S->dms[i].recipient_id,S->dms[i].name,S->dms[i].avatar,query,out,&n,max);
+    for(int i=0;i<S->member_count&&n<max;i++)if(!S->members[i].is_group)known_add(S->members[i].id,S->members[i].text,S->members[i].avatar,query,out,&n,max);
+    for(unsigned i=0;i<S->users_count&&n<max;i++)known_add(S->users[i].id,S->users[i].name,S->users[i].avatar,query,out,&n,max);
+    for(int i=S->message_count-1;i>=0&&n<max;i--)known_add(S->messages[i].author_id,S->messages[i].author,S->messages[i].avatar,query,out,&n,max);
+    return n;
+}
+
 const char *store_member_nick(const char *user_id)
 {
     if (!user_id || !user_id[0]) return NULL;
