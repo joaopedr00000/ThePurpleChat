@@ -10,6 +10,7 @@
 #include "ui/imagecache.h"
 #include "auth/tokenstore.h"
 #include "media/video_player.h"
+#include "media/audio_player.h"
 #include "media/record.h"
 #include "model/store.h"
 #include "model/settings.h"
@@ -232,6 +233,8 @@ static int       s_nrhit;
 
 typedef struct { char url[600]; int x0, y0, x1, y1; } img_hit;
 static img_hit  s_imghit[24];
+static struct {char url[600],name[96];int x0,y0,x1,y1;} s_audiohit[16];
+static int s_naudiohit;
 static int      s_nimghit;
 static bool     s_lightbox_open;
 static float s_lightbox_zoom=1.0f;
@@ -1278,6 +1281,7 @@ static void set_toast(const char *msg)
 // dots); GIFs and new images are reported separately via imagecache_*
 bool browser_wants_redraw(void)
 {
+    if(audio_player_visible())return true;
     char incoming[24];if(voice_incoming(incoming))return true;
     if(s_preview_until&&now_ms()<s_preview_until)return true;
     if(s_gain_dirty||__atomic_load_n(&s_send_done,__ATOMIC_ACQUIRE))return true;
@@ -2370,6 +2374,7 @@ static void menu_react(int idx)
 
 void browser_input(unsigned pressed, unsigned held, int ly)
 {
+    if(audio_player_visible()){char cid[24];if(voice_incoming(cid)||voice_active())audio_player_close();else{audio_player_input(pressed);return;}}
     char incoming[24];if(voice_incoming(incoming)){if(pressed&SCE_CTRL_CROSS){if(voice_accept(incoming,s_token,s_cacert)==0)s_call_panel=true;else set_toast(TR("Use voice experimental build","Use a versão experimental de voz"));}else if(pressed&SCE_CTRL_CIRCLE)voice_incoming_update(incoming,0);return;}
     if(voice_active()&&g_settings.push_to_talk)pressed&=~SCE_CTRL_SELECT;
     if(s_call_panel){if((pressed&SCE_CTRL_LEFT)&&s_call_sel>0)s_call_sel--;if((pressed&SCE_CTRL_RIGHT)&&s_call_sel+1<s_call_hit_n)s_call_sel++;if((pressed&SCE_CTRL_UP)&&s_call_sel>=4)s_call_sel-=4;if((pressed&SCE_CTRL_DOWN)&&s_call_sel+4<s_call_hit_n)s_call_sel+=4;if(pressed&SCE_CTRL_LTRIGGER)call_gain_step(-5);if(pressed&SCE_CTRL_RTRIGGER)call_gain_step(5);if(pressed&SCE_CTRL_CIRCLE)s_call_panel=false;else if(pressed&SCE_CTRL_TRIANGLE)voice_set_deafened(!voice_deafened());else if((pressed&SCE_CTRL_SQUARE)&&voice_audio_mic_available()&&(!voice_audio_muted()||voice_media_ready()))voice_set_muted(!voice_audio_muted());return;}
@@ -2556,6 +2561,7 @@ void browser_input(unsigned pressed, unsigned held, int ly)
 
 void browser_touch(int x, int y, int dy, bool tap)
 {
+    if(audio_player_visible()){audio_player_touch(x,y,tap);return;}
     char incoming[24];if(voice_incoming(incoming)){if(tap&&y>=290&&y<350){if(x>=270&&x<470){if(voice_accept(incoming,s_token,s_cacert)==0)s_call_panel=true;else set_toast(TR("Use voice experimental build","Use a versão experimental de voz"));}else if(x>=490&&x<690)voice_incoming_update(incoming,0);}return;}
     if(s_call_panel){if(tap){if(y>=96&&y<456&&x>=24){int i=((y-96)/120)*4+(x-24)/232;if(i>=0&&i<s_call_hit_n){s_call_sel=i;int left=24+(i%4)*232,top=96+(i/4)*120;if(s_call_hit[i][0]&&y>=top+84&&y<top+108){int gain=(x-left-12)*200/144;voice_peer_set_volume(s_call_hit[i],gain);}return;}}if(y<64&&x>SCREEN_W-84)s_call_panel=false;else if(y>SCREEN_H-65&&x>SCREEN_W-180){voice_leave();s_call_panel=false;}else if(y>SCREEN_H-65&&x>=190&&x<384)voice_set_deafened(!voice_deafened());else if(y>SCREEN_H-65&&x<180&&voice_audio_mic_available()&&(!voice_audio_muted()||voice_media_ready()))voice_set_muted(!voice_audio_muted());}return;}
     if(s_inbox_mode==1){notification_touch(x,y,dy,tap);return;}
@@ -2944,6 +2950,9 @@ void browser_touch(int x, int y, int dy, bool tap)
             compose_message();return;
         }
         if(x>=g_msg_x&&x<msg_right0&&y>TOPBAR_H&&y<CHAT_BOTTOM){
+            for(int i=0;i<s_naudiohit;i++)if(x>=s_audiohit[i].x0&&x<s_audiohit[i].x1&&y>=s_audiohit[i].y0&&y<s_audiohit[i].y1){
+                if(!audio_player_open(s_audiohit[i].url,s_audiohit[i].name,s_cacert))set_toast(TR("Audio unavailable (close call or retry)","Áudio indisponível (encerre a chamada ou tente novamente)"));return;
+            }
             // Tapping a video card plays it fullscreen (hardware decode).
             for (int i = 0; i < s_nvidhit; i++)
                 if (x >= s_vidhit[i].x0 && x < s_vidhit[i].x1 &&
@@ -3700,6 +3709,12 @@ static void draw_message_file(int x, int y, const message *m, int tw)
 {
     int cw = tw < 340 ? tw : 340, ch = 52;
     ui_rounded_rect(x, y, cw, ch, 8, COL_SIDEBAR);
+    if(m->has_audio){
+        ui_rounded_rect(x+8,y+7,38,38,8,COL_BLURPLE);ui_text_bold(x+20,y+16,FS_SMALL,COL_WHITE,"> ");
+        ui_text_bold_clip(x+52,y+5,FS_SMALL,COL_TEXT_BRIGHT,m->file_name,cw-64);
+        ui_text_clip(x+52,y+28,FS_TINY,COL_TEXT_MUTED,TR("Play audio recording","Reproduzir gravação"),cw-64);
+        if(s_naudiohit<16&&y+ch>TOPBAR_H&&y<CHAT_BOTTOM){int i=s_naudiohit++;snprintf(s_audiohit[i].url,600,"%s",m->video_url);snprintf(s_audiohit[i].name,96,"%s",m->file_name);s_audiohit[i].x0=x;s_audiohit[i].y0=y;s_audiohit[i].x1=x+cw;s_audiohit[i].y1=y+ch;}return;
+    }
     ui_rounded_rect(x + 10, y + 10, 32, 32, 6, COL_BLURPLE);  // file icon
     ui_text_bold(x + 20, y + 16, FS_SMALL, COL_WHITE, "\xE2\xAC\x87");  // down arrow
     char sz[24]; human_size(m->file_size, sz, sizeof(sz));
@@ -4205,6 +4220,7 @@ static void draw_forum(int msg_w)
 
 static void draw_messages(void)
 {
+    s_naudiohit=0;
     int msg_right = SCREEN_W - s_member_w;  // right edge (member panel takes the rest)
     int msg_w = msg_right - g_msg_x;
     ui_rect(g_msg_x, 0, msg_w, SCREEN_H, COL_CHAT);
@@ -5768,7 +5784,7 @@ static void draw_incoming_call(const char *cid){
 void browser_draw(void)
 {
     if(voice_mic_test_active()&&(!s_settings_open||s_settings_page!=2))voice_mic_test_stop();
-    char incoming[24];if(voice_incoming(incoming)){if(voice_mic_test_active())voice_mic_test_stop();draw_incoming_call(incoming);return;}
+    char incoming[24];if(voice_incoming(incoming)){audio_player_close();if(voice_mic_test_active())voice_mic_test_stop();draw_incoming_call(incoming);return;}
     if(!voice_active())s_call_panel=false;
     if(s_call_panel){draw_call_panel();return;}
     imagecache_frame_begin();  // reset the "a GIF drew this frame" dirty signal
@@ -5823,4 +5839,5 @@ void browser_draw(void)
     draw_toast();
     if(!s_menu&&!s_prof_open&&!s_settings_open&&!s_compose_active&&!s_discover_open&&!s_search_open&&!s_friends_open&&!s_lightbox_open&&!s_confirm_open&&!s_forward_open&&!s_mention_open){preview_pump();draw_preview();}
     draw_inline_composer();  // on top: the live message box under the keyboard
+    if(audio_player_visible())audio_player_draw();
 }
