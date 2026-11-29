@@ -856,6 +856,9 @@ static void parse_ready_js(int d)
         if (lr[0]) snprintf(c->last_read_id, sizeof c->last_read_id, "%s", lr);
         c->mentions = (int)jt_int(jt_get(e, "mention_count"));
         c->unread = snowflake_gt(c->last_message_id, lr[0] ? lr : NULL) || c->mentions > 0;
+        int uc=jt_get(e,"unread_count");
+        long long count=jt_int(uc);bool exact=jt_is_prim(uc)&&count>0;
+        store_seed_dm_unread(c,exact?(count>100?100:(int)count):c->mentions,exact);
     }
 
     int mp = jt_get(d, "merged_presences");
@@ -1117,6 +1120,9 @@ static void parse_ready(json_t *d)
         if (lr) snprintf(c->last_read_id, sizeof(c->last_read_id), "%s", lr);
         c->mentions = (int)json_integer_value(json_object_get(e, "mention_count"));
         c->unread = snowflake_gt(c->last_message_id, lr) || c->mentions > 0;
+        json_t *uc=json_object_get(e,"unread_count");
+        json_int_t count=json_integer_value(uc);bool exact=json_is_integer(uc)&&count>0;
+        store_seed_dm_unread(c,exact?(count>100?100:(int)count):c->mentions,exact);
     }
 
     // Seed presence from READY. User accounts use `merged_presences`; some
@@ -1246,8 +1252,16 @@ static void parse_message_create(json_t *d)
         discord_json_to_message(d, &msg);
         store_push_message(&msg);
         channel *c = store_find_channel(cid);  // keep it read + current
-        if (c) { c->unread = false; c->mentions = 0;
-                 if (mid) snprintf(c->last_message_id, sizeof(c->last_message_id), "%s", mid); }
+        if (c) {
+            if(snowflake_gt(mid,c->last_message_id))snprintf(c->last_message_id,sizeof c->last_message_id,"%s",mid);
+            store_mark_read(cid);
+        }
+    } else if(sender&&me_id&&*me_id&&!strcmp(sender,me_id)){
+        /* Own messages never increment an unread badge. */
+        channel *c=store_find_channel(cid);
+        if(c&&snowflake_gt(mid,c->last_message_id)){
+            snprintf(c->last_message_id,sizeof c->last_message_id,"%s",mid);store_touch();
+        }
     } else {
         // mark unread; count a mention if it @-mentions us or @everyone
         bool mention = json_is_true(json_object_get(d, "mention_everyone"));
@@ -1598,6 +1612,10 @@ static int run_connection(bool resuming)
                         parse_ready_supplemental(d);  // friend/member presences live here
                     } else if (t && strcmp(t, "MESSAGE_CREATE") == 0) {
                         parse_message_create(d);
+                    } else if (t && strcmp(t, "MESSAGE_ACK") == 0) {
+                        const char *cid=json_string_value(json_object_get(d,"channel_id"));
+                        const char *mid=json_string_value(json_object_get(d,"message_id"));
+                        if(cid&&mid){store_lock();store_ack_read(cid,mid);store_unlock();}
                     } else if (t && strcmp(t, "MESSAGE_UPDATE") == 0) {
                         parse_message_update(d);
                     } else if (t && strcmp(t, "MESSAGE_DELETE") == 0) {
