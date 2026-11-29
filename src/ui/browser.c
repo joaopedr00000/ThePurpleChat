@@ -9,6 +9,9 @@
 #include "ui/camera.h"
 #include "ui/imagecache.h"
 #include "auth/tokenstore.h"
+#include "auth/privatefile.h"
+#include <mbedtls/platform_util.h>
+#include <psp2/io/stat.h>
 #include "media/video_player.h"
 #include "media/audio_player.h"
 #include "media/record.h"
@@ -383,13 +386,15 @@ static volatile bool s_me_loading;
 static int s_my_status=1;
 static char s_me_custom[128];
 static int s_set_scroll,s_settings_page,s_settings_focus;
-static const int s_settings_pages[]={0,2,3,4,5,6,7};
-enum { SA_NAME=1,SA_AVATAR,SA_BIO,SA_CUSTOM,SA_SWITCH,SA_LOCK,SA_LOCK_SET,SA_LOCK_REMOVE,SA_LOGOUT,SA_MIC_TEST,SA_AUDIO_TEST,SA_MIC_GAIN,SA_OUT_GAIN,SA_MIC_SOURCE,SA_NOISE,SA_PTT,SA_SENS,SA_ECHO,SA_STATUS=20,SA_PREF=30 };
+static const int s_settings_pages[]={0,2,3,4,5,6,8,7};
+#define SETTINGS_PAGE_COUNT ((int)(sizeof s_settings_pages/sizeof s_settings_pages[0]))
+#define SETTINGS_NAV_STEP 48
+enum { SA_NAME=1,SA_AVATAR,SA_BIO,SA_CUSTOM,SA_SWITCH,SA_LOCK,SA_LOCK_SET,SA_LOCK_REMOVE,SA_LOGOUT,SA_MIC_TEST,SA_AUDIO_TEST,SA_MIC_GAIN,SA_OUT_GAIN,SA_MIC_SOURCE,SA_NOISE,SA_PTT,SA_SENS,SA_ECHO,SA_STATUS=20,SA_PREF=30,SA_SECURITY_MONITOR=50 };
 typedef struct {int id,x,y,w,h;} setting_hit;
 static setting_hit s_setting_hits[24];
 static int s_setting_n;
 static bool s_settings_content_focus;
-static int settings_nav_index(void){for(int i=0;i<7;i++)if(s_settings_pages[i]==s_settings_page)return i;return 0;}
+static int settings_nav_index(void){for(int i=0;i<SETTINGS_PAGE_COUNT;i++)if(s_settings_pages[i]==s_settings_page)return i;return 0;}
 static void settings_select_page(int page){s_settings_page=page;s_settings_focus=0;s_settings_content_focus=false;s_setting_n=0;}
 static void settings_action(int id,int x,int tap);
 
@@ -2536,7 +2541,7 @@ void browser_input(unsigned pressed, unsigned held, int ly)
         }else{
             int i=settings_nav_index();
             if((pressed&SCE_CTRL_UP)&&i>0)settings_select_page(s_settings_pages[i-1]);
-            if((pressed&SCE_CTRL_DOWN)&&i<6)settings_select_page(s_settings_pages[i+1]);
+            if((pressed&SCE_CTRL_DOWN)&&i<SETTINGS_PAGE_COUNT-1)settings_select_page(s_settings_pages[i+1]);
             if(pressed&SCE_CTRL_CROSS)s_settings_content_focus=true;
         }
         return;
@@ -2945,7 +2950,7 @@ void browser_touch(int x, int y, int dy, bool tap)
     if(s_settings_open){
         if(tap&&x>=900&&y<62){if(s_settings_page==1)settings_select_page(0);else s_settings_open=false;return;}
         if(x<SETTINGS_NAV_W){
-            if(tap&&y>=88&&y<88+7*54)settings_select_page(s_settings_pages[(y-88)/54]);
+            if(tap&&y>=88&&y<88+SETTINGS_PAGE_COUNT*SETTINGS_NAV_STEP)settings_select_page(s_settings_pages[(y-88)/SETTINGS_NAV_STEP]);
             return;
         }
         for(int i=0;i<s_setting_n;i++){
@@ -4954,6 +4959,7 @@ static void settings_action(int id,int x,int tap){
     else if(id==SA_CUSTOM){char t[128];snprintf(t,sizeof t,"%s",s_me_custom);if(ime_get_text(TR("Custom status","Status personalizado"),s_me_custom,t,sizeof t)){snprintf(s_me_custom,sizeof s_me_custom,"%s",t);gateway_set_custom_status(t);}}
     else if(id==SA_SWITCH)open_accounts();
     else if(id==SA_LOCK)settings_select_page(1);
+    else if(id==SA_SECURITY_MONITOR){g_settings.perf_overlay^=1;settings_save();}
     else if(id==SA_LOCK_SET)password_edit(0);
     else if(id==SA_LOCK_REMOVE&&settings_locked())password_edit(1);
     else if(id==SA_LOGOUT){if(s_settings_page!=7)settings_select_page(7);else{s_logout_req=true;s_settings_open=false;}}
@@ -5012,9 +5018,9 @@ static void draw_settings(void){
     if(uid[0]&&avatar[0])snprintf(u,sizeof u,"https://cdn.discordapp.com/avatars/%s/%s.png?size=128",uid,avatar);
     ui_text_bold_clip(18,18,FS_HEADER,COL_TEXT_BRIGHT,TR("Settings","Configurações"),SETTINGS_NAV_W-36);
     ui_text_clip(18,51,FS_TINY,COL_TEXT_MUTED,TR("Discord for PS Vita","Discord para PS Vita"),SETTINGS_NAV_W-36);
-    const char *lab[]={TR("Account","Conta"),TR("App lock","Bloqueio por senha"),TR("Voice & video","Voz e vídeo"),TR("Appearance","Aparência"),TR("Accessibility","Acessibilidade"),TR("System","Sistema"),TR("Language & time","Idioma e horário"),TR("Log out","Sair")};
-    const phosphor_icon ico[]={PI_USER,PI_SHIELD,PI_MICROPHONE,PI_PAINT_BRUSH,PI_TEXT_AA,PI_MONITOR,PI_TRANSLATE,PI_SIGN_OUT};
-    for(int i=0;i<7;i++){int page=s_settings_pages[i],y=88+i*54,active=page==s_settings_page||(page==0&&s_settings_page==1);
+    const char *lab[]={TR("Account","Conta"),TR("App lock","Bloqueio por senha"),TR("Voice & video","Voz e vídeo"),TR("Appearance","Aparência"),TR("Accessibility","Acessibilidade"),TR("System","Sistema"),TR("Language & time","Idioma e horário"),TR("Log out","Sair"),TR("Security & privacy","Segurança e privacidade")};
+    const phosphor_icon ico[]={PI_USER,PI_SHIELD,PI_MICROPHONE,PI_PAINT_BRUSH,PI_TEXT_AA,PI_MONITOR,PI_TRANSLATE,PI_SIGN_OUT,PI_SHIELD};
+    for(int i=0;i<SETTINGS_PAGE_COUNT;i++){int page=s_settings_pages[i],y=88+i*SETTINGS_NAV_STEP,active=page==s_settings_page||(page==0&&s_settings_page==1);
         if(active){ui_rounded_rect(8,y,SETTINGS_NAV_W-16,48,9,COL_SELECTED);ui_rect(8,y+8,3,32,COL_BLURPLE);}
         unsigned col=page==7?COL_RED:active?COL_TEXT_BRIGHT:COL_TEXT_MUTED;
         pi_draw(ico[page],30,y+24,22,col);ui_text_clip(54,y+13,FS_SMALL,col,lab[page],SETTINGS_NAV_W-64);
@@ -5080,6 +5086,25 @@ static void draw_settings(void){
 #else
         setting_button(SA_ECHO,cx+bw+10,484,bw,40,TR("Echo cancel unavailable","Cancelamento de eco indisponível"),COL_ELEVATED,COL_TEXT_MUTED);
 #endif
+        return;
+    }
+    if(s_settings_page==8){
+        char cache[128];snprintf(cache,sizeof cache,TR("Encrypted image cache: %u MiB (last scan)","Cache criptografado: %u MiB (última leitura)"),imagecache_disk_bytes()/1048576u);
+        ui_text_bold_clip(cx,82,FS_BODY,COL_TEXT_BRIGHT,TR("Local data protection","Proteção de dados locais"),cw);
+        ui_text_clip(cx,116,FS_SMALL,tokenstore_unlocked()?COL_GREEN:COL_TEXT_MUTED,tokenstore_unlocked()?TR("Vault unlocked - AES-256-GCM","Cofre aberto - AES-256-GCM"):TR("Temporary credential session","Sessão temporária de credenciais"),cw);
+        ui_text_clip(cx,150,FS_SMALL,COL_TEXT_MUTED,tokenstore_unlocked()?TR("Account-specific keys; encrypted notes and cache","Chaves por conta; notas e cache criptografados"):TR("No new disk image cache; notes need vault","Sem cache novo em disco; notas exigem cofre"),cw);
+        ui_text_clip(cx,184,FS_SMALL,COL_TEXT_MUTED,cache,cw);
+        ui_text_bold_clip(cx,225,FS_BODY,COL_TEXT_BRIGHT,TR("Connection and voice","Conexão e voz"),cw);
+        ui_text_clip(cx,258,FS_SMALL,COL_TEXT_MUTED,TR("TLS policy: 1.2+ / certificate and hostname required","Política TLS: 1.2+ / certificado e domínio obrigatórios"),cw);
+        char status[128];snprintf(status,sizeof status,TR("Gateway: %s | Voice: %s","Gateway: %s | Voz: %s"),gateway_status(),voice_active()?voice_status():TR("Inactive","Inativa"));
+        ui_text_clip(cx,292,FS_SMALL,COL_TEXT_MUTED,status,cw);
+        ui_text_clip(cx,326,FS_SMALL,COL_TEXT_MUTED,voice_media_ready()?TR("Voice media keys ready","Chaves de mídia de voz prontas"):TR("Voice media keys not ready","Chaves de mídia de voz não prontas"),cw);
+#if VD_UNSAFE_VPK
+        ui_text_clip(cx,365,FS_SMALL,COL_TEXT_MUTED,TR("VPK: elevated permissions","VPK: permissões elevadas"),cw);
+#else
+        ui_text_clip(cx,365,FS_SMALL,COL_TEXT_MUTED,TR("VPK: restricted permission build","VPK: compilação com permissões restritas"),cw);
+#endif
+        setting_button(SA_SECURITY_MONITOR,cx,414,cw,48,g_settings.perf_overlay?TR("Security monitor: ON","Monitor de segurança: ligado"):TR("Security monitor: OFF","Monitor de segurança: desligado"),COL_ELEVATED,COL_TEXT_BRIGHT);
         return;
     }
     if(s_settings_page==7){ui_text_wrapped(cx,92,FS_BODY,COL_TEXT,TR("Sign out of the current account?","Sair da conta atual?"),cw,FS_BODY+6);setting_button(SA_LOGOUT,cx,170,cw,56,TR("Log out","Sair da conta"),COL_RED,COL_WHITE);return;}
@@ -5734,17 +5759,34 @@ static void draw_inline_composer(void)
 
 // Personal notes are explicitly local, per account, and saved only on confirmation.
 static void open_personal_note(void){
-    char uid[24],path[128],note[1024]={0},next[1024];
+    char uid[24],path[128],legacy[128],note[1024]={0},next[1024]={0};
+    unsigned char key[32],*buf=NULL;size_t n=0;
     store_lock();snprintf(uid,sizeof uid,"%s",store_me_id());store_unlock();
-    if(!uid[0]||strspn(uid,"0123456789")!=strlen(uid))return;
-    snprintf(path,sizeof path,"ux0:data/cordless/notes-%s.txt",uid);
-    SceUID fd=sceIoOpen(path,SCE_O_RDONLY,0);
-    if(fd>=0){int n=sceIoRead(fd,note,sizeof note-1);if(n>0)note[n]=0;sceIoClose(fd);}
-    if(!ime_get_text(TR("Personal notes (local)","Notas pessoais (local)"),note,next,sizeof next))return;
-    fd=sceIoOpen(path,SCE_O_WRONLY|SCE_O_CREAT|SCE_O_TRUNC,0600);
-    if(fd<0){set_toast(TR("Could not save note","Não foi possível salvar a nota"));return;}
-    int n=sceIoWrite(fd,next,strlen(next));sceIoClose(fd);
-    set_toast(n==(int)strlen(next)?TR("Note saved on this Vita","Nota salva neste Vita"):TR("Could not save note","Não foi possível salvar a nota"));
+    if(!tokenstore_account_key(uid,"personal-notes",key)){
+        set_toast(TR("Unlock vault to use local notes","Abra o cofre para usar notas locais"));return;
+    }
+    snprintf(path,sizeof path,"ux0:data/cordless/notes-%s.vdp",uid);
+    snprintf(legacy,sizeof legacy,"ux0:data/cordless/notes-%s.txt",uid);
+    int rc=privatefile_read(path,key,sizeof note-1,&buf,&n);
+    if(rc<0){set_toast(TR("Encrypted note unreadable","Nota criptografada ilegível"));goto done;}
+    if(rc==1){memcpy(note,buf,n);mbedtls_platform_zeroize(buf,n+1);free(buf);buf=NULL;}
+    else {
+        SceUID fd=sceIoOpen(legacy,SCE_O_RDONLY,0);
+        if(fd>=0){
+            int r=sceIoRead(fd,note,sizeof note-1);unsigned char extra;
+            bool ok=r>=0&&sceIoRead(fd,&extra,1)==0;sceIoClose(fd);
+            if(!ok){set_toast(TR("Legacy note could not be read","Nota antiga não pôde ser lida"));goto done;}
+            note[r]=0;
+        }
+    }
+    if(!ime_get_text(TR("Personal notes (encrypted)","Notas pessoais (criptografadas)"),note,next,sizeof next))goto done;
+    bool ok=privatefile_write(path,key,(const unsigned char*)next,strlen(next));
+    if(ok)ok=privatefile_read(path,key,sizeof next-1,&buf,&n)==1&&n==strlen(next)&&!memcmp(buf,next,n);
+    if(ok){sceIoRemove(legacy);sceIoSync("ux0:",0);}
+    set_toast(ok?TR("Encrypted note saved","Nota criptografada salva"):TR("Could not save note","Não foi possível salvar a nota"));
+done:
+    if(buf){mbedtls_platform_zeroize(buf,n+1);free(buf);}
+    mbedtls_platform_zeroize(key,sizeof key);mbedtls_platform_zeroize(note,sizeof note);mbedtls_platform_zeroize(next,sizeof next);
 }
 static int discover_worker(SceSize sz,void *arg){
     (void)sz;(void)arg;static discord_discovery_guild rows[DISC_MAX];
