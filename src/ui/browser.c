@@ -2623,8 +2623,13 @@ static void call_control_activate(int id){
         else s_call_hang_armed=1;
     }
 }
+extern void demo_notification(void);
 void browser_input(unsigned pressed, unsigned held, int ly)
 {
+    if((held&(SCE_CTRL_LTRIGGER|SCE_CTRL_RTRIGGER))==(SCE_CTRL_LTRIGGER|SCE_CTRL_RTRIGGER)&&!voice_active()){
+        if(pressed&SCE_CTRL_TRIANGLE){s_pad_options=false;s_settings_open=false;voice_incoming_update("900000000000001001",1);return;}
+        if(pressed&SCE_CTRL_SQUARE){s_pad_options=false;s_settings_open=false;demo_notification();return;}
+    }
     if(browser_video_modal_active())return;
     if(audio_player_visible()){char cid[24];if(voice_incoming(cid)||voice_active())audio_player_close();else{audio_player_input(pressed);return;}}
     char incoming[24];if(voice_incoming(incoming)){if(pressed&SCE_CTRL_CROSS){if(voice_accept(incoming,s_token,s_cacert)==0){s_call_panel=true;s_call_controls=false;s_call_hang_armed=0;s_pad_options=false;}else set_toast(TR("Use voice experimental build","Use a versão experimental de voz"));}else if(pressed&SCE_CTRL_CIRCLE)voice_incoming_update(incoming,0);return;}

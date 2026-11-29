@@ -191,3 +191,5 @@ int discord_forward_message(const char *to_channel_id, const char *from_channel_
 void discord_json_to_message(json_t *m, message *out){memset(out,0,sizeof *out);}
 void discord_call_summary(message *out,const char *ended_timestamp,int ended){out->call_ended=ended!=0;}
 void discord_call_participants(message *out,json_t *call){(void)out;(void)call;}
+
+void demo_notification(void){store_lock();const char *c=strcmp(store_open_channel(),DM)?DM:"900000000000001002";message m;make(&m,c,!strcmp(c,DM)?1:2,"Hey! Ready for the Vita showcase?");remember(&m);store_bump_unread(c,m.id,true);store_notice_set(c,m.id,m.author,m.content);store_unlock();}

@@ -10,11 +10,11 @@ static const char *peers[]={"900000000000000001","900000000000000002","900000000
 static unsigned long long ms(void){return sceKernelGetProcessTimeWide()/1000ull;}
 static int idx(const char *id){for(int i=0;i<5;i++)if(!strcmp(peers[i],id))return i;return 0;}
 static int private_call;
-static int join(const char *c,int priv){snprintf(cid,sizeof cid,"%s",c);incoming[0]=0;mute=1;deaf=0;private_call=priv;started=ms();sounds_play(priv?SOUND_RINGBACK:SOUND_JOIN);return 0;}
+static int join(const char *c,int priv){snprintf(cid,sizeof cid,"%s",c);incoming[0]=0;sounds_ring(0);mute=1;deaf=0;private_call=priv;started=ms();sounds_play(priv?SOUND_RINGBACK:SOUND_JOIN);return 0;}
 int voice_join(const char*g,const char*c,const char*t,const char*ca){return join(c,0);}
 int voice_join_private(const char*c,const char*t,const char*ca){return join(c,1);}
 int voice_accept(const char*c,const char*t,const char*ca){char tmp[24];snprintf(tmp,sizeof tmp,"%s",c);return join(tmp,0);}
-void voice_leave(void){cid[0]=0;incoming[0]=0;mute=1;deaf=0;sounds_play(SOUND_LEAVE);}
+void voice_leave(void){cid[0]=0;incoming[0]=0;sounds_ring(0);mute=1;deaf=0;sounds_play(SOUND_LEAVE);}
 int voice_active(void){return cid[0]!=0;}
 int voice_outgoing_waiting(void){return voice_active()&&private_call&&ms()-started<2400;}
 int voice_connected(void){return voice_active()&&!voice_outgoing_waiting();}
@@ -32,7 +32,7 @@ void voice_peer_set_volume(const char*id,int gain){volume[idx(id)]=gain;}
 int voice_ssrc_volume(unsigned ssrc){return 100;}
 int voice_ping_ms(void){return voice_connected()?42:0;}
 void voice_peer_update(const char*i,const char*c,int s,int v,int m,int d){}
-void voice_incoming_update(const char*c,int r){snprintf(incoming,sizeof incoming,"%s",r&&c?c:"");}
+void voice_incoming_update(const char*c,int r){snprintf(incoming,sizeof incoming,"%s",r&&c?c:"");sounds_ring(incoming[0]!=0);}
 void voice_call_ring_update(const char*c,int r,int e){voice_incoming_update(c,r&&!e);}
 int voice_incoming(char*c){if(incoming[0]){snprintf(c,24,"%s",incoming);return 1;}return 0;}
 void voice_set_muted(int m){mute=!!m;sounds_play(mute?SOUND_MUTE:SOUND_UNMUTE);}
