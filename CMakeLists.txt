@@ -44,6 +44,7 @@ add_executable(${PROJECT_NAME}
   src/media/sounds.c
   src/media/mp4.c
   src/media/video_player.c
+  src/media/record.c
   src/util/b64.c
   src/util/clipboard.c
   src/auth/racrypto.c

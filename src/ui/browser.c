@@ -10,6 +10,7 @@
 #include "ui/imagecache.h"
 #include "auth/tokenstore.h"
 #include "media/video_player.h"
+#include "media/record.h"
 #include "model/store.h"
 #include "model/settings.h"
 #include "api/discord.h"
@@ -226,6 +227,7 @@ typedef struct { char url[600]; int x0, y0, x1, y1; } img_hit;
 static img_hit  s_imghit[24];
 static int      s_nimghit;
 static bool     s_lightbox_open;
+static float s_lightbox_zoom=1.0f;
 static char     s_lightbox_url[600];
 
 // copy src to dst, scaling the width=/height= params so the larger side is d
@@ -975,33 +977,34 @@ void browser_ime_pump(void)
 
 static volatile int s_uploading;  // an upload is in flight
 static int          s_attach_open;  // attachment source sheet
-static int          s_attach_r[2][4];  // [0]=library [1]=camera hit rects
+static int          s_attach_r[3][4];  // [0]=library [1]=camera hit rects
 // an upload carries either a file path (photo library) or an in-memory
 // bytes/len buffer (camera JPEG)
-struct upload { char cid[24]; char path[1024]; unsigned char *bytes; int len; };
+struct upload { char cid[24]; char path[1024],filename[64],token[128],ca[256]; unsigned char *bytes; int len; };
 static int upload_thread(SceSize sz, void *p)
 {
     (void)sz;
     struct upload *u = *(struct upload **)p;
     int code;
     if (u->bytes) {
-        code = discord_send_bytes(u->cid, "", u->bytes, u->len, "camera.jpg",
-                                  s_token, s_cacert);
+        code = discord_send_bytes(u->cid, "", u->bytes, u->len,u->filename[0]?u->filename:"camera.jpg",
+                                  u->token,u->ca);
         free(u->bytes);
     } else {
-        code = discord_send_file(u->cid, "", u->path, s_token, s_cacert);
+        code = discord_send_file(u->cid, "", u->path,u->token,u->ca);
     }
     console_dbgf("[ui] upload -> %d", code);
-    free(u);
+    memset(u->token,0,sizeof u->token);free(u);
     s_uploading = 0;
     return sceKernelExitDeleteThread(0);
 }
 static void start_upload(struct upload *u)
 {
+    snprintf(u->token,sizeof u->token,"%s",s_token);snprintf(u->ca,sizeof u->ca,"%s",s_cacert);
     s_uploading = 1;
     SceUID th = sceKernelCreateThread("cl_upload", upload_thread, 0x40, 0x40000, 0, SCE_KERNEL_CPU_MASK_USER_1, NULL);
-    if (th >= 0) sceKernelStartThread(th, sizeof(u), &u);
-    else { if (u->bytes) free(u->bytes); free(u); s_uploading = 0; }
+    if(th>=0&&sceKernelStartThread(th,sizeof u,&u)>=0)return;
+    if(th>=0)sceKernelDeleteThread(th);free(u->bytes);memset(u->token,0,sizeof u->token);free(u);s_uploading=0;
 }
 // runs on the render thread: the system dialog drives its own loop, then the
 // upload is handed to a worker
@@ -1028,6 +1031,15 @@ static void attach_camera(void)
     snprintf(u->cid, sizeof(u->cid), "%s", cid);
     u->bytes = buf; u->len = len;
     start_upload(u);
+}
+
+static void attach_recording(void){
+    if(!s_have_open||s_uploading)return;
+    if(voice_active()||voice_mic_test_active()){set_toast(TR("Leave the call or stop the microphone test first","Saia da chamada ou pare o teste do microfone primeiro"));return;}
+    char cid[24];snprintf(cid,sizeof cid,"%s",s_open_ch.id);unsigned char *buf=NULL;int len=0;
+    if(!record_voice_attachment(&buf,&len))return;
+    struct upload *u=calloc(1,sizeof *u);if(!u){free(buf);return;}
+    snprintf(u->cid,sizeof u->cid,"%s",cid);snprintf(u->filename,sizeof u->filename,"voice.wav");u->bytes=buf;u->len=len;start_upload(u);
 }
 
 struct act { int kind; char cid[24], mid[24], text[1200], emoji[64]; int arg; };
@@ -2333,7 +2345,8 @@ void browser_input(unsigned pressed, unsigned held, int ly)
         if(s_friends_scroll<0)s_friends_scroll=0;if(s_friends_scroll>s_friends_max)s_friends_scroll=s_friends_max;
         return;
     }
-    if(s_lightbox_open||s_prof_open||s_settings_open){
+    if(s_lightbox_open){if(pressed&SCE_CTRL_CIRCLE)s_lightbox_open=false;else if(pressed&(SCE_CTRL_RTRIGGER|SCE_CTRL_CROSS)){s_lightbox_zoom+=0.5f;if(s_lightbox_zoom>3)s_lightbox_zoom=3;}else if(pressed&SCE_CTRL_LTRIGGER){s_lightbox_zoom-=0.5f;if(s_lightbox_zoom<1)s_lightbox_zoom=1;}return;}
+    if(s_prof_open||s_settings_open){
         if(pressed&SCE_CTRL_CIRCLE){s_lightbox_open=false;s_prof_open=false;s_settings_open=false;}
         return;
     }
@@ -2424,7 +2437,7 @@ void browser_touch(int x, int y, int dy, bool tap)
 
     if(s_discover_open&&!s_addserver_open&&!s_settings_open){discover_touch(x,y,dy,tap);return;}
     // Lightbox / profile popout / pins list are modal: any tap dismisses them.
-    if (s_lightbox_open) { if (tap) s_lightbox_open = false; return; }
+    if(s_lightbox_open){if(tap&&y>=SCREEN_H-44){if(x>760)s_lightbox_open=false;else if(x<320){s_lightbox_zoom-=0.5f;if(s_lightbox_zoom<1)s_lightbox_zoom=1;}else{s_lightbox_zoom+=0.5f;if(s_lightbox_zoom>3)s_lightbox_zoom=3;}}return;}
     // Role picker (over the profile popout): tap a row to toggle, drag scrolls.
     if (s_rolepick_open) {
         if (tap) {
@@ -2621,6 +2634,7 @@ void browser_touch(int x, int y, int dy, bool tap)
             #define IN_AR(r) (x>=(r)[0] && x<(r)[0]+(r)[2] && y>=(r)[1] && y<(r)[1]+(r)[3])
             if (IN_AR(s_attach_r[0]))      { s_attach_open = 0; attach_photo();  }
             else if (IN_AR(s_attach_r[1])) { s_attach_open = 0; attach_camera(); }
+            else if (IN_AR(s_attach_r[2])) { s_attach_open = 0; attach_recording(); }
             else                             s_attach_open = 0;
             #undef IN_AR
         }
@@ -2809,7 +2823,7 @@ void browser_touch(int x, int y, int dy, bool tap)
                     y >= s_imghit[i].y0 && y < s_imghit[i].y1) {
                     make_view_url(s_imghit[i].url, s_lightbox_url,
                                   sizeof(s_lightbox_url), 1280);
-                    s_lightbox_open = true; return;
+                    s_lightbox_zoom=1;s_lightbox_open = true; return;
                 }
             // Tapping a poll answer votes for it.
             for (int i = 0; i < s_nphit; i++)
@@ -4933,13 +4947,13 @@ static void draw_lightbox(void)
         if (tw < 1) tw = 1; if (th < 1) th = 1;
         float maxw = SCREEN_W - 40, maxh = SCREEN_H - 60;
         float s = maxw / tw; if (th * s > maxh) s = maxh / th;  // fit within the screen
-        if (s > 3.0f) s = 3.0f;
+        if (s > 3.0f) s = 3.0f;s*=s_lightbox_zoom;
         int dw = (int)(tw * s), dh = (int)(th * s);
         vita2d_draw_texture_scale(t, (SCREEN_W - dw) / 2, (SCREEN_H - dh) / 2, s, s);
     } else {
         ui_text(SCREEN_W / 2 - 40, SCREEN_H / 2, FS_BODY, COL_TEXT_MUTED, TR("Loading...","Carregando..."));
     }
-    ui_text(SCREEN_W / 2 - 40, SCREEN_H - 24, FS_TINY, COL_TEXT_MUTED, TR("tap to close","Fechar"));
+    ui_rect(0,SCREEN_H-44,SCREEN_W,44,COL_TOPBAR);ui_text(24,SCREEN_H-36,FS_BODY,COL_TEXT_BRIGHT,"-");char z[24];snprintf(z,sizeof z,"%.1fx",s_lightbox_zoom);ui_text(400,SCREEN_H-36,FS_BODY,COL_TEXT_BRIGHT,z);ui_text(600,SCREEN_H-36,FS_BODY,COL_TEXT_BRIGHT,"+");ui_text(800,SCREEN_H-36,FS_BODY,COL_TEXT_BRIGHT,TR("Close","Fechar"));
 }
 
 // Message-search results modal. Tap a result to jump to it.
@@ -5200,11 +5214,11 @@ static void draw_attach_sheet(void)
 {
     if (!s_attach_open) return;
     ui_rect(0, 0, SCREEN_W, SCREEN_H, RGBA8(0, 0, 0, 0xB0));
-    int cw = 300, ch = 150, cx = (SCREEN_W - cw) / 2, cy = (SCREEN_H - ch) / 2;
+    int cw = 380, ch = 202, cx = (SCREEN_W - cw) / 2, cy = (SCREEN_H - ch) / 2;
     ui_rounded_rect(cx, cy, cw, ch, 12, COL_SIDEBAR);
     ui_text_bold(cx + 16, cy + 12, FS_BODY, COL_TEXT_BRIGHT, TR("Add attachment","Adicionar anexo"));
-    const char *labels[2] = { "\xF0\x9F\x96\xBC  Photo Library", "\xF0\x9F\x93\xB7  Camera" };
-    for (int i = 0; i < 2; i++) {
+    const char *labels[3]={TR("Photo library","Galeria de fotos"),TR("Camera","Câmera"),TR("Record audio","Gravar áudio")};
+    for (int i = 0; i < 3; i++) {
         int bx = cx + 16, by = cy + 44 + i * 48, bw = cw - 32, bh = 40;
         ui_rounded_rect(bx, by, bw, bh, 8, COL_ELEVATED);
         ui_text(bx + 14, by + 11, FS_BODY, COL_TEXT_BRIGHT, labels[i]);
