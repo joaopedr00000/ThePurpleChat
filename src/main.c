@@ -532,7 +532,7 @@ int main(void)
                                          SCE_KERNEL_CPU_MASK_USER_0);
 
     // 16 MiB GPU vertex pool, 4x MSAA.
-    vita2d_init_advanced_with_msaa(16 * 1024 * 1024, SCE_GXM_MULTISAMPLE_4X);
+    vita2d_init_advanced_with_msaa(16 * 1024 * 1024, SCE_GXM_MULTISAMPLE_2X);
     vita2d_set_clear_color(COL_CHAT);
     g_font = vita2d_load_default_pgf();
     console_init(g_font);
@@ -606,8 +606,16 @@ int main(void)
     bool tw_moved = false;
 
     // No in-app exit button: the render loop runs until the OS ends the process.
-    int frame = 0;
+    int frame=0;
+    unsigned perf_drawn=0,perf_idle=0;
+    unsigned long long perf_start=clock_ms(),perf_pump=0,perf_draw=0,perf_swap=0;
     for (;;) {
+        unsigned long long loop_now=clock_ms();
+        if(loop_now-perf_start>=5000){
+            if(g_state==ST_HOME&&store_ready())console_dbgf("[perf] frames=%u idle=%u elapsed_ms=%llu fps_x10=%llu image_ms=%llu draw_ms=%llu swap_ms=%llu economy=%d",
+                perf_drawn,perf_idle,loop_now-perf_start,(unsigned long long)perf_drawn*10000/(loop_now-perf_start),perf_pump,perf_draw,perf_swap,g_settings.low_battery);
+            perf_start=loop_now;perf_drawn=perf_idle=0;perf_pump=perf_draw=perf_swap=0;
+        }
         frame++;
         sceCtrlPeekBufferPositive(0, &pad, 1);
         unsigned pressed = pad.buttons & ~prev.buttons;
@@ -773,7 +781,9 @@ int main(void)
         pump_qr_login();
         pump_native_login();
         if (inlinekbd_active()) continue;
+        unsigned long long phase=clock_ms();
         imagecache_pump();  // upload any freshly-fetched avatars (main thread)
+        perf_pump+=clock_ms()-phase;
 
         // Poll for Wi-Fi and animate the spinner; boot_after_network() picks the next screen.
         if (g_state == ST_BOOT) {
@@ -825,11 +835,12 @@ int main(void)
                 // Live front-touch read (peek goes stale while skipping); paces us too.
                 SceTouchData tdw;
                 sceTouchRead(SCE_TOUCH_PORT_FRONT, &tdw, 1);
-                if (tdw.reportNum == 0) { browser_ime_pump(); continue; }
+                if (tdw.reportNum == 0) { perf_idle++;browser_ime_pump(); continue; }
             }
             s_last_rev = rev; s_last_draw_f = frame;
         }
 
+        phase=clock_ms();
         vita2d_start_drawing();
         vita2d_clear_screen();
         switch (g_state) {
@@ -848,8 +859,10 @@ int main(void)
             default:       draw_loading(TR("Loading\xE2\x80\xA6","Carregando..."), frame); break;
         }
         vita2d_end_drawing();
+        perf_draw+=clock_ms()-phase;phase=clock_ms();
         inlinekbd_present();
         vita2d_swap_buffers();
+        perf_swap+=clock_ms()-phase;perf_drawn++;
 
         // Pump the inline (libime) message keyboard outside the GXM scene,
         // after the swap. No-op unless a message is being composed.

@@ -27,7 +27,7 @@ static void defaults(void)
     g_settings.open_last   = 0;  // Home
     g_settings.mic_gain = 100;
     g_settings.output_gain = 100;
-    g_settings.low_battery = 1;  // idle skip on
+    g_settings.low_battery = 0;  // full frame rate by default; economy remains opt-in
 }
 
 void settings_load(void)

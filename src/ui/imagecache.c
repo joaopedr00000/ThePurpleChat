@@ -516,9 +516,10 @@ void imagecache_pump(void)
 {
     s_frame++;  // one render frame per pump
 
-    // Free evicted textures once the GPU is done with the last frame.
+    // One GPU fence per pump is sufficient: no drawing is submitted between uploads.
+    bool waited=false;
     if (s_ngrave) {
-        vita2d_wait_rendering_done();
+        vita2d_wait_rendering_done();waited=true;
         sceKernelLockMutex(s_mutex, 1, NULL);
         while (s_ngrave) vita2d_free_texture(s_graveyard[--s_ngrave]);
         sceKernelUnlockMutex(s_mutex, 1);
@@ -533,7 +534,7 @@ void imagecache_pump(void)
         sceKernelUnlockMutex(s_mutex, 1);
         if (idx < 0) return;
 
-        vita2d_wait_rendering_done();  // GPU idle before creating textures
+        if(!waited){vita2d_wait_rendering_done();waited=true;} // GPU idle before creating textures
         // Evict offscreen textures before uploading when near the budget.
         sceKernelLockMutex(s_mutex,1,NULL);
         while(s_gpu_bytes>GPU_BUDGET-4*1024*1024){

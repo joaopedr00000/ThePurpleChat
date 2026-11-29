@@ -5549,6 +5549,10 @@ void browser_draw(void)
         if(s_friend_edit)inlinekbd_draw(s_friend_edit==1?TR("Search friends","Buscar amigos"):TR("Discord username","Nome de usuário do Discord"));
         return;
     }
+    // Settings is opaque and full-screen; don't render the chat behind it.
+    if(s_settings_open){
+        draw_settings();draw_accounts();draw_confirm();draw_toast();return;
+    }
     g_msg_x = SIDE_X + (s_channels_collapsed ? 0 : SIDE_W);  // channel drawer state
 
     int gcount = 0;
