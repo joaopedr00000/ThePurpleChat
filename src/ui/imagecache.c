@@ -60,6 +60,9 @@ static entry     s_cache[CACHE_N];
 static SceUID    s_mutex;
 static SceUID    s_thread = -1;
 static volatile int s_run;
+static int s_paused;
+void imagecache_pause(bool paused){__atomic_store_n(&s_paused,paused?1:0,__ATOMIC_RELEASE);}
+static bool imagecache_paused(void){return __atomic_load_n(&s_paused,__ATOMIC_ACQUIRE)!=0;}
 static char      s_cacert[256];
 static unsigned  s_tick;
 static unsigned  s_frame = 2;  // render-frame counter (bumped in pump)
@@ -188,6 +191,7 @@ static int worker(SceSize a, void *ap)
     disk_cache_prune();
     unsigned fetched=0;
     while (s_run) {
+        if(imagecache_paused()){sceKernelDelayThread(60000);continue;}
         int idx = -1;
         char url[IMG_URL_CAP];
         sceKernelLockMutex(s_mutex, 1, NULL);
@@ -213,7 +217,7 @@ static int worker(SceSize a, void *ap)
         // pending before decoding another.
         int made = 0;
         if (ok == 0) {
-            while (s_run) {
+            while (s_run&&!imagecache_paused()) {
                 int pend = 0;
                 sceKernelLockMutex(s_mutex, 1, NULL);
                 for (int i = 0; i < CACHE_N; i++) if (s_cache[i].state == E_DECODED) pend++;
@@ -221,14 +225,15 @@ static int worker(SceSize a, void *ap)
                 if (pend < 3) break;
                 sceKernelDelayThread(8 * 1000);
             }
-            made = decode_to_rgba(&s_cache[idx], bytes, n);
+            if(s_run&&!imagecache_paused())made = decode_to_rgba(&s_cache[idx], bytes, n);
         }
         free(bytes);
 
         sceKernelLockMutex(s_mutex, 1, NULL);
         if (strcmp(s_cache[idx].url, url) == 0 && s_cache[idx].state == E_FETCHING) {
-            s_cache[idx].state = (made > 0) ? E_DECODED : E_FAILED;
-            if(made<=0)s_cache[idx].retry_at=(unsigned)(sceKernelGetProcessTimeWide()/1000ULL)+60000;
+            bool retry=made<=0&&imagecache_paused();
+            s_cache[idx].state = (made > 0) ? E_DECODED : retry?E_QUEUED:E_FAILED;
+            if(made<=0&&!retry)s_cache[idx].retry_at=(unsigned)(sceKernelGetProcessTimeWide()/1000ULL)+60000;
         } else if (made > 0) {  // slot reused mid-decode: drop it
             free(s_cache[idx].rgba); s_cache[idx].rgba = NULL; s_cache[idx].rgba_n = 0;
         }
@@ -538,6 +543,7 @@ vita2d_texture *imagecache_get_anim(const char *url, long long now_ms)
 
 void imagecache_pump(void)
 {
+    if(imagecache_paused())return;
     s_frame++;  // one render frame per pump
 
     // One GPU fence per pump is sufficient: no drawing is submitted between uploads.
