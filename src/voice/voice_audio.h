@@ -29,6 +29,9 @@ int voice_audio_muted(void);
 int voice_audio_mic_available(void);
 unsigned voice_audio_received(void);
 
+// Play a local join (nonzero) or leave (zero) audio cue.
+void voice_audio_cue(int enter);
+
 #if VOICE_DAVE_ENABLE
 // DAVE inner-layer key resolvers registered by voice.c (NULL restores passthrough).
 // Each returns 1 with the 16B media key, or 0 to send/treat the frame as plaintext.
