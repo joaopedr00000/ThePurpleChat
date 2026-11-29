@@ -172,4 +172,7 @@ def main():
     print("LiveArea art written to sce_sys/")
 
 if __name__ == "__main__":
+    import sys
+    if "--force-legacy" not in sys.argv[1:]:
+        raise SystemExit("Approved Discord artwork is committed in sce_sys/. Legacy generator disabled; --force-legacy explicitly restores obsolete Cordless artwork.")
     main()
