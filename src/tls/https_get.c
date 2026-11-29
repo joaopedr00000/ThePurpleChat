@@ -39,7 +39,7 @@ static int parse_url(const char *url, char *host, size_t hcap, char *port,
     if (colon) { size_t pl = (slash ? (size_t)(slash - (colon + 1)) : strlen(colon + 1));
                  if (pl >= pcap) return -1; memcpy(port, colon + 1, pl); port[pl] = '\0'; }
     else       snprintf(port, pcap, "443");
-    snprintf(path, pathcap, "%s", slash ? slash : "/");
+    if(snprintf(path,pathcap,"%s",slash?slash:"/")>=(int)pathcap)return -1;
     return 0;
 }
 
@@ -182,21 +182,24 @@ static int do_request(const char *method, const char *url, const char *cacert_pa
                       const char *const *headers, const unsigned char *body, int body_len,
                       unsigned char **out, int *out_len, long *http_code,
                       int max_bytes, int depth, int follow, int only_200,
-                      char *cookie_jar, size_t cookie_cap)
+                      char *cookie_jar, size_t cookie_cap,https_update_progress progress)
 {
     if (depth > 5) return -1;
+    if(progress&&!progress(0,0))return -1;
 
     // This client speaks TLS only: upgrade http:// to https://.
-    char upgraded[1200];
+    char upgraded[4096];
     if (strncasecmp(url, "http://", 7) == 0) {
+        if(progress)return -1;
         snprintf(upgraded, sizeof(upgraded), "https://%s", url + 7);
         url = upgraded;
     }
 
-    char host[128], port[8], path[1024];
+    char host[128], port[8], path[4096];
     if (parse_url(url, host, sizeof(host), port, sizeof(port), path, sizeof(path)) != 0)
         return -1;
 
+    if(progress&&(strcmp(port,"443")|| (strcmp(host,"github.com")&&strcmp(host,"api.github.com")&&strcmp(host,"release-assets.githubusercontent.com")&&strcmp(host,"objects.githubusercontent.com")&&strcmp(host,"github-releases.githubusercontent.com"))))return -1;
     psa_crypto_init();
     struct addrinfo hints, *res = NULL;
     memset(&hints, 0, sizeof(hints));
@@ -237,7 +240,7 @@ static int do_request(const char *method, const char *url, const char *cacert_pa
     if (rc != 0) { console_logf("[https] handshake %s rc=-0x%04x", host, -rc); goto done; }
 
     // Request line + headers.
-    char req[4096];
+    char req[8192];
     int rl = 0;
     if (append_header(req, sizeof req, &rl, "%s %s HTTP/1.1\r\nHost: %s\r\n", method, path, host)) goto done;
     int has_ua = 0, has_accept = 0;
@@ -258,8 +261,9 @@ static int do_request(const char *method, const char *url, const char *cacert_pa
     long expected = -1, code = 0;
     unsigned char *resp = malloc((size_t)cap + 1);
     if (!resp) goto done;
-    unsigned long long read_end = deadline_ms() + 30000;
+    unsigned long long read_end = deadline_ms() + (progress?120000:30000);
     while (deadline_ms() < read_end) {
+        if(progress&&!progress(code==200&&hdr_len?n-hdr_len:0,code==200&&expected>0?(int)expected:0))break;
         if (n + 4096 > cap) {
             if (cap >= max_bytes + 65536) break;
             int next = cap * 2;
@@ -302,18 +306,18 @@ static int do_request(const char *method, const char *url, const char *cacert_pa
 
     // Redirect: follow Location as GET.
     if (follow && code >= 300 && code < 400) {
-        char loc[1024] = "";
+        char loc[4096] = "";
         for (int i = 0; i < hdr_len; i++)
             if (strncasecmp((char *)resp + i, "\nLocation:", 10) == 0 ||
                 strncasecmp((char *)resp + i, "\nlocation:", 10) == 0) {
                 int j = i + 10; while (j < hdr_len && (resp[j]==' ')) j++;
-                int k = 0; while (j < hdr_len && resp[j] != '\r' && k < 1023) loc[k++] = resp[j++];
+                int k = 0; while (j < hdr_len && resp[j] != '\r' && k < (int)sizeof loc-1) loc[k++] = resp[j++];
                 loc[k] = '\0'; break;
             }
         free(resp);
         if (loc[0]) ret = do_request("GET", loc, cacert_path, headers, NULL, 0,
                                      out, out_len, http_code, max_bytes, depth+1, follow, only_200,
-                                     cookie_jar, cookie_cap);
+                                     cookie_jar, cookie_cap,progress);
         goto done;
     }
 
@@ -348,7 +352,13 @@ int https_get_mbedtls(const char *url, const char *cacert_path, unsigned char **
     static const char *img_hdrs[] = { "User-Agent: Cordless", "Accept: image/*,*/*", NULL };
     return do_request("GET", url, cacert_path, img_hdrs, NULL, 0,
                       out, out_len, http_code, max_bytes, 0, 1 /*follow*/, 1 /*only_200*/,
-                      NULL, 0);
+                      NULL, 0,NULL);
+}
+int https_get_update(const char *url,const char *ca,unsigned char **out,int *len,int max_bytes,https_update_progress progress){
+    long code=0;*out=NULL;*len=0;
+    static const char *hdr[]={"User-Agent: VitaDiscord-Updater","Accept: application/json, application/octet-stream, */*",NULL};
+    if(!progress)return -1;
+    return do_request("GET",url,ca,hdr,NULL,0,out,len,&code,max_bytes,0,1,1,NULL,0,progress);
 }
 
 int https_request(const char *method, const char *url, const char *cacert_path,
@@ -369,7 +379,7 @@ int https_request_cookies(const char *method, const char *url, const char *cacer
     unsigned char *o = NULL; int ol = 0;
     int r = do_request(method, url, cacert_path, headers, body, body_len,
                        &o, &ol, http_code, max_bytes, 0, 0 /*no follow*/, 0 /*any status*/,
-                       cookie_jar, cookie_cap);
+                       cookie_jar, cookie_cap,NULL);
     if (out) *out = o; else free(o);
     if (out_len) *out_len = ol;
     return r;

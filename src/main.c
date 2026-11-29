@@ -17,6 +17,7 @@
 
 #include "console.h"
 #include "net_common.h"
+#include "update/updater.h"
 #include "tls/https_get.h"
 #include "tls/ca_bundle.h"
 #include "ui/ui.h"
@@ -53,6 +54,7 @@ static ra_session   g_login;
 static bool         g_login_active;
 static app_state    g_state;
 static char         g_msg[160];  // transient status line
+static bool         g_workers_started;
 static bool         g_app_started;  // gateway + browser initialised
 static int          s_web_login_btn[4],s_import_btn[4];
 static int          s_qrtoken_btn[4];  // "Log in with token" button hit rect
@@ -347,6 +349,7 @@ static void pick_saved_account(int i)
 // Pick the first screen once the network is up: validate a saved/token.txt token, else QR.
 static void boot_after_network(void)
 {
+    if(!g_workers_started){sounds_init();imagecache_init(g_cacert);media_import_init();g_workers_started=true;}
     if (tokenstore_load(g_token, sizeof(g_token))) {
         console_dbgf("[app] stored token found; validating");
         g_state = ST_VALIDATING;
@@ -527,6 +530,7 @@ static void pump_qr_login(void)
 
 int main(void)
 {
+    if(!update_recover_startup()){sceKernelExitProcess(0);return 0;}
     // Pin the main/render thread to CPU core 0; workers run on other cores.
     sceKernelChangeThreadCpuAffinityMask(sceKernelGetThreadId(),
                                          SCE_KERNEL_CPU_MASK_USER_0);
@@ -548,7 +552,6 @@ int main(void)
     net_app_path(fatlas, sizeof(fatlas), "data/emoji_atlas.png");
     if (!ui_init(freg, fsemi, fatlas)) console_logf("ui_init: font load FAILED");
     settings_load();  // load settings + apply theme/font before first draw
-    sounds_init();
     while(settings_locked()) {
         char password[256]={0};
         int ok=ime_get_secret("Discord - Password / Senha",password,sizeof password)&&settings_check_password(password);
@@ -561,8 +564,6 @@ int main(void)
     // Bring up sceNet + net_lock before imagecache_init spawns its TLS worker.
     // ST_BOOT polls net_is_connected() while Wi-Fi associates.
     int net_mod_ok = (net_init() == 0);
-    imagecache_init(g_cacert);
-    media_import_init();  // mount photo0: + load shutter PRX for the attach dialogs
     g_state = net_mod_ok ? ST_BOOT : ST_NONET;
     if (!net_mod_ok) console_logf("[app] net_init FAILED");
 
@@ -782,22 +783,43 @@ int main(void)
         pump_native_login();
         if (inlinekbd_active()) continue;
         unsigned long long phase=clock_ms();
-        imagecache_pump();  // upload any freshly-fetched avatars (main thread)
+        if(g_workers_started)imagecache_pump();  // workers start only after update check
         perf_pump+=clock_ms()-phase;
 
-        // Poll for Wi-Fi and animate the spinner; boot_after_network() picks the next screen.
-        if (g_state == ST_BOOT) {
-            if (net_is_connected()) { boot_after_network(); }
-            if (g_state == ST_BOOT) {
-                static int waitf = 0; waitf++;
-                vita2d_start_drawing();
-                vita2d_clear_screen();
-                draw_loading(waitf > 900 ? TR("Waiting for Wi-Fi\xE2\x80\xA6","Aguardando Wi-Fi...") : TR("Connecting\xE2\x80\xA6","Conectando..."), frame);
-                ui_prime_glyphs();  // start warming the glyph atlas
-                vita2d_end_drawing();
-                vita2d_swap_buffers();
-                continue;
+        // Startup update: no Discord session, audio or image workers yet.
+        if(g_state==ST_BOOT){
+            static bool first_frame,checked;static unsigned long long finished;
+            int pc=0;update_state us=update_poll(&pc);
+            if(first_frame&&net_is_connected()&&!checked){checked=true;update_start(g_cacert);us=update_poll(&pc);}
+            if((pressed&SCE_CTRL_CIRCLE)&&(us==UP_CHECKING||us==UP_DOWNLOADING||us==UP_VERIFYING))update_cancel();
+            char status[160];
+            switch(us){
+            case UP_CHECKING:snprintf(status,sizeof status,"%s",TR("Checking for updates...","Verificando atualizações..."));break;
+            case UP_DOWNLOADING:snprintf(status,sizeof status,TR("Downloading update... %d%%","Baixando atualização... %d%%"),pc);break;
+            case UP_VERIFYING:snprintf(status,sizeof status,"%s",TR("Verifying and preparing update...","Verificando e preparando atualização..."));break;
+            case UP_READY:snprintf(status,sizeof status,"%s",TR("Installing and restarting...","Instalando e reiniciando..."));break;
+            case UP_CURRENT:snprintf(status,sizeof status,"%s",TR("Up to date. Starting Discord...","Atualizado. Iniciando Discord..."));break;
+            case UP_MANUAL:snprintf(status,sizeof status,"%s",TR("Update saved. Install VPK in VitaShell.","Atualização salva. Instale o VPK pelo VitaShell."));break;
+            case UP_FAILED:snprintf(status,sizeof status,"%s",TR("Update unavailable. Starting Discord...","Atualização indisponível. Iniciando Discord..."));break;
+            case UP_CANCELLED:snprintf(status,sizeof status,"%s",TR("Update skipped. Starting Discord...","Atualização ignorada. Iniciando Discord..."));break;
+            default:snprintf(status,sizeof status,"%s",TR("Connecting to Wi-Fi...","Conectando ao Wi-Fi..."));break;
             }
+            vita2d_start_drawing();vita2d_clear_screen();draw_loading(status,frame);
+            if(us==UP_DOWNLOADING){
+                ui_rounded_rect(280,SCREEN_H-112,400,12,6,COL_ELEVATED);
+                if(pc>0)ui_rounded_rect(280,SCREEN_H-112,4*pc,12,6,COL_BLURPLE);
+            }
+            ui_prime_glyphs();vita2d_end_drawing();vita2d_swap_buffers();
+            if(!first_frame){first_frame=true;update_confirm_boot();}
+            if(us==UP_READY){
+                vita2d_wait_rendering_done();vita2d_fini();net_finish();
+                update_commit();sceKernelExitProcess(0);return 0;
+            }
+            if(us==UP_CURRENT||us==UP_FAILED||us==UP_CANCELLED||us==UP_MANUAL){
+                if(!finished)finished=clock_ms();
+                if(clock_ms()-finished>=(us==UP_MANUAL?2500:600))boot_after_network();
+            }
+            continue;
         }
 
         // Validation runs off the render thread, allowing cancel and diagnostics.

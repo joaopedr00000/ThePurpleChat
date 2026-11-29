@@ -22,4 +22,8 @@ int https_request_cookies(const char *method, const char *url, const char *cacer
                           unsigned char **out, int *out_len, long *http_code, int max_bytes,
                           char *cookie_jar, size_t cookie_cap);
 
+// Dedicated release transport: authenticated HTTPS, bounded GitHub redirects,
+// progress and cancellation. Callback returns nonzero to continue.
+typedef int (*https_update_progress)(int received,int total);
+int https_get_update(const char *url,const char *ca,unsigned char **out,int *len,int max_bytes,https_update_progress progress);
 #endif  // CORDLESS_TLS_HTTPS_GET_H

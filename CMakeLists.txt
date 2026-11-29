@@ -16,7 +16,7 @@ include("${VITASDK}/share/vita.cmake" REQUIRED)
 ## App identity ---------------------------------------------------------------
 set(VITA_APP_NAME  "Discord")
 set(VITA_TITLEID   "VDSC00001")
-set(VITA_VERSION   "01.14")
+set(VITA_VERSION   "01.14" CACHE STRING "Monotonic VPK APP_VER (NN.NN)")
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_CXX_STANDARD 17)
@@ -34,6 +34,7 @@ option(CORDLESS_INSECURE_TLS "Disable TLS hostname matching (Vita3K only)" OFF)
 ## Sources --------------------------------------------------------------------
 add_executable(${PROJECT_NAME}
   src/main.c
+  src/update/updater.c
   src/console.c
   src/net_common.c
   src/tls/vita_mbedtls_port.c
@@ -97,7 +98,7 @@ target_include_directories(${PROJECT_NAME} PRIVATE
 )
 
 ## Pass the title ID to the app as APP_TITLEID.
-target_compile_definitions(${PROJECT_NAME} PRIVATE APP_TITLEID="${VITA_TITLEID}")
+target_compile_definitions(${PROJECT_NAME} PRIVATE APP_TITLEID="${VITA_TITLEID}" APP_VERSION="${VITA_VERSION}")
 
 if(CORDLESS_AUTOEXIT)
   target_compile_definitions(${PROJECT_NAME} PRIVATE CORDLESS_AUTOEXIT=1)
