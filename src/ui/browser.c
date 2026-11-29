@@ -37,18 +37,18 @@ static long long now_ms(void)
 
 #define CL_VERSION "1.14 beta"  // shown in Settings > About
 
-#define RAIL_W     54
+#define RAIL_W     64
 #define SIDE_X     RAIL_W
-#define SIDE_W_LARGE 238
-#define SIDE_W_NORMAL 206
+#define SIDE_W_LARGE 264
+#define SIDE_W_NORMAL 230
 #define SIDE_W     (g_settings.font_size == 2 ? SIDE_W_LARGE : SIDE_W_NORMAL)
-#define MEMBER_W   170
-#define TOPBAR_H   44
-#define NAV_H      48
-#define HOME_QUICK_H 112
+#define MEMBER_W   190
+#define TOPBAR_H   52
+#define NAV_H      58
+#define HOME_QUICK_H 134
 #define LIST_TOP(home) (TOPBAR_H+8+((home)?HOME_QUICK_H:0))
-#define SETTINGS_NAV_W 230
-#define VOICE_BAR_H 44
+#define SETTINGS_NAV_W 260
+#define VOICE_BAR_H 52
 
 static int sidebar_bottom(void)
 {
@@ -99,8 +99,8 @@ static void toggle_cat(const char *id)
 }
 static int  s_rail_scroll = 0;
 
-#define RAIL_G0   98  // = home hy(40) + 66
-#define RAIL_PITCH 51
+#define RAIL_G0   106 // first guild below the home button
+#define RAIL_PITCH 61
 static int rail_max_scroll(int gcount)
 {
     int content = (gcount + 1) * RAIL_PITCH;  // +1 for the "add server" button
@@ -427,7 +427,7 @@ static int   s_sel_count;
 // must match the row heights drawn in draw_sidebar
 static int sidebar_rowh(int r, bool home)
 {
-    return s_rows[r].is_cat ? 30 : (home ? 52 : 42);
+    return s_rows[r].is_cat ? 36 : (home ? 62 : 50);
 }
 static int sidebar_row_y(int upto, bool home)
 {
@@ -2746,9 +2746,9 @@ void browser_touch(int x, int y, int dy, bool tap)
                 return;
             }
             if(home&&y>=TOPBAR_H&&y<LIST_TOP(true)){
-                if(y<TOPBAR_H+35)open_friends();
-                else if(y<TOPBAR_H+67)open_personal_note();
-                else if(y<TOPBAR_H+99)discover_start("");
+                if(y<TOPBAR_H+41)open_friends();
+                else if(y<TOPBAR_H+79)open_personal_note();
+                else if(y<TOPBAR_H+117)discover_start("");
                 return;
             }
             // Home header "Friends" button.
@@ -2826,7 +2826,7 @@ static void draw_rail(guild *gs, int gcount)
     int hy = 40;
     bool home_sel = (s_guild < 0);
     if (home_sel) ui_rect(0, hy - 22, 4, 44, COL_WHITE);
-    ui_rounded_rect(RAIL_W / 2 - 22, hy - 22, 44, 44, home_sel ? 15 : 22,
+    ui_rounded_rect(RAIL_W / 2 - 26, hy - 26, 52, 52, home_sel ? 15 : 22,
                     home_sel ? COL_BLURPLE : COL_ELEVATED);
     /* Home icon rendered as a chat bubble. */
     nav_symbol(RAIL_W/2,hy,0,COL_WHITE,home_sel?COL_BLURPLE:COL_ELEVATED);
@@ -2838,7 +2838,7 @@ static void draw_rail(guild *gs, int gcount)
     for (int slot = 0; slot < s_rail_order_n; slot++) {
         int gi = s_rail_order[slot];
         int cy = RAIL_G0 + slot * RAIL_PITCH - s_rail_scroll;
-        if (cy < hy + 30 || cy > SCREEN_H - 112) continue;  // off-rail: skip
+        if (cy < hy + 36 || cy > SCREEN_H - 112) continue;  // off-rail: skip
         unsigned bg = (gi == s_guild) ? COL_BLURPLE : COL_ELEVATED;
 
         // Roll up unread / mention state from this guild's channels.
@@ -2858,7 +2858,7 @@ static void draw_rail(guild *gs, int gcount)
             snprintf(url, sizeof(url),
                      "https://cdn.discordapp.com/icons/%s/%s.png?size=64",
                      gs[gi].id, gs[gi].icon);
-        draw_guild_icon(RAIL_W / 2, cy, 22, url, gs[gi].name, bg);
+        draw_guild_icon(RAIL_W / 2, cy, 26, url, gs[gi].name, bg);
 
         // Red mention badge at the bottom-right of the icon.
         if (gmentions > 0) {
@@ -2873,21 +2873,21 @@ static void draw_rail(guild *gs, int gcount)
     // "Add a server" (+) button after the last guild.
     {
         int cy = RAIL_G0 + gcount * RAIL_PITCH - s_rail_scroll;
-        if (cy >= hy + 30 && cy <= SCREEN_H - 112) {
-            ui_rounded_rect(RAIL_W / 2 - 22, cy - 22, 44, 44, 22, COL_ELEVATED);
+        if (cy >= hy + 36 && cy <= SCREEN_H - 112) {
+            ui_rounded_rect(RAIL_W / 2 - 26, cy - 26, 52, 52, 22, COL_ELEVATED);
             // plus drawn as two centered bars (font metrics don't center cleanly)
             int cxp = RAIL_W / 2, arm = 9;
             ui_rect(cxp - arm, cy - 2, arm * 2, 4, COL_GREEN);
             ui_rect(cxp - 2, cy - arm, 4, arm * 2, COL_GREEN);
-            s_addsrv_y0 = cy - 22; s_addsrv_y1 = cy + 22;
+            s_addsrv_y0 = cy - 26; s_addsrv_y1 = cy + 26;
         } else { s_addsrv_y0 = s_addsrv_y1 = -1; }
     }
 
     // Re-fill the top strip and redraw the DM button + divider over the icons, so
     // guild icons scrolled up vanish under the top line.
-    ui_rect(0, 0, RAIL_W, hy + 34, COL_GUILDBAR);
+    ui_rect(0, 0, RAIL_W, hy + 36, COL_GUILDBAR);
     if (home_sel) ui_rect(0, hy - 22, 4, 44, COL_WHITE);
-    ui_rounded_rect(RAIL_W / 2 - 22, hy - 22, 44, 44, home_sel ? 15 : 22,
+    ui_rounded_rect(RAIL_W / 2 - 26, hy - 26, 52, 52, home_sel ? 15 : 22,
                     home_sel ? COL_BLURPLE : COL_ELEVATED);
     nav_symbol(RAIL_W/2,hy,0,COL_WHITE,home_sel?COL_BLURPLE:COL_ELEVATED);
     ui_rect(14, hy + 32, RAIL_W - 28, 2, COL_CHAT);
@@ -2905,7 +2905,7 @@ static void draw_rail(guild *gs, int gcount)
         snprintf(murl, sizeof(murl),
                  "https://cdn.discordapp.com/avatars/%s/%s.png?size=64",
                  store_me_id(), store_me_avatar());
-    draw_avatar(RAIL_W / 2, uy, 17, murl, store_me_name(), COL_BLURPLE);
+    draw_avatar(RAIL_W / 2, uy, 20, murl, store_me_name(), COL_BLURPLE);
     draw_status_dot(RAIL_W / 2 + 12, uy + 12, s_my_status, COL_GUILDBAR);
 }
 
@@ -2957,10 +2957,10 @@ static void draw_sidebar(guild *g, bool home)
                     snprintf(durl, sizeof(durl),
                              "https://cdn.discordapp.com/avatars/%s/%s.png?size=64",
                              row->ch->recipient_id, row->ch->avatar);
-                draw_avatar(SIDE_X + 27, y + rowh / 2, 17, durl, row->ch->name, COL_BLURPLE);
+                draw_avatar(SIDE_X + 29, y + rowh / 2, 20, durl, row->ch->name, COL_BLURPLE);
                 if (sel) ui_rounded_rect(SIDE_X + 2, y + 7, 3, rowh - 14, 1, COL_BLURPLE);
-                if (unread) ui_text_bold_clip(SIDE_X + 53, text_y, FS_CHANNEL, col, row->ch->name, SIDE_W - 88);
-                else        ui_text_clip(SIDE_X + 53, text_y, FS_CHANNEL, col, row->ch->name, SIDE_W - 88);
+                if (unread) ui_text_bold_clip(SIDE_X + 57, text_y, FS_CHANNEL, col, row->ch->name, SIDE_W - 88);
+                else        ui_text_clip(SIDE_X + 57, text_y, FS_CHANNEL, col, row->ch->name, SIDE_W - 88);
             } else if (ch_is_thread(row->ch->type)) {
                 // Thread: indented under its parent with a branch connector.
                 int tx = SIDE_X + 34;
@@ -3030,12 +3030,12 @@ static void draw_sidebar(guild *g, bool home)
     if(home){
         const char *lab[]={TR("Friends","Amigos"),TR("Personal notes","Notas pessoais"),TR("Discover","Descubra")};
         for(int i=0;i<3;i++){
-            int yy=TOPBAR_H+3+i*32;
-            ui_rounded_rect(SIDE_X+8,yy,SIDE_W-16,29,7,COL_ELEVATED);
-            pi_draw(i==0?PI_USERS:i==1?PI_NOTEPAD:PI_COMPASS,SIDE_X+24,yy+14,26,COL_TEXT_MUTED);
-            ui_text_clip(SIDE_X+42,yy+5,FS_SMALL,COL_TEXT_BRIGHT,lab[i],SIDE_W-52);
+            int yy=TOPBAR_H+3+i*38;
+            ui_rounded_rect(SIDE_X+8,yy,SIDE_W-16,35,8,COL_ELEVATED);
+            pi_draw(i==0?PI_USERS:i==1?PI_NOTEPAD:PI_COMPASS,SIDE_X+28,yy+17,26,COL_TEXT_MUTED);
+            ui_text_clip(SIDE_X+50,yy+7,FS_SMALL,COL_TEXT_BRIGHT,lab[i],SIDE_W-60);
         }
-        ui_text_bold_clip(SIDE_X+10,top-17,FS_TINY,COL_TEXT_MUTED,TR("DIRECT MESSAGES","MENSAGENS DIRETAS"),SIDE_W-20);
+        ui_text_bold_clip(SIDE_X+10,top-21,FS_TINY,COL_TEXT_MUTED,TR("DIRECT MESSAGES","MENSAGENS DIRETAS"),SIDE_W-20);
     }
     // Guild view: "Mark Read" button when the server has unread channels.
     s_markread_btn[2] = 0;
@@ -3076,10 +3076,10 @@ static void draw_sidebar(guild *g, bool home)
     ui_rounded_rect(SIDE_X+4,nav_y+4,SIDE_W-8,NAV_H-8,8,COL_ELEVATED);
     ui_text_bold_clip(SIDE_X+12,nav_y+8,FS_SMALL,COL_TEXT_BRIGHT,store_me_name(),SIDE_W-(voice_active()?128:92));
     const char *st=s_my_status==1?TR("Online","Online"):s_my_status==2?TR("Idle","Ausente"):s_my_status==3?TR("Do not disturb","Não perturbe"):TR("Invisible","Invisível");
-    ui_text_clip(SIDE_X+12,nav_y+25,FS_TINY,COL_TEXT_MUTED,st,SIDE_W-(voice_active()?128:92));
-    if(voice_active())pi_draw(voice_deafened()?PI_HEADPHONES_SLASH:PI_HEADPHONES,SIDE_X+SIDE_W-96,nav_y+24,28,voice_deafened()?COL_RED:COL_TEXT_BRIGHT);
-    pi_draw(voice_active()&&!voice_audio_muted()?PI_MICROPHONE:PI_MICROPHONE_SLASH,SIDE_X+SIDE_W-58,nav_y+24,28,voice_active()?(voice_audio_muted()?COL_RED:COL_GREEN):COL_TEXT_MUTED);
-    pi_draw(PI_GEAR,SIDE_X+SIDE_W-20,nav_y+24,28,COL_TEXT_BRIGHT);
+    ui_text_clip(SIDE_X+12,nav_y+31,FS_TINY,COL_TEXT_MUTED,st,SIDE_W-(voice_active()?128:92));
+    if(voice_active())pi_draw(voice_deafened()?PI_HEADPHONES_SLASH:PI_HEADPHONES,SIDE_X+SIDE_W-96,nav_y+29,28,voice_deafened()?COL_RED:COL_TEXT_BRIGHT);
+    pi_draw(voice_active()&&!voice_audio_muted()?PI_MICROPHONE:PI_MICROPHONE_SLASH,SIDE_X+SIDE_W-58,nav_y+29,28,voice_active()?(voice_audio_muted()?COL_RED:COL_GREEN):COL_TEXT_MUTED);
+    pi_draw(PI_GEAR,SIDE_X+SIDE_W-20,nav_y+29,28,COL_TEXT_BRIGHT);
 }
 
 // Cache of shaped (circle/squircle) RGBA icon textures: mask each source into an
@@ -3647,8 +3647,8 @@ static void date_label(const char *ts, char *out, size_t n)
     else                snprintf(out, n, "%s %d, %d", mon[mo-1], da, yr);
 }
 
-#define DIVIDER_H 26
-#define UNREAD_H  20
+#define DIVIDER_H 32
+#define UNREAD_H  24
 
 // A date separator: a hairline across the pane broken by the centered label.
 static void draw_date_divider(int x, int y, int w, const char *label)
@@ -3946,8 +3946,8 @@ static void draw_messages(void)
     int pane_h = pane_bot - pane_top;
     // Density: compact hides the avatar (author drawn inline) and tightens spacing.
     int compact = (g_settings.density == 1);
-    int line_h  = compact ? 18 : 22;   // message body line spacing
-    int hdr_h   = compact ? 18 : 22;   // author line -> first content line
+    int line_h  = FS_BODY + (compact ? 2 : 5); // no overlapping lines at larger font sizes
+    int hdr_h   = FS_CHANNEL + (compact ? 3 : 6);
     int blk_pad = compact ? 3  : 8;    // trailing pad under a header block
     int grp_pad = compact ? 2  : 4;    // trailing pad under a grouped message
     int txt_x = g_msg_x + (compact ? 16 : 64);  // text column (after avatar)
@@ -4010,9 +4010,9 @@ static void draw_messages(void)
             if (msgs[i].has_poll) imgh += poll_height(&msgs[i], tw) + 8;
             if (msgs[i].reaction_count)
                 imgh += draw_reactions(0, 0, &msgs[i], tw, false) + 8;
-            if (sys) s_bh[i] = compact ? 22 : 28;
+            if (sys) s_bh[i] = FS_SMALL + (compact ? 6 : 12);
             else if (grp) s_bh[i] = wrap + imgh + grp_pad;
-            else s_bh[i] = (msgs[i].is_reply ? 20 : 0) + hdr_h + wrap + imgh + blk_pad;
+            else s_bh[i] = (msgs[i].is_reply ? 26 : 0) + hdr_h + wrap + imgh + blk_pad;
             if (s_div[i]) s_bh[i] += DIVIDER_H;
             if (s_udiv[i]) s_bh[i] += UNREAD_H;
             pa = sys ? "" : msgs[i].author;
@@ -4101,7 +4101,7 @@ static void draw_messages(void)
                 hb->own = me && msgs[i].author_id[0] &&
                           strcmp(msgs[i].author_id, me) == 0;
                 // Avatar band for profile taps: only non-grouped rows draw one.
-                hb->av_cy = grp ? -1 : (y + (msgs[i].is_reply ? 20 : 0) + 18);
+                hb->av_cy = grp ? -1 : (y + (msgs[i].is_reply ? 26 : 0) + 18);
                 hb->has_spoiler = strstr(msgs[i].content, "||") != NULL;
                 snprintf(hb->author_id, sizeof(hb->author_id), "%s", msgs[i].author_id);
                 snprintf(hb->author, sizeof(hb->author), "%s", msgs[i].author);
@@ -4168,11 +4168,11 @@ static void draw_messages(void)
                                  (txt_x + tw) - (rx + raw + 8));
                     if (msgs[i].reply_to_id[0] && s_nrephit < MAX_MESSAGES) {
                         reply_hit *rh = &s_rephit[s_nrephit++];
-                        rh->y0 = y - 2; rh->y1 = y + 20;
+                        rh->y0 = y - 2; rh->y1 = y + 26;
                         snprintf(rh->cid, sizeof(rh->cid), "%s", msgs[i].channel_id);
                         snprintf(rh->mid, sizeof(rh->mid), "%s", msgs[i].reply_to_id);
                     }
-                    my = y + 20;
+                    my = y + 26;
                 }
                 char aurl[256] = "";
                 if (msgs[i].avatar[0] && msgs[i].author_id[0])

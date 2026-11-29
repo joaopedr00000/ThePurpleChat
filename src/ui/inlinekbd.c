@@ -378,7 +378,7 @@ void inlinekbd_draw(const char *header)
     int kbd_top = (s_kbd_top > 120 && s_kbd_top < SCREEN_H) ? s_kbd_top : 300;
 
     const int bx = 24, bw = SCREEN_W - 48;  // near full width
-    const int pad = 16, head_h = 34, foot_h = 30, line_h = 24, size = FS_BODY;
+    const int pad = 16, head_h = 34, foot_h = 32, line_h = FS_BODY + 5, size = FS_BODY;
     int bh = 204;  // ~6 visible lines
     if (bh > kbd_top - 28) bh = kbd_top - 28;  // fit the space above the keyboard
     int by = (kbd_top - bh) / 2;  // centered: equal gap top and bottom

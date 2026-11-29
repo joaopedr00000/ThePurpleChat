@@ -19,7 +19,7 @@ static struct { int size; bool bold; vita2d_font *f; } s_fslots[FONT_MAX_SLOTS];
 static int s_nfslots;
 
 // Every FS_* size across the S/M/L profiles, pre-rasterized so switching is instant.
-static const int s_ui_sizes[] = { 11, 12, 13, 14, 15, 16, 17, 18, 20, 22, 24 };
+static const int s_ui_sizes[] = { 13, 16, 17, 18, 19, 20, 22, 24, 26, 29 };
 
 static vita2d_font *font_for(int size, bool bold)
 {
