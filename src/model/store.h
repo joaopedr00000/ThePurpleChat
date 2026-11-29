@@ -85,6 +85,7 @@ typedef struct {
     char timestamp[40];  // ISO8601 from Discord
     int  type;  // 0 = normal, 3 = call, 7 = member join, 19 = reply, etc.
     bool call_ended; // only for type 3
+    bool call_participants_known, call_me_participated;
     bool is_reply;
     char reply_author[80];  // who the reply is to
     char reply_content[160];

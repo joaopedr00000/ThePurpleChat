@@ -1252,6 +1252,7 @@ static void parse_message_update(json_t *d)
         for(int i=0;i<count;i++)if(!strcmp(msgs[i].id,id)&&msgs[i].type==3){
             json_t *call=json_object_get(d,"call");
             const char *ended=json_string_value(json_object_get(call,"ended_timestamp"));
+            discord_call_participants(&msgs[i],call);
             if(ended){discord_call_summary(&msgs[i],ended,1);store_touch();}
             handled=1;break;
         }

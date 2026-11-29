@@ -298,17 +298,42 @@ static void resolve_mentions(const char *raw, json_t *mentions, char *out, size_
     out[o] = '\0';
 }
 
+void discord_call_participants(message *out,json_t *call)
+{
+    const char *me=store_me_id();
+    json_t *ids=json_object_get(call,"participants");
+    if(!out||!me||!*me||!json_is_array(ids))return;
+    out->call_participants_known=true;
+    size_t i;json_t *u;json_array_foreach(ids,i,u){
+        const char *id=json_string_value(u);
+        if(id&&!strcmp(id,me)){out->call_me_participated=true;break;}
+    }
+}
+
 void discord_call_summary(message *out,const char *ended_timestamp,int ended)
 {
     if(!out)return;
     out->call_ended=!!ended;
     if(!ended){snprintf(out->content,sizeof out->content,"%s",TR("Voice call","Chamada de voz"));return;}
+    const char *me=store_me_id();
+    int missed=out->call_participants_known&&!out->call_me_participated&&me&&*me&&out->author_id[0]&&strcmp(me,out->author_id);
+    const char *name=out->author[0]&&strcmp(out->author,"?")?out->author:TR("a contact","um contato");
     SceRtcTick start={0},end={0};
     int have_start=settings_utc_tick(out->timestamp,&start);
-    int have_end=ended_timestamp?settings_utc_tick(ended_timestamp,&end):sceRtcGetCurrentTick(&end)>=0;
-    if(!have_start||!have_end||end.tick<start.tick){snprintf(out->content,sizeof out->content,"%s",TR("Call ended","Chamada encerrada"));return;}
+    int have_end=ended_timestamp?settings_utc_tick(ended_timestamp,&end):0;
+    if(!have_start||!have_end||end.tick<start.tick){
+        if(missed)snprintf(out->content,sizeof out->content,TR("You missed a call from %s","Você perdeu a ligação de %s"),name);
+        else snprintf(out->content,sizeof out->content,"%s",TR("Call ended","Chamada encerrada"));
+        return;
+    }
     unsigned long long sec=(end.tick-start.tick)/1000000ULL;
-    if(sec>=3600)snprintf(out->content,sizeof out->content,"%s - %llu:%02llu:%02llu",TR("Call ended","Chamada encerrada"),sec/3600,sec/60%60,sec%60);
+    if(missed){
+        char duration[96];
+        if(sec<60)snprintf(duration,sizeof duration,TR("%llu %s","%llu %s"),sec,sec==1?TR("second","segundo"):TR("seconds","segundos"));
+        else if(sec%60==0)snprintf(duration,sizeof duration,"%llu %s",sec/60,sec==60?TR("minute","minuto"):TR("minutes","minutos"));
+        else snprintf(duration,sizeof duration,"%llu %s %s %llu %s",sec/60,sec/60==1?TR("minute","minuto"):TR("minutes","minutos"),TR("and","e"),sec%60,sec%60==1?TR("second","segundo"):TR("seconds","segundos"));
+        snprintf(out->content,sizeof out->content,TR("You missed a call from %s that lasted %s","Você perdeu a ligação de %s que durou %s"),name,duration);
+    }else if(sec>=3600)snprintf(out->content,sizeof out->content,"%s - %llu:%02llu:%02llu",TR("Call ended","Chamada encerrada"),sec/3600,sec/60%60,sec%60);
     else snprintf(out->content,sizeof out->content,"%s - %02llu:%02llu",TR("Call ended","Chamada encerrada"),sec/60,sec%60);
 }
 
@@ -356,7 +381,7 @@ void discord_json_to_message(json_t *m, message *out)
         }
     }
 
-    if(out->type==3){json_t *call=json_object_get(m,"call");const char *ended=json_string_value(json_object_get(call,"ended_timestamp"));discord_call_summary(out,ended,ended!=NULL);}
+    if(out->type==3){json_t *call=json_object_get(m,"call");const char *ended=json_string_value(json_object_get(call,"ended_timestamp"));discord_call_participants(out,call);discord_call_summary(out,ended,ended!=NULL);}
     // First image attachment (png/jpeg/gif/webp).
     json_t *atts = json_object_get(m, "attachments");
     if (json_is_array(atts) && json_array_size(atts) >= 1) {
