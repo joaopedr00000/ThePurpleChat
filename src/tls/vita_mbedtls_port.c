@@ -18,8 +18,8 @@ int mbedtls_hardware_poll(void *data, unsigned char *output, size_t len, size_t 
         size_t chunk = len - done;
         if (chunk > 64) chunk = 64;
         if (sceKernelGetRandomNumber(output + done, chunk) < 0) {
-            if (olen) *olen = done;
-            return done ? 0 : MBEDTLS_ERR_ENTROPY_SOURCE_FAILED;
+            if (olen) *olen = 0;
+            return MBEDTLS_ERR_ENTROPY_SOURCE_FAILED;
         }
         done += chunk;
     }
