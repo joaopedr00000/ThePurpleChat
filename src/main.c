@@ -96,6 +96,9 @@ static unsigned long long g_native_retry_at;
 static nl_result g_native_result;
 static nl_session g_native;
 static char g_native_login[256],g_native_secret[1025];
+static bool g_login_form;
+static int g_form_focus,g_login_edit; // 1=email, 2=password, 3=2FA
+static char g_form_login[256],g_form_password[1025];
 static unsigned long long g_validate_next, g_gateway_started;
 static unsigned long long clock_ms(void) { return sceKernelGetProcessTimeWide()/1000ull; }
 static int validation_worker(SceSize args, void *arg) {
@@ -175,6 +178,7 @@ static void validate_token(void)
 
 static void begin_qr_login(void)
 {
+    g_login_form=false;g_login_edit=0;nl_wipe(g_form_password,sizeof g_form_password);nl_wipe(g_form_login,sizeof g_form_login);
     console_dbgf("[app] starting QR login");
     g_state = ST_QR;
     memset(&g_login, 0, sizeof(g_login));
@@ -246,6 +250,43 @@ static void start_native_worker(int step)
     g_native_thread=-1;nl_wipe(g_native_secret,sizeof g_native_secret);nl_wipe(g_native_login,sizeof g_native_login);nl_wipe(&g_native,sizeof g_native);
     snprintf(g_msg,sizeof g_msg,TR("Unable to start login worker.","Não foi possível iniciar o login."));
 }
+static const char *login_edit_label(void){
+    if(g_login_edit==1)return TR("Email or phone","E-mail ou telefone");
+    if(g_login_edit==2)return TR("Password","Senha");
+    return TR("Verification code","Código de verificação");
+}
+static void login_edit_field(int field){
+    if(inlinekbd_active())return;
+    const char *initial=field==1?g_form_login:field==2?g_form_password:"";
+    if(inlinekbd_open_login(initial,field!=1,field==1?255:field==2?1024:128))g_login_edit=field;
+    else{inlinekbd_wipe();snprintf(g_msg,sizeof g_msg,"%s",TR("Keyboard unavailable.","Teclado indisponível."));}
+}
+static void login_ime_finish(int result){
+    int field=g_login_edit;g_login_edit=0;
+    if(result==1){
+        const char *value=inlinekbd_text();
+        char *dst=field==1?g_form_login:field==2?g_form_password:g_native_secret;
+        size_t cap=field==1?sizeof g_form_login:field==2?sizeof g_form_password:sizeof g_native_secret;
+        if(strlen(value)>=cap){snprintf(g_msg,sizeof g_msg,"%s",TR("Input too long.","Texto muito longo."));result=-1;}
+        else snprintf(dst,cap,"%s",value);
+    }
+    inlinekbd_wipe();
+    if(field==3){if(result==1){start_native_worker(2);}else g_mfa_select=true;}
+    else if(result==1){g_form_focus=field==1?1:2;g_msg[0]=0;}
+}
+static void login_ime_pump(void){
+    if(!g_login_edit)return;
+    int result=inlinekbd_pump();if(result)login_ime_finish(result);
+}
+static void submit_login_form(void){
+    if(!g_form_login[0]||!g_form_password[0]){snprintf(g_msg,sizeof g_msg,"%s",TR("Enter your email and password.","Preencha o e-mail e a senha."));g_form_focus=!g_form_login[0]?0:1;return;}
+    if(clock_ms()<g_native_retry_at){snprintf(g_msg,sizeof g_msg,"%s",TR("Wait before retrying.","Aguarde antes de tentar novamente."));return;}
+    snprintf(g_native_login,sizeof g_native_login,"%s",g_form_login);
+    snprintf(g_native_secret,sizeof g_native_secret,"%s",g_form_password);
+    nl_wipe(g_form_password,sizeof g_form_password);
+    g_login_form=false;start_native_worker(1);
+    if(g_native_thread<0)g_login_form=true;
+}
 static void alternate_login(int kind)
 {
     if(g_native_thread>=0)return;
@@ -256,12 +297,11 @@ static void alternate_login(int kind)
     if(kind==2){
         int r=nl_import(g_token,sizeof g_token);
         if(!r){g_validate_tries=0;g_validate_next=0;g_state=ST_VALIDATING;}
-        else snprintf(g_msg,sizeof g_msg,r==-1?"JSON not found: ux0:data/vitadiscord-auth.json":TR("Invalid session JSON.","JSON de sessão inválido."));
+        else snprintf(g_msg,sizeof g_msg,r==-1?"JSON not found: ux0:data/discord-auth.json":TR("Invalid session JSON.","JSON de sessão inválido."));
         return;
     }
-    if(ime_get_text(TR("Email or phone","E-mail ou telefone"),"",g_native_login,sizeof g_native_login)&&
-       ime_get_secret(TR("Discord password","Senha do Discord"),g_native_secret,sizeof g_native_secret))start_native_worker(1);
-    else{nl_wipe(g_native_login,sizeof g_native_login);nl_wipe(g_native_secret,sizeof g_native_secret);snprintf(g_msg,sizeof g_msg,TR("Login cancelled. X: new QR.","Login cancelado. X: novo QR."));}
+    g_login_form=true;g_form_focus=0;g_msg[0]=0;
+    nl_wipe(g_form_password,sizeof g_form_password);
 }
 static void enter_mfa_code(unsigned method)
 {
@@ -269,8 +309,7 @@ static void enter_mfa_code(unsigned method)
     if(g_mfa_started&&clock_ms()-g_mfa_started>180000){g_mfa_select=false;nl_wipe(&g_native,sizeof g_native);snprintf(g_msg,sizeof g_msg,TR("2FA session expired. Sign in again.","Sessão 2FA expirada. Entre novamente."));return;}
     g_mfa_select=false;g_mfa_method=method;
     if(method==NL_METHOD_SMS){start_native_worker(3);return;}
-    if(ime_get_secret(method==NL_METHOD_BACKUP?TR("Discord backup code","Código de recuperação"):TR("Authenticator: six-digit code","Autenticador: código de seis dígitos"),g_native_secret,sizeof g_native_secret)){start_native_worker(2);return;}
-    g_mfa_select=true;
+    login_edit_field(3);if(!g_login_edit)g_mfa_select=true;
 }
 static void pump_native_login(void)
 {
@@ -286,12 +325,12 @@ static void pump_native_login(void)
         snprintf(g_msg,sizeof g_msg,TR("2FA rejected repeatedly. Check the official app before retrying.","2FA recusado. Verifique no aplicativo oficial."));
         g_native_retry_at=clock_ms()+60000;
     }else if(g_native_result==NL_SMS_SENT){
-        if(ime_get_secret(TR("SMS: six-digit code","SMS: código de seis dígitos"),g_native_secret,sizeof g_native_secret)){start_native_worker(2);return;}
-        g_mfa_select=true;return;
+        login_edit_field(3);if(!g_login_edit)g_mfa_select=true;return;
     }else if(g_native_result==NL_SUCCESS){
         snprintf(g_token,sizeof g_token,"%s",g_native.token);
         g_validate_tries=0;g_validate_next=0;g_state=ST_VALIDATING;
-    }else snprintf(g_msg,sizeof g_msg,"%s",g_native.status);
+    }else {snprintf(g_msg,sizeof g_msg,"%s",g_native.status);if(g_native_step==1){g_login_form=true;g_form_focus=1;}}
+    if(g_native_result==NL_SUCCESS){g_login_form=false;nl_wipe(g_form_login,sizeof g_form_login);}
     g_mfa_select=false;nl_wipe(&g_native,sizeof g_native);
 }
 
@@ -339,8 +378,8 @@ static const char *ra_status(ra_state st)
 static void draw_loading(const char *msg, int frame)
 {
     int cx = SCREEN_W / 2, cy = SCREEN_H / 2 - 10;
-    int tw = ui_text_bold_w(FS_TITLE, "VitaDiscord");
-    ui_text_bold(cx - tw / 2, cy - 66, FS_TITLE, COL_TEXT_BRIGHT, "VitaDiscord");
+    int tw = ui_text_bold_w(FS_TITLE, "Discord");
+    ui_text_bold(cx - tw / 2, cy - 66, FS_TITLE, COL_TEXT_BRIGHT, "Discord");
     // spinner: 8 dots on a circle, brightness trailing a rotating head
     static const int ox[8] = { 18, 13, 0, -13, -18, -13, 0, 13 };
     static const int oy[8] = { 0, 13, 18, 13, 0, -13, -18, -13 };
@@ -357,8 +396,38 @@ static void draw_loading(const char *msg, int frame)
 }
 
 
+static void login_center(int x,int y,int w,int fs,unsigned color,const char *t){
+    ui_text_bold(x+(w-ui_text_bold_w(fs,t))/2,y,fs,color,t);
+}
+static void login_field(int x,int y,int w,const char *label,const char *value,bool focused){
+    ui_text_bold(x,y,FS_SMALL,COL_TEXT_MUTED,label);
+    if(focused)ui_rounded_rect(x-2,y+22,w+4,50,9,COL_BLURPLE);
+    ui_rounded_rect(x,y+24,w,46,7,COL_ELEVATED);
+    ui_text_clip(x+15,y+36,FS_BODY,COL_TEXT_BRIGHT,value,w-30);
+}
+static void draw_login_form(void){
+    const int x=230,w=500;
+    ui_rounded_rect(192,20,576,504,20,COL_CHAT);
+    login_center(x,39,w,FS_TITLE,COL_TEXT_BRIGHT,"Discord");
+    login_center(x,77,w,FS_SMALL,COL_TEXT_MUTED,TR("Sign in to your account","Entre na sua conta"));
+    const char *email=g_form_login[0]?g_form_login:TR("Enter email or phone","Digite seu e-mail ou telefone");
+    char masked[65];size_t n=strlen(g_form_password);if(n>64)n=64;memset(masked,'*',n);masked[n]=0;
+    login_field(x,121,w,TR("EMAIL OR PHONE","E-MAIL OU TELEFONE"),email,g_form_focus==0);
+    login_field(x,210,w,TR("PASSWORD","SENHA"),n?masked:TR("Enter password","Digite sua senha"),g_form_focus==1);
+    if(g_form_focus==2)ui_rounded_rect(x-2,308,w+4,50,10,COL_TEXT_BRIGHT);
+    ui_rounded_rect(x,310,w,46,8,COL_BLURPLE);
+    login_center(x,323,w,FS_BODY,COL_WHITE,TR("Log in","Entrar"));
+    if(g_form_focus==3)ui_rounded_rect(x-2,366,w+4,42,9,COL_BLURPLE);
+    ui_rounded_rect(x,368,w,38,7,COL_ELEVATED);
+    login_center(x,378,w,FS_SMALL,COL_TEXT_BRIGHT,TR("Back to QR login","Voltar ao QR Code"));
+    if(g_msg[0])ui_text_clip(x,422,FS_SMALL,COL_TEXT_BRIGHT,g_msg,w);
+    ui_text_clip(x,459,FS_SMALL,COL_TEXT_MUTED,TR("D-pad: select  X: edit / confirm  O: back","Direcional: selecionar  X: editar / confirmar  O: voltar"),w);
+    ui_text_clip(x,488,FS_TINY,COL_TEXT_MUTED,TR("Unofficial PS Vita client · CAPTCHA not supported","Cliente não oficial para PS Vita · CAPTCHA não integrado"),w);
+}
 static void draw_qr(void)
 {
+    if(g_login_form){draw_login_form();return;}
+    if(g_native_thread>=0){draw_loading(g_msg, (int)(clock_ms()/16));return;}
     if(g_mfa_select){
         ui_text_bold(40,55,FS_TITLE,COL_TEXT_BRIGHT,TR("Two-factor authentication","Autenticação de dois fatores"));
         ui_text(40,115,FS_BODY,COL_TEXT,TR("Choose a method enabled on your Discord account.","Escolha um método ativo na sua conta."));
@@ -378,7 +447,7 @@ static void draw_qr(void)
                 g_msg[0] ? g_msg : TR("Preparing QR code...","Preparando QR Code..."), 430);
     }
 
-    ui_text_bold(470,45,FS_TITLE,COL_TEXT_BRIGHT,TR("Log in to VitaDiscord","Entrar no VitaDiscord"));
+    ui_text_bold(470,45,FS_TITLE,COL_TEXT_BRIGHT,TR("Log in to Discord","Entrar no Discord"));
     ui_text(470,70,FS_SMALL,COL_TEXT_MUTED,TR("Unofficial client for PS Vita","Cliente não oficial para PS Vita"));
 
     // Saved accounts (accounts.bin): tap one to log in; shown instead of the scan steps.
@@ -480,13 +549,13 @@ int main(void)
     settings_load();  // load settings + apply theme/font before first draw
     while(settings_locked()) {
         char password[256]={0};
-        int ok=ime_get_secret("VitaDiscord - Password / Senha",password,sizeof password)&&settings_check_password(password);
+        int ok=ime_get_secret("Discord - Password / Senha",password,sizeof password)&&settings_check_password(password);
         volatile char *wipe=password;for(size_t i=0;i<sizeof password;i++)wipe[i]=0;
         if(ok)break;
         sceKernelDelayThread(1000000);
     }
 
-    console_dbgf(TR("VitaDiscord booting...","Iniciando VitaDiscord..."));
+    console_dbgf(TR("Discord booting...","Iniciando Discord..."));
     // Bring up sceNet + net_lock before imagecache_init spawns its TLS worker.
     // ST_BOOT polls net_is_connected() while Wi-Fi associates.
     int net_mod_ok = (net_init() == 0);
@@ -546,11 +615,15 @@ int main(void)
         if (inlinekbd_active()) {
             tw_down = false;
             vita2d_start_drawing(); vita2d_clear_screen();
-            if(!inlinekbd_system_modal() && g_state==ST_HOME)browser_draw();
+            if(!inlinekbd_system_modal()){
+                if(g_state==ST_HOME)browser_draw();
+                else if(g_state==ST_QR){draw_qr();if(g_login_edit)inlinekbd_draw(login_edit_label());}
+            }
             vita2d_end_drawing();
             inlinekbd_present(); vita2d_swap_buffers();
-            browser_ime_pump();
-            if (inlinekbd_active() && (pressed & SCE_CTRL_START)) inlinekbd_close();
+            if(g_login_edit)login_ime_pump();else browser_ime_pump();
+            if(inlinekbd_active()&&(pressed&SCE_CTRL_START)){inlinekbd_close();if(g_login_edit&&!inlinekbd_active())login_ime_finish(-1);}
+            tw_down=true;
             continue;
         }
 
@@ -558,6 +631,23 @@ int main(void)
             case ST_QR: {
                 // Add an account / log in via token: Triangle or tap the button.
                 if(g_native_thread>=0){if(pressed&SCE_CTRL_CIRCLE)g_native_cancel=true;break;}
+                if(g_login_form){
+                    if(pressed&SCE_CTRL_CIRCLE){begin_qr_login();break;}
+                    if(pressed&SCE_CTRL_UP)g_form_focus=(g_form_focus+3)%4;
+                    if(pressed&SCE_CTRL_DOWN)g_form_focus=(g_form_focus+1)%4;
+                    int action=(pressed&SCE_CTRL_CROSS)?g_form_focus:-1;
+                    SceTouchData td;sceTouchPeek(SCE_TOUCH_PORT_FRONT,&td,1);
+                    bool down=td.reportNum>0;
+                    if(down&&!tw_down){int x=td.report[0].x/2,y=td.report[0].y/2;if(x>=230&&x<730){
+                        if(y>=121&&y<193)action=0;
+                        else if(y>=210&&y<282)action=1;
+                        else if(y>=310&&y<356)action=2;
+                        else if(y>=368&&y<406)action=3;
+                    }}
+                    tw_down=down;
+                    if(action>=0){g_form_focus=action;if(action<2)login_edit_field(action+1);else if(action==2)submit_login_form();else begin_qr_login();}
+                    break;
+                }
                 if(g_mfa_select){
                     if(pressed&SCE_CTRL_CIRCLE){g_mfa_select=false;nl_wipe(&g_native,sizeof g_native);snprintf(g_msg,sizeof g_msg,"2FA cancelled.");}
                     else if((pressed&SCE_CTRL_CROSS)&&(g_native.methods&NL_METHOD_TOTP))enter_mfa_code(NL_METHOD_TOTP);

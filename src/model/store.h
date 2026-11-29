@@ -216,6 +216,9 @@ int store_member_status(const char *user_id);
 // Display name of a user id from the loaded member list, or NULL if not
 // loaded. The caller must hold the store lock.
 const char *store_member_nick(const char *user_id);
+// Caller holds store lock. Copy identity instead of exposing cache pointers.
+void store_user_cache(const char *id,const char *name,const char *avatar);
+int store_user_identity(const char *id,char name[80],char avatar[40]);
 // Update a member's presence (PRESENCE_UPDATE). Returns true if an entry
 // changed. status: 0 offline, 1 online, 2 idle, 3 dnd.
 bool store_set_presence(const char *user_id, int status);

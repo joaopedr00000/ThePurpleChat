@@ -24,6 +24,8 @@ static SceWChar16 s_text16[IME_MAXLEN + 1];
 static char       s_text8[(IME_MAXLEN + 1) * 4];
 
 static bool s_open;
+static bool s_secret;
+static int s_limit=IME_MAXLEN;
 static bool s_dialog;
 static int s_pending_dialog;
 static bool s_abort;
@@ -82,10 +84,10 @@ static bool dialog_open(void)
     p.supportedLanguages = 0;
     p.languagesForced = SCE_FALSE;
     p.type = SCE_IME_TYPE_DEFAULT;
-    p.textBoxMode = SCE_IME_DIALOG_TEXTBOX_MODE_DEFAULT;
+    p.textBoxMode = s_secret?SCE_IME_DIALOG_TEXTBOX_MODE_PASSWORD:SCE_IME_DIALOG_TEXTBOX_MODE_DEFAULT;
     p.dialogMode = SCE_IME_DIALOG_DIALOG_MODE_WITH_CANCEL;
-    p.title = (const SceWChar16 *)u"VitaDiscord";
-    p.maxTextLength = IME_MAXLEN;
+    p.title = (const SceWChar16 *)u"Discord";
+    p.maxTextLength = s_limit;
     p.initialText = s_initial;
     p.inputTextBuffer = s_text16;
     int r = sceImeDialogInit(&p);
@@ -144,9 +146,10 @@ static void ime_handler(void *arg, const SceImeEventData *e)
     }
 }
 
-static bool open_mode(const char *initial_utf8,bool system)
+static bool open_mode(const char *initial_utf8,bool system,bool secret,int limit)
 {
-    if (s_open) return true;
+    if (s_open) return false;
+    s_secret=secret;s_limit=limit>0&&limit<=IME_MAXLEN?limit:IME_MAXLEN;
     sceSysmoduleLoadModule(SCE_SYSMODULE_IME);
 
     s_done = s_committed = false;
@@ -165,13 +168,13 @@ static bool open_mode(const char *initial_utf8,bool system)
     p.supportedLanguages = 0;  // all languages
     p.languagesForced    = SCE_FALSE;
     p.type               = SCE_IME_TYPE_DEFAULT;
-    p.option             = SCE_IME_OPTION_NO_ASSISTANCE;  // compact keyboard, no predictive bar
+    p.option             = SCE_IME_OPTION_NO_ASSISTANCE|(secret?SCE_IME_OPTION_NO_AUTO_CAPITALIZATION:0);  // compact keyboard, no predictive bar
     p.work               = s_work;
     p.arg                = NULL;
     p.handler            = ime_handler;
     p.filter             = NULL;
     p.initialText        = s_initial;  // distinct from inputTextBuffer
-    p.maxTextLength      = IME_MAXLEN;
+    p.maxTextLength      = s_limit;
     p.inputTextBuffer    = s_text16;
     p.enterLabel         = SCE_IME_ENTER_LABEL_SEND;
 
@@ -184,8 +187,10 @@ static bool open_mode(const char *initial_utf8,bool system)
     return true;
 }
 
-bool inlinekbd_open(const char *initial_utf8){return open_mode(initial_utf8,false);}
-bool inlinekbd_open_system(const char *initial_utf8){return open_mode(initial_utf8,true);}
+bool inlinekbd_open(const char *initial_utf8){return open_mode(initial_utf8,false,false,IME_MAXLEN);}
+bool inlinekbd_open_system(const char *initial_utf8){return open_mode(initial_utf8,true,false,IME_MAXLEN);}
+bool inlinekbd_open_login(const char *initial_utf8,bool secret,int limit){return open_mode(initial_utf8,false,secret,limit);}
+void inlinekbd_wipe(void){if(s_open)return;volatile uint8_t *a=(volatile uint8_t*)s_initial,*b=(volatile uint8_t*)s_text16,*c=(volatile uint8_t*)s_text8,*w=(volatile uint8_t*)s_work;for(size_t i=0;i<sizeof s_initial;i++)a[i]=0;for(size_t i=0;i<sizeof s_text16;i++)b[i]=0;for(size_t i=0;i<sizeof s_text8;i++)c[i]=0;for(size_t i=0;i<sizeof s_work;i++)w[i]=0;s_secret=false;s_caret_byte=0;}
 bool inlinekbd_system_modal(void){return s_dialog||s_pending_dialog>0;}
 
 int inlinekbd_pump(void)
@@ -358,11 +363,15 @@ void inlinekbd_draw(const char *header)
     if (t && t[0]) {
         char cnt[24];
         int units = 0; while (units < IME_MAXLEN && s_text16[units]) units++;
-        snprintf(cnt, sizeof(cnt), "%d/2000", units);
+        snprintf(cnt, sizeof(cnt), "%d/%d", units,s_limit);
         ui_text(bx + bw - pad - ui_text_w(FS_TINY, cnt), by + 12, FS_TINY, COL_TEXT_MUTED, cnt);
     }
 
     int content_bottom = by + bh - foot_h;
     int maxlines = (content_bottom - (by + head_h)) / line_h;
-    draw_live_text(bx + pad, content_bottom - 3, bw - 2 * pad - 6, size, line_h, maxlines);
+    if(s_secret){
+        char masked[65];int units=0;while(units<s_limit&&s_text16[units])units++;
+        int n=units>64?64:units;memset(masked,'*',n);masked[n]=0;
+        ui_text_clip(bx+pad,by+head_h+22,size,COL_TEXT_BRIGHT,n?masked:TR("Enter password or code","Digite a senha ou código"),bw-2*pad);
+    }else draw_live_text(bx + pad, content_bottom - 3, bw - 2 * pad - 6, size, line_h, maxlines);
 }

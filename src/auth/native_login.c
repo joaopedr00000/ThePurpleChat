@@ -91,7 +91,8 @@ nl_result nl_send_sms(nl_session *s,const char *ca){
 // Import only an explicitly supplied, previously authorized native session.
 // Never read a browser profile, cookies or password. Never log file contents.
 int nl_import(char *token,size_t cap){
-    char buf[4097];SceUID fd=sceIoOpen("ux0:data/vitadiscord-auth.json",SCE_O_RDONLY,0);
+    char buf[4097];SceUID fd=sceIoOpen("ux0:data/discord-auth.json",SCE_O_RDONLY,0);
+    if(fd<0)fd=sceIoOpen("ux0:data/vitadiscord-auth.json",SCE_O_RDONLY,0); // legacy import
     if(fd<0)return -1;
     int n=sceIoRead(fd,buf,sizeof buf);sceIoClose(fd);
     if(n<=0||n>4096){nl_wipe(buf,sizeof buf);return -2;}
@@ -102,7 +103,7 @@ int nl_import(char *token,size_t cap){
     if(json_is_object(j)){
         const char *kind=json_string_value(json_object_get(j,"format"));
         const char *t=json_string_value(json_object_get(j,"token"));
-        if(kind&&!strcmp(kind,"vitadiscord-session-v1")&&t&&strlen(t)<cap&&strlen(t)>20&&strspn(t,"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-")==strlen(t))
+        if(kind&&(!strcmp(kind,"discord-session-v1")||!strcmp(kind,"vitadiscord-session-v1"))&&t&&strlen(t)<cap&&strlen(t)>20&&strspn(t,"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-")==strlen(t))
             ok=field(token,cap,t);
     }
     if(j)json_decref(j);

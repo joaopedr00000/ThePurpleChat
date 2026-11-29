@@ -143,6 +143,18 @@ static const char *user_display(json_t *u)
     return (gn && gn[0]) ? gn : un;
 }
 
+// Caller holds the store lock.
+static void cache_user_json(json_t *u,const char *fallback_id){
+    if(!json_is_object(u))return;
+    const char *id=json_string_value(json_object_get(u,"id"));
+    store_user_cache(id?id:fallback_id,user_display(u),json_string_value(json_object_get(u,"avatar")));
+}
+static void cache_voice_identity(json_t *v){
+    const char *id=json_string_value(json_object_get(v,"user_id"));
+    json_t *member=json_object_get(v,"member"),*u=json_object_get(member,"user");
+    if(!u)u=json_object_get(v,"user");
+    store_lock();cache_user_json(u,id);store_unlock();
+}
 // snowflake ids are decimal numbers: longer string = larger, else strcmp order
 static bool snowflake_gt(const char *a, const char *b)
 {
@@ -756,6 +768,7 @@ static void parse_ready_js(int d)
     }
 
     int users = jt_get(d, "users");
+    JT_FOREACH(users,u){char uid[24],nm[80],av[40];jt_gets(u,"id",uid,sizeof uid);jt_gets(u,"global_name",nm,sizeof nm);if(!nm[0])jt_gets(u,"username",nm,sizeof nm);jt_gets(u,"avatar",av,sizeof av);store_user_cache(uid,nm,av);}
     store_clear_dms();
 
     store_clear_notes();
@@ -798,6 +811,7 @@ static void parse_ready_js(int d)
         int r0 = -1, extra = 0;
         int recips = jt_get(dm, "recipients");
         int rids = jt_get(dm, "recipient_ids");
+        JT_FOREACH(recips,u){char uid[24],nm[80],av[40];jt_gets(u,"id",uid,sizeof uid);jt_gets(u,"global_name",nm,sizeof nm);if(!nm[0])jt_gets(u,"username",nm,sizeof nm);jt_gets(u,"avatar",av,sizeof av);store_user_cache(uid,nm,av);}
         if (jt_is_arr(recips) && jt_len(recips) >= 1) { r0 = jt_at(recips, 0); extra = jt_len(recips) - 1; }
         else if (jt_is_arr(rids) && jt_len(rids) >= 1) {
             char rid0[24]; jt_str(jt_at(rids, 0), rid0, sizeof rid0);
@@ -994,6 +1008,7 @@ static void parse_ready(json_t *d)
     // Direct messages / group DMs. User-account READY lists `recipient_ids`
     // resolved against the top-level `users` array (older shapes inline `recipients`).
     json_t *users = json_object_get(d, "users");
+    if(json_is_array(users)){size_t i;json_t *u;json_array_foreach(users,i,u)cache_user_json(u,NULL);}
     store_clear_dms();
 
     // Personal notes on users: READY `notes` is an object { user_id: "text" }.
@@ -1039,6 +1054,7 @@ static void parse_ready(json_t *d)
         int extra = 0;
         json_t *recips = json_object_get(dm, "recipients");
         json_t *rids = json_object_get(dm, "recipient_ids");
+        if(json_is_array(recips)){size_t j;json_t *u;json_array_foreach(recips,j,u)cache_user_json(u,NULL);}
         if (json_is_array(recips) && json_array_size(recips) >= 1) {
             r0 = json_array_get(recips, 0);
             extra = (int)json_array_size(recips) - 1;
@@ -1182,6 +1198,7 @@ static void parse_message_create(json_t *d)
     if (!cid) return;
     const char *mid = json_string_value(json_object_get(d, "id"));
     store_lock();
+    cache_user_json(json_object_get(d,"author"),NULL);
     if (strcmp(cid, store_open_channel()) == 0) {
         message msg;
         discord_json_to_message(d, &msg);
@@ -1609,11 +1626,12 @@ static int run_connection(bool resuming)
                             }
                             store_unlock();
                         }
-                        json_t *states=json_object_get(d,"voice_states");if(json_is_array(states)){size_t i;json_t *v;json_array_foreach(states,i,v){voice_peer_update(json_string_value(json_object_get(v,"user_id")),json_string_value(json_object_get(v,"channel_id"))?:cid,json_is_true(json_object_get(v,"self_stream")),json_is_true(json_object_get(v,"self_video")));}}
+                        json_t *states=json_object_get(d,"voice_states");if(json_is_array(states)){size_t i;json_t *v;json_array_foreach(states,i,v){cache_voice_identity(v);voice_peer_update(json_string_value(json_object_get(v,"user_id")),json_string_value(json_object_get(v,"channel_id"))?:cid,json_is_true(json_object_get(v,"self_stream")),json_is_true(json_object_get(v,"self_video")));}}
                     } else if(t&&!strcmp(t,"VOICE_STATE_UPDATE")){
                         const char *uid=json_string_value(json_object_get(d,"user_id"));
                         const char *cid=json_string_value(json_object_get(d,"channel_id"));
                         const char *sid=json_string_value(json_object_get(d,"session_id"));
+                        cache_voice_identity(d);
                         voice_peer_update(uid,cid,json_is_true(json_object_get(d,"self_stream")),json_is_true(json_object_get(d,"self_video")));
                         if(uid&&!strcmp(uid,store_me_id()))voice_on_state(cid,sid,uid);
                     } else if (t && strcmp(t, "VOICE_SERVER_UPDATE") == 0) {

@@ -39,6 +39,8 @@ typedef struct {
     // comes from the presence map below.
     member_row friends[MAX_FRIENDS];
     int        friend_count;
+    struct {char id[24],name[80],avatar[40];} users[2048];
+    unsigned users_count,users_next;
 
     // Global role map (ids are unique snowflakes).
     struct { char id[24]; char name[40]; unsigned color; } roles[4096];
@@ -84,6 +86,7 @@ guild *store_guilds(int *count_out)
 void store_clear_guilds(void)
 {
     S->guild_count = 0;
+    S->users_count=S->users_next=0;
     S->ready = false;
 }
 
@@ -442,6 +445,35 @@ int store_member_status(const char *user_id)
         if (strcmp(S->presence[i].id, user_id) == 0)
             return S->presence[i].status;
     return -1;
+}
+
+// All these helpers require the caller to hold store_lock.
+void store_user_cache(const char *id,const char *name,const char *avatar){
+    if(!id||!*id||!name||!*name||!strcmp(name,"?")||!strcmp(id,name))return;
+    unsigned slot=S->users_count;
+    for(unsigned i=0;i<S->users_count;i++)if(!strcmp(S->users[i].id,id)){slot=i;break;}
+    if(slot==S->users_count){
+        if(S->users_count<2048)S->users_count++;
+        else slot=S->users_next++%2048;
+        memset(&S->users[slot],0,sizeof S->users[slot]);
+    }
+    snprintf(S->users[slot].id,sizeof S->users[slot].id,"%s",id);
+    snprintf(S->users[slot].name,sizeof S->users[slot].name,"%s",name);
+    if(avatar)snprintf(S->users[slot].avatar,sizeof S->users[slot].avatar,"%s",avatar);
+}
+static int copy_identity(const char *id,const char *nm,const char *av,char name[80],char avatar[40]){
+    if(!nm||!*nm||!strcmp(nm,"?")||!strcmp(nm,id))return 0;
+    snprintf(name,80,"%s",nm);snprintf(avatar,40,"%s",av?av:"");return 1;
+}
+int store_user_identity(const char *id,char name[80],char avatar[40]){
+    name[0]=avatar[0]=0;if(!id||!*id)return 0;
+    if(!strcmp(id,S->me_id))return copy_identity(id,S->me_name,S->me_avatar,name,avatar);
+    for(int i=0;i<S->friend_count;i++)if(!strcmp(id,S->friends[i].id)&&copy_identity(id,S->friends[i].text,S->friends[i].avatar,name,avatar))return 1;
+    for(int i=0;i<S->dm_count;i++)if(S->dms[i].type==CH_DM&&!strcmp(id,S->dms[i].recipient_id)&&strcmp(S->dms[i].name,"Direct Message")&&copy_identity(id,S->dms[i].name,S->dms[i].avatar,name,avatar))return 1;
+    for(int i=0;i<S->member_count;i++)if(!S->members[i].is_group&&!strcmp(id,S->members[i].id)&&copy_identity(id,S->members[i].text,S->members[i].avatar,name,avatar))return 1;
+    for(unsigned i=0;i<S->users_count;i++)if(!strcmp(id,S->users[i].id)&&copy_identity(id,S->users[i].name,S->users[i].avatar,name,avatar))return 1;
+    for(int i=S->message_count-1;i>=0;i--)if(!strcmp(id,S->messages[i].author_id)&&copy_identity(id,S->messages[i].author,S->messages[i].avatar,name,avatar))return 1;
+    return 0;
 }
 
 const char *store_member_nick(const char *user_id)

@@ -9,6 +9,8 @@
 // Open with an initial UTF-8 string. Returns false on failure.
 bool inlinekbd_open(const char *initial_utf8);
 bool inlinekbd_open_system(const char *initial_utf8);
+bool inlinekbd_open_login(const char *initial_utf8,bool secret,int limit);
+void inlinekbd_wipe(void); // call after copying credentials, once closed
 bool inlinekbd_system_modal(void);
 
 // Pump once per frame on the render thread, after end_drawing + swap. Returns

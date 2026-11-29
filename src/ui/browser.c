@@ -5322,18 +5322,46 @@ static void discover_draw(void){
     ui_rect(194,83,SCREEN_W-194,1,COL_DIVIDER);
 }
 
+typedef struct {char id[24], token[128], ca[256];} call_identity_job;
+static volatile int s_call_identity_busy;
+static char s_call_identity_recent[32][24];
+static unsigned s_call_identity_at[32],s_call_identity_slot;
+static int call_identity_worker(SceSize sz,void *arg){
+    if(sz==sizeof(call_identity_job)&&arg){
+        call_identity_job job;memcpy(&job,arg,sizeof job);
+        discord_get_user_profile(job.id,"",job.token,job.ca,NULL,0,NULL,NULL);
+        volatile char *wipe=job.token;for(unsigned i=0;i<sizeof job.token;i++)wipe[i]=0;
+    }
+    __atomic_store_n(&s_call_identity_busy,0,__ATOMIC_RELEASE);
+    return sceKernelExitDeleteThread(0);
+}
+static void call_identity_request(const char *id){
+    if(!id||!*id||!s_token[0]||__atomic_load_n(&s_call_identity_busy,__ATOMIC_ACQUIRE))return;
+    unsigned now=(unsigned)now_ms();
+    for(int i=0;i<32;i++)if(!strcmp(s_call_identity_recent[i],id)&&now-s_call_identity_at[i]<60000)return;
+    call_identity_job job;snprintf(job.id,sizeof job.id,"%s",id);snprintf(job.token,sizeof job.token,"%s",s_token);snprintf(job.ca,sizeof job.ca,"%s",s_cacert);
+    SceUID th=sceKernelCreateThread("cl_call_user",call_identity_worker,0x50,0x100000,0,SCE_KERNEL_CPU_MASK_USER_1,NULL);
+    if(th<0)return;
+    __atomic_store_n(&s_call_identity_busy,1,__ATOMIC_RELEASE);
+    if(sceKernelStartThread(th,sizeof job,&job)<0){sceKernelDeleteThread(th);__atomic_store_n(&s_call_identity_busy,0,__ATOMIC_RELEASE);return;}
+    unsigned slot=s_call_identity_slot++%32;snprintf(s_call_identity_recent[slot],24,"%s",id);s_call_identity_at[slot]=now;
+}
 static void draw_call_panel(void){
+    imagecache_frame_begin();icon_gc();
     ui_rect(0,0,SCREEN_W,SCREEN_H,COL_CHAT);
     ui_text_bold(24,18,FS_TITLE,COL_TEXT_BRIGHT,TR("Call","Chamada"));ui_text_clip(24,52,FS_BODY,COL_TEXT_MUTED,voice_status(),SCREEN_W-48);
     pi_draw(PI_X,SCREEN_W-36,28,30,COL_TEXT_BRIGHT);
     voice_peer peers[12];int n=voice_peers(voice_channel_id(),peers,12);
     for(int i=0;i<n;i++){
-        int x=24+(i%4)*232,y=96+(i/4)*120;char name[80];
-        store_lock();const char *nick=!strcmp(peers[i].id,store_me_id())?store_me_name():store_member_nick(peers[i].id);snprintf(name,sizeof name,"%s",nick&&nick[0]?nick:peers[i].id);store_unlock();
+        int x=24+(i%4)*232,y=96+(i/4)*120;char name[80],avatar[40],url[256]="";
+        store_lock();int known=store_user_identity(peers[i].id,name,avatar);store_unlock();
+        if(!known){snprintf(name,sizeof name,"%s",TR("Participant","Participante"));call_identity_request(peers[i].id);}
+        if(avatar[0])snprintf(url,sizeof url,"https://cdn.discordapp.com/avatars/%s/%s.png?size=128",peers[i].id,avatar);
+        else if(known){unsigned long long uid=strtoull(peers[i].id,NULL,10);snprintf(url,sizeof url,"https://cdn.discordapp.com/embed/avatars/%u.png",(unsigned)((uid>>22)%6));}
         int speaking=voice_peer_speaking(peers[i].id);
         if(speaking)ui_rounded_rect(x-2,y-2,220,112,12,RGBA8(35,165,90,255));
         ui_rounded_rect(x,y,216,108,10,COL_ELEVATED);
-        draw_avatar(x+108,y+34,24,"",name,COL_BLURPLE);
+        draw_avatar(x+108,y+34,24,url,name,COL_BLURPLE);
         if(speaking)pi_draw(PI_MICROPHONE,x+194,y+18,22,RGBA8(35,165,90,255));
         ui_text_clip(x+12,y+64,FS_BODY,COL_TEXT_BRIGHT,name,192);
         if(peers[i].streaming||peers[i].video)ui_text_clip(x+12,y+88,FS_TINY,COL_GREEN,peers[i].streaming?TR("Streaming (view unsupported)","Ao vivo (sem player)"):TR("Camera on","Câmera ligada"),192);

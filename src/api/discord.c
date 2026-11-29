@@ -748,6 +748,12 @@ int discord_get_user_profile(const char *user_id, const char *guild_id,
     if (code == 200 && resp) {
         json_t *root = json_loads(resp, 0, NULL);
         if (root) {
+            // Reuse this authenticated response for the call identity cache.
+            json_t *identity=json_object_get(root,"user");
+            const char *uid=json_string_value(json_object_get(identity,"id"));
+            const char *name=json_string_value(json_object_get(identity,"global_name"));
+            if(!name||!*name)name=json_string_value(json_object_get(identity,"username"));
+            if(uid&&!strcmp(uid,user_id)){store_lock();store_user_cache(uid,name,json_string_value(json_object_get(identity,"avatar")));store_unlock();}
             // bio lives under user_profile.bio (fall back to user.bio).
             json_t *up = json_object_get(root, "user_profile");
             const char *b = up ? json_string_value(json_object_get(up, "bio")) : NULL;
