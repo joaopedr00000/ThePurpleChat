@@ -431,7 +431,7 @@ void imagecache_init(const char *cacert_path)
     s_mutex = sceKernelCreateMutex("img_cache", 0, 0, NULL);
     s_run = 1;
     // Pin the decode worker to CPU core 1 (render=0, images=1, gateway=2).
-    s_thread = sceKernelCreateThread("img_worker", worker, 0x40, 0x100000, 0,
+    s_thread = sceKernelCreateThread("img_worker", worker, 0x70, 0x100000, 0,
                                      SCE_KERNEL_CPU_MASK_USER_1, NULL);
     if (s_thread >= 0) sceKernelStartThread(s_thread, 0, NULL);
 }
