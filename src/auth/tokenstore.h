@@ -4,8 +4,12 @@
 #include <stddef.h>
 #include <stdbool.h>
 
-// Persist the Discord user token under ux0:data/cordless/. XOR-obfuscated, not
-// real security (homebrew has no secure element).
+// Password-derived authenticated vault. Without explicit unlock, no credential
+// is persisted or loaded. Canceling the startup prompt is a temporary session.
+bool tokenstore_exists(void);
+bool tokenstore_open(const char *password, bool create);
+bool tokenstore_unlocked(void);
+void tokenstore_lock(void);
 
 bool tokenstore_save(const char *token);
 
@@ -16,7 +20,7 @@ bool tokenstore_load(char *out, size_t out_cap);
 void tokenstore_clear(void);
 
 // Roster of known accounts (token + display info) for account switching.
-// Same XOR obfuscation.
+// Encrypted inside the authenticated vault.
 #define ACCOUNTS_MAX 8
 typedef struct {
     char token[128];
