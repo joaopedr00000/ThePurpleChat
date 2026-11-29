@@ -1,6 +1,7 @@
 #include "gateway/gateway.h"
 #include "api/discord.h"
 #include "model/store.h"
+#include "media/sounds.h"
 #include "net_common.h"
 #include "voice/voice.h"
 #include "console.h"
@@ -1198,7 +1199,21 @@ static void parse_message_create(json_t *d)
     if (!cid) return;
     const char *mid = json_string_value(json_object_get(d, "id"));
     store_lock();
-    cache_user_json(json_object_get(d,"author"),NULL);
+    json_t *author=json_object_get(d,"author");
+    cache_user_json(author,NULL);
+    const char *sender=json_string_value(json_object_get(author,"id"));
+    const char *me_id=store_me_id();
+    int type=(int)json_integer_value(json_object_get(d,"type"));
+    channel *notify_ch=store_find_channel(cid);
+    int notify=sender&&me_id&&*me_id&&strcmp(sender,me_id)&&!store_is_blocked(sender)&&(type==0||type==19);
+    // DM/group DM or explicit mention; avoid playing a sound for all guild traffic.
+    if(notify){
+        int personal=notify_ch&&(notify_ch->type==CH_DM||notify_ch->type==CH_GROUP_DM);
+        int mention=json_is_true(json_object_get(d,"mention_everyone"));
+        json_t *mentions=json_object_get(d,"mentions");
+        if(json_is_array(mentions)){size_t i;json_t *u;json_array_foreach(mentions,i,u){const char *id=json_string_value(json_object_get(u,"id"));if(id&&!strcmp(id,me_id)){mention=1;break;}}}
+        if(personal||mention||!strcmp(cid,store_open_channel()))sounds_play(SOUND_MESSAGE);
+    }
     if (strcmp(cid, store_open_channel()) == 0) {
         message msg;
         discord_json_to_message(d, &msg);

@@ -1,4 +1,5 @@
 #include "voice/voice_audio.h"
+#include "media/sounds.h"
 #include "model/settings.h"
 #include "voice/voice_crypto.h"
 #if VOICE_DAVE_ENABLE
@@ -184,8 +185,6 @@ static int rx_worker(SceSize sz, void *p)
     unsigned packets=0,outer=0,no_key=0,inner=0,decoded=0,outfail=0,ticks=0,late=0,plc=0,bad=0,overflow=0;
     while (s_run) {
         int16_t *mix=buffers[buf_index++&1];memset(mix,0,VA_FRAME_SAMPLES*sizeof *mix);memset(sum,0,sizeof sum);
-        // Local join cue remains available when transport is ready.
-        if(ticks<8){unsigned period=ticks<4?80:60;for(unsigned i=0;i<VA_FRAME_SAMPLES;i++){int phase=(i+ticks*VA_FRAME_SAMPLES)%period;int v=(phase<(int)period/2?phase:(int)period-phase)*160-1600;mix[i]=(int16_t)v;}}
         for (int guard = 0; guard < 64 && s_run; guard++) {  // drain this tick's packets
             // Dedicated UDP socket; do not queue real-time audio behind HTTPS.
             int n = (int)recv(s_udp,pkt,sizeof pkt,0);
@@ -409,27 +408,12 @@ void voice_audio_stop(void)
     for (int i = 0; i < VA_MAX_SPEAKERS; i++)
         if (s_spk[i].dec) { opus_decoder_destroy(s_spk[i].dec); s_spk[i].dec = NULL; }
     if (s_aport >= 0) {
-        if(s_played){static int16_t cue[VA_FRAME_SAMPLES] __attribute__((aligned(64)));for(int j=0;j<6;j++){int period=j<3?60:90;for(int i=0;i<VA_FRAME_SAMPLES;i++){int phase=i%period;int v=(phase<period/2?phase:period-phase)*100-1200;cue[i]=(int16_t)v;}sceAudioOutOutput(s_aport,cue);}}
         sceAudioOutReleasePort(s_aport);s_aport=-1;s_played=0;
     }
     s_udp = -1;
 }
 
-void voice_audio_cue(int enter){
-    int port=sceAudioOutOpenPort(SCE_AUDIO_OUT_PORT_TYPE_MAIN,960,48000,SCE_AUDIO_OUT_MODE_STEREO);
-    if(port<0)port=sceAudioOutOpenPort(SCE_AUDIO_OUT_PORT_TYPE_BGM,960,48000,SCE_AUDIO_OUT_MODE_STEREO);
-    console_logf("[cue] %s port=%d",enter?"join":"leave",port);
-    if(port<0)return;
-    int vol[2]={SCE_AUDIO_VOLUME_0DB,SCE_AUDIO_VOLUME_0DB};
-    console_logf("[cue] volume=%d",sceAudioOutSetVolume(port,SCE_AUDIO_VOLUME_FLAG_L_CH|SCE_AUDIO_VOLUME_FLAG_R_CH,vol));
-    int16_t pcm[1920];int fail=0;
-    for(int j=0;j<10;j++){
-        int period=enter?(j<5?96:72):(j<5?72:96);
-        for(int i=0;i<960;i++){int q=(j*960+i)%period;int v=(q<period/2?q:period-q)*200-period*50;int gain=j==0?i:j==9?959-i:960;pcm[2*i]=pcm[2*i+1]=(int16_t)(v*gain/960);}
-        int r=sceAudioOutOutput(port,pcm);if(r<0){fail=r;break;}
-    }
-    sceAudioOutOutput(port,NULL);sceAudioOutReleasePort(port);console_logf("[cue] result=%d",fail);
-}
+void voice_audio_cue(int enter){sounds_play(enter?SOUND_JOIN:SOUND_LEAVE);}
 
 static volatile int s_test_run,s_test_level;
 static SceUID s_test_thread=-1;

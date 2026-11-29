@@ -1,6 +1,7 @@
 #include "api/discord.h"
 #include "voice/voice.h"
 #include "voice/voice_audio.h"
+#include "media/sounds.h"
 #include "model/store.h"
 #include "voice/dave.h"
 #include "gateway/gateway.h"
@@ -63,7 +64,14 @@ static int           s_local_port;
 static SceUID s_thread = -1;
 static voice_peer s_peers[128];
 static char s_incoming[24];
-void voice_incoming_update(const char *channel,int ringing){if(!channel)return;store_lock();if(ringing)snprintf(s_incoming,sizeof s_incoming,"%s",channel);else if(!strcmp(s_incoming,channel))s_incoming[0]=0;store_unlock();}
+void voice_incoming_update(const char *channel,int ringing){
+    if(!channel)return;
+    store_lock();
+    if(ringing)snprintf(s_incoming,sizeof s_incoming,"%s",channel);
+    else if(!strcmp(s_incoming,channel))s_incoming[0]=0;
+    sounds_ring(s_incoming[0]&&!s_active);
+    store_unlock();
+}
 int voice_incoming(char *channel){store_lock();snprintf(channel,24,"%s",s_incoming);store_unlock();return channel[0]!=0;}
 void voice_peer_update(const char *id,const char *channel,int streaming,int video){
     if(!id||!id[0])return;store_lock();int slot=-1;
@@ -135,7 +143,7 @@ static int64_t now_ms(void)
 int         voice_active(void)     { return s_active; }
 int         voice_connected(void)  { return s_connected; }
 int voice_media_ready(void){return s_media_ready&&s_connected;}
-void voice_set_muted(int muted){voice_audio_set_muted(muted);gateway_voice_set_muted(muted);console_logf("[voice] mute=%d",muted);}
+void voice_set_muted(int muted){int changed=voice_audio_muted()!=!!muted;voice_audio_set_muted(muted);gateway_voice_set_muted(muted);if(changed&&s_connected)sounds_play(muted?SOUND_MUTE:SOUND_UNMUTE);console_logf("[voice] mute=%d",muted);}
 const char *voice_channel_id(void) { return s_active ? s_chan : ""; }
 const char *voice_status(void)     { return s_status; }
 
@@ -403,6 +411,7 @@ static void send_select_protocol(ws_client *ws, const char *mode)
 static int worker(SceSize argsz, void *argp)
 {
     (void)argsz; (void)argp;
+    int had_call=0;
 
     // wait for the main gateway to deliver the voice server assignment
     int64_t start = now_ms();
@@ -527,7 +536,7 @@ static int worker(SceSize argsz, void *argp)
                         if(ar==0){memcpy(audio_key,s_secret,32);audio_started=1;}
                         else{audio_started=0;s_status="Audio init failed";console_logf("[voice] audio start failed");}
                     }
-                    if(audio_started){s_connected=1;s_status="Transport ready";
+                    if(audio_started){s_connected=1;s_status="Transport ready";if(!had_call){had_call=1;sounds_ring(0);sounds_play(SOUND_JOIN);}
                     }
                 } else if (op == 5) {  // incoming Speaking: ssrc<->user_id
 #if VOICE_DAVE_ENABLE
@@ -570,6 +579,7 @@ done:
 #endif
     if (s_udp >= 0) { close(s_udp); s_udp = -1; }
     s_connected=0;s_media_ready=0;
+    if(had_call)sounds_play(SOUND_LEAVE);
     if(s_active&&s_run){
         if(!strcmp(s_status,"Connecting")||!strcmp(s_status,"Transport ready")||!strcmp(s_status,"Starting audio"))s_status="Disconnected";
         gateway_voice_update(s_guild, "");s_run=0;
@@ -626,6 +636,7 @@ static int voice_join_impl(const char *guild_id,const char *channel_id,const cha
     s_have_server=s_have_state=s_media_ready=0;s_have_secret=0;s_connected=0;s_ring_private=ring;
     voice_audio_set_muted(1);
     s_active = 1; s_run = 1; s_status = "Requesting";
+    sounds_ring(0);
 
     // ask the main gateway to move us into the voice channel (op4)
     gateway_voice_update(guild_id, channel_id);
@@ -660,5 +671,4 @@ void voice_leave(void)
     s_active=0;s_connected=0;s_have_server=s_have_state=s_media_ready=0;
     s_chan[0] = '\0';
     s_status = "Idle";
-    voice_audio_cue(0);
 }

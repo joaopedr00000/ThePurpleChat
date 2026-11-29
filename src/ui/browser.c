@@ -339,7 +339,7 @@ static int      s_set_av_r[4], s_set_name_r[4];
 static int      s_set_sw_r[4];  // Switch Account button
 #define SET_BTN_H 34
 #define SET_ROW_H  30           // appearance setting row height
-#define SET_NAPP    8           // appearance setting rows
+#define SET_NAPP    9           // appearance setting rows
 static int      s_set_app_r[SET_NAPP][4];  // appearance row hit rects
 static int      s_set_scroll;              // settings modal scroll (tall content)
 static int      s_set_scroll_max;
@@ -2092,7 +2092,7 @@ void browser_input(unsigned pressed, unsigned held, int ly)
         if(pressed&SCE_CTRL_CIRCLE)s_settings_open=false;
         if((pressed&SCE_CTRL_UP)&&s_settings_page>0)s_settings_page--;
         if((pressed&SCE_CTRL_DOWN)&&s_settings_page<7)s_settings_page++;
-        if(pressed&SCE_CTRL_CROSS){for(int i=0;i<SET_NAPP;i++)if(s_set_app_r[i][2]){browser_touch(s_set_app_r[i][0]+8,s_set_app_r[i][1]+8,0,true);break;}}
+        if(pressed&SCE_CTRL_CROSS){if(s_settings_page==5&&s_set_app_r[8][2])browser_touch(s_set_app_r[8][0]+8,s_set_app_r[8][1]+8,0,true);else for(int i=0;i<SET_NAPP;i++)if(s_set_app_r[i][2]){browser_touch(s_set_app_r[i][0]+8,s_set_app_r[i][1]+8,0,true);break;}}
         return;
     }
     if(s_lightbox_open||s_prof_open||s_settings_open||s_friends_open){
@@ -2518,6 +2518,7 @@ void browser_touch(int x, int y, int dy, bool tap)
                 case 5: g_settings.open_last ^= 1; break;
                 case 6: g_settings.low_battery ^= 1; break;
                 case 7: g_settings.language ^= 1; break;
+                case 8: __atomic_store_n(&g_settings.mute_message_sounds,!__atomic_load_n(&g_settings.mute_message_sounds,__ATOMIC_RELAXED),__ATOMIC_RELAXED); break;
                 }
                 settings_save();
             } else if (inbtn && s_set_eb_y>=0 && y >= s_set_eb_y && y < s_set_eb_y + SET_BTN_H) {
@@ -4627,9 +4628,9 @@ static void draw_settings(void)
         return;
     }
     if(s_settings_page==7){ui_text_wrapped(cx,y,FS_BODY,COL_TEXT,TR("Sign out of the current account?","Sair da conta atual?"),cw,24);y+=66;s_set_lo_y=y;ui_rounded_rect(cx,y,cw,SET_BTN_H,8,COL_RED);ui_text_bold(cx+14,y+8,FS_BODY,COL_WHITE,TR("Log Out","Sair da conta"));return;}
-    const char *names[]={TR("Theme","Tema"),TR("Accent","Cor de destaque"),TR("UI scale","Escala da interface"),TR("Density","Densidade"),TR("Clock","Relógio"),TR("Open To","Abrir em"),TR("Low Battery","Economia de bateria"),TR("Language","Idioma")};
+    const char *names[]={TR("Theme","Tema"),TR("Accent","Cor de destaque"),TR("UI scale","Escala da interface"),TR("Density","Densidade"),TR("Clock","Relógio"),TR("Open To","Abrir em"),TR("Low Battery","Economia de bateria"),TR("Language","Idioma"),TR("Mute message sounds","Silenciar sons de mensagens")};
     const char *fs[]={TR("Small","Pequena"),TR("Medium","Média"),TR("Large","Grande")};
-    const char *val[]={g_settings.theme?TR("Light","Claro"):TR("Dark","Escuro"),"",fs[g_settings.font_size%3],g_settings.density?TR("Compact","Compacto"):TR("Cozy","Confortável"),g_settings.clock_24h?TR("24-hour","24 horas"):TR("12-hour","12 horas"),g_settings.open_last?TR("Last channel","Último canal"):TR("Home","Início"),g_settings.low_battery?TR("On","Sim"):TR("Off","Não"),g_settings.language?"English":"Português (BR)"};
+    const char *val[]={g_settings.theme?TR("Light","Claro"):TR("Dark","Escuro"),"",fs[g_settings.font_size%3],g_settings.density?TR("Compact","Compacto"):TR("Cozy","Confortável"),g_settings.clock_24h?TR("24-hour","24 horas"):TR("12-hour","12 horas"),g_settings.open_last?TR("Last channel","Último canal"):TR("Home","Início"),g_settings.low_battery?TR("On","Sim"):TR("Off","Não"),g_settings.language?"English":"Português (BR)",g_settings.mute_message_sounds?TR("On","Sim"):TR("Off","Não")};
     for(int i=0;i<SET_NAPP;i++){
         int cat=i<2?3:i<4?4:i==4||i==7?6:5;if(cat!=s_settings_page)continue;
         ui_rounded_rect(cx,y,cw,46,8,COL_ELEVATED);ui_text(cx+14,y+14,FS_BODY,COL_TEXT,names[i]);

@@ -34,6 +34,7 @@
 #include "gateway/gateway.h"
 #include "model/store.h"
 #include "model/settings.h"
+#include "media/sounds.h"
 #include "ui/browser.h"
 #include "qrcodegen.h"
 
@@ -547,6 +548,7 @@ int main(void)
     net_app_path(fatlas, sizeof(fatlas), "data/emoji_atlas.png");
     if (!ui_init(freg, fsemi, fatlas)) console_logf("ui_init: font load FAILED");
     settings_load();  // load settings + apply theme/font before first draw
+    sounds_init();
     while(settings_locked()) {
         char password[256]={0};
         int ok=ime_get_secret("Discord - Password / Senha",password,sizeof password)&&settings_check_password(password);

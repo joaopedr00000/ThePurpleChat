@@ -3,6 +3,7 @@
 #include "console.h"
 
 #include <string.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <mbedtls/sha256.h>
 
@@ -39,9 +40,10 @@ void settings_load(void)
         int m = sceIoRead(fd, &magic, sizeof magic);
         int r = sceIoRead(fd, &s, sizeof s);
         sceIoClose(fd);
-        if (m == (int)sizeof magic && magic == SETTINGS_MAGIC && (r == (int)sizeof s || r == 8*(int)sizeof(int) || r == 7*(int)sizeof(int)))
+        if (m == (int)sizeof magic && magic == SETTINGS_MAGIC && (r == (int)sizeof s || r == (int)offsetof(app_settings,mute_message_sounds) || r == 8*(int)sizeof(int) || r == 7*(int)sizeof(int)))
             g_settings = s;
     }
+    g_settings.mute_message_sounds=!!g_settings.mute_message_sounds;
     if(g_settings.language<0 || g_settings.language>1)g_settings.language=0;
     if(g_settings.mic_gain<0||g_settings.mic_gain>200)g_settings.mic_gain=100;
     if(g_settings.output_gain<0||g_settings.output_gain>200)g_settings.output_gain=100;

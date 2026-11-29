@@ -16,6 +16,7 @@ typedef struct {
     int mic_gain, output_gain;
     uint64_t lock_salt;
     unsigned char lock_hash[32];
+    int mute_message_sounds; // 0=play, 1=silent (calls unaffected)
 } app_settings;
 
 extern app_settings g_settings;

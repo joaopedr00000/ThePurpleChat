@@ -40,6 +40,7 @@ add_executable(${PROJECT_NAME}
   src/tls/https_get.c
   src/tls/ca_bundle.c
   src/tls/ws_client.c
+  src/media/sounds.c
   src/media/mp4.c
   src/media/video_player.c
   src/util/b64.c
@@ -152,10 +153,18 @@ target_link_libraries(${PROJECT_NAME}
 )
 
 ## VPK assembly ---------------------------------------------------------------
+# Optional user-provided sound pack; files are PCM s16le mono 48kHz.
+set(SOUND_VPK_FILES)
+foreach(SOUND mute unmute message join leave ring)
+  if(EXISTS "${CMAKE_SOURCE_DIR}/assets/sounds/${SOUND}.pcm")
+    list(APPEND SOUND_VPK_FILES FILE "assets/sounds/${SOUND}.pcm" "data/sounds/${SOUND}.pcm")
+  endif()
+endforeach()
 vita_create_self(${PROJECT_NAME}.self ${PROJECT_NAME} UNSAFE)
 vita_create_vpk(${PROJECT_NAME}.vpk ${VITA_TITLEID} ${PROJECT_NAME}.self
   VERSION ${VITA_VERSION}
   NAME    ${VITA_APP_NAME}
+  ${SOUND_VPK_FILES}
   # Custom LiveArea art (scripts/gen_livearea.py).
   FILE    sce_sys/icon0.png                     sce_sys/icon0.png
   FILE    sce_sys/pic0.png                      sce_sys/pic0.png
