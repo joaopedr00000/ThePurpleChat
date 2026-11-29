@@ -563,26 +563,26 @@ int main(void)
         sceKernelDelayThread(1000000);
     }
 
-    /* Explicit opt-in to persistent storage. Cancel always leaves the vault
-       locked and starts a temporary session without touching old credentials. */
-    {
+    /* Encrypted persistent sessions are automatic by default. Prompt only
+       when the user previously opted into password protection (or has an
+       older password vault). Cancellation leaves those records untouched. */
+    int protection=tokenstore_protection();
+    if(protection==TOKENSTORE_AUTOMATIC){
+        if(!tokenstore_open(NULL,true))console_logf("[vault] automatic encrypted storage unavailable");
+    }else if(protection==TOKENSTORE_PASSWORD){
         unsigned failures=0;
-        for (;;) {
-            bool existing=tokenstore_exists();
-            char pass[256]={0},confirm[256]={0};
-            const char *title=existing?TR("Unlock vault (Cancel: temporary)","Abrir cofre (Cancelar: temporaria)"):
-                TR("Create vault / migrate (Cancel: temporary)","Criar cofre / migrar (Cancelar: temporaria)");
-            if(!ime_get_secret(title,pass,sizeof pass)){nl_wipe(pass,sizeof pass);break;}
-            bool confirmed=existing || (strlen(pass)>=12 &&
-                ime_get_secret(TR("Confirm local password","Confirme a senha local"),confirm,sizeof confirm) &&
-                !strcmp(pass,confirm));
-            bool opened=confirmed&&tokenstore_open(pass,!existing);
-            nl_wipe(pass,sizeof pass);nl_wipe(confirm,sizeof confirm);
+        for(;;){
+            char pass[256]={0};
+            if(!ime_get_secret(TR("Unlock personal vault (Cancel: temporary)","Abrir cofre pessoal (Cancelar: temporária)"),pass,sizeof pass)){
+                nl_wipe(pass,sizeof pass);break;
+            }
+            bool opened=tokenstore_open(pass,true);
+            nl_wipe(pass,sizeof pass);
             if(opened)break;
             if(++failures>5)failures=5;
             sceKernelDelayThread(1000000u*failures);
         }
-    }
+    }else console_logf("[vault] keyring unreadable; persistent storage unavailable");
     console_dbgf(TR("Discord booting...","Iniciando Discord..."));
     // Bring up sceNet + net_lock before imagecache_init spawns its TLS worker.
     // ST_BOOT polls net_is_connected() while Wi-Fi associates.
@@ -927,7 +927,7 @@ int main(void)
         if(g_state==ST_HOME&&store_ready()&&g_settings.perf_overlay&&overlay[0]){
             char security[240];
             snprintf(security,sizeof security,"VAULT %s | WS %s | VOICE %s | MIC %s | ENC CACHE %u MiB",
-                tokenstore_unlocked()?"OPEN":"TEMP",gateway_status(),
+                tokenstore_unlocked()?"ENCRYPTED":"TEMP",gateway_status(),
                 voice_media_ready()?"KEYS READY":voice_active()?"CONNECTING":"OFF",
                 voice_audio_muted()?"MUTED":voice_active()?"UNMUTED":"OFF",imagecache_disk_bytes()/1048576u);
             ui_rounded_rect(68,SCREEN_H-43,SCREEN_W-72,42,4,RGBA8(0,0,0,210));
