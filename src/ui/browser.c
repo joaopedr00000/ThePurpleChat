@@ -370,6 +370,7 @@ static int s_call_tiles[12][4],s_call_gains[12][4];
 static bool call_compact_touch(int x,int y,bool tap);
 static void draw_call_compact(int x,int w);
 static void draw_pad_options(void);
+static void icon_reset(void);
 static bool call_compact_visible(void);
 static int s_modal_kind,s_modal_sel;
 static int s_search_sel,s_thr_sel,s_pin_sel;
@@ -913,6 +914,7 @@ static void thread_go_back(void)
 
 void browser_init(const char *token, const char *cacert_path)
 {
+    icon_reset(); // account/session boundary; called outside GXM scene
     audio_player_close();
     s_call_panel=false;s_call_hang_armed=0;s_call_compact_rect[2]=0;s_call_controls=false;s_pad_options=false;s_call_control=0;
     g_msg_x = SIDE_X + (s_channels_collapsed ? 0 : SIDE_W);
@@ -3628,40 +3630,37 @@ typedef struct {
 } icon_entry;
 static icon_entry     s_iconcache[ICON_CACHE_MAX];
 static unsigned       s_icon_clock;
-// Deferred frees: a texture drawn this frame may still be sampled by the GPU,
-// so retire evicted textures and free them a couple of frames later.
+// Textures may be sampled by already-submitted GPU work. Never destroy a
+// cached texture inside a draw scene, even if the retirement queue is full.
 static vita2d_texture *s_icon_grave[ICON_CACHE_MAX];
-static unsigned        s_icon_grave_fr[ICON_CACHE_MAX];
-static int             s_icon_ngrave;
-static unsigned        s_icon_frame = 2;
+static int s_icon_ngrave;
 
-static void icon_retire(vita2d_texture *t)
+static bool icon_retire(vita2d_texture *t)
 {
-    if (!t) return;
-    if (s_icon_ngrave < ICON_CACHE_MAX) {
-        s_icon_grave[s_icon_ngrave]    = t;
-        s_icon_grave_fr[s_icon_ngrave] = s_icon_frame;
-        s_icon_ngrave++;
-    } else {
-        vita2d_free_texture(t);  // graveyard full: last resort
-    }
+    if(!t)return true;
+    if(s_icon_ngrave>=ICON_CACHE_MAX)return false;
+    s_icon_grave[s_icon_ngrave++]=t;
+    return true;
 }
 
-// Free retired textures whose draws have surely been presented. Call once/frame.
-static void icon_gc(void)
+// Main/render thread, strictly before vita2d_start_drawing(). A real GPU
+// completion fence replaces the previous assumption of two elapsed frames.
+void browser_gpu_maintenance(void)
 {
-    s_icon_frame++;
-    int w = 0;
-    for (int i = 0; i < s_icon_ngrave; i++) {
-        if (s_icon_frame - s_icon_grave_fr[i] >= 2) {
-            vita2d_free_texture(s_icon_grave[i]);
-        } else {
-            s_icon_grave[w]    = s_icon_grave[i];
-            s_icon_grave_fr[w] = s_icon_grave_fr[i];
-            w++;
-        }
-    }
-    s_icon_ngrave = w;
+    if(!s_icon_ngrave)return;
+    vita2d_wait_rendering_done();
+    while(s_icon_ngrave)vita2d_free_texture(s_icon_grave[--s_icon_ngrave]);
+}
+
+static void icon_reset(void)
+{
+    // No stale account textures or source pointers across a session switch.
+    vita2d_wait_rendering_done();
+    while(s_icon_ngrave)vita2d_free_texture(s_icon_grave[--s_icon_ngrave]);
+    for(int i=0;i<ICON_CACHE_MAX;i++)
+        if(s_iconcache[i].tex)vita2d_free_texture(s_iconcache[i].tex);
+    memset(s_iconcache,0,sizeof s_iconcache);
+    s_icon_clock=0;
 }
 
 // Coverage (0..1) of pixel (u,v in [0,1]) inside the inscribed circle.
@@ -3700,6 +3699,10 @@ static vita2d_texture *icon_build(int shape, vita2d_texture *src)
     const unsigned char *sp = vita2d_texture_get_datap(src);
     unsigned char       *dp = vita2d_texture_get_datap(d);
     unsigned ss = vita2d_texture_get_stride(src), ds = vita2d_texture_get_stride(d);
+    if(!sp||!dp||ss<(unsigned)sw*4||ds<(unsigned)sw*4){
+        // Never submitted: still retire outside the scene. Caller reserves a slot.
+        icon_retire(d);return NULL;
+    }
     float cr = (shape == 1) ? 0.30f : 0.0f;  // = (half*3/5)/(2*half), the placeholder radius
     for (int y = 0; y < sh; y++) {
         const unsigned char *srow = sp + (size_t)y * ss;
@@ -3726,7 +3729,7 @@ static vita2d_texture *icon_shaped(const char *url, int shape)
     for (int i = 0; i < ICON_CACHE_MAX; i++) {
         icon_entry *e = &s_iconcache[i];
         if (e->tex && e->shape == shape && strcmp(e->url, url) == 0) {
-            if (src && e->src != src) {  // source re-decoded: rebuild
+            if (src && e->src != src && s_icon_ngrave<ICON_CACHE_MAX) {  // source re-decoded: rebuild
                 vita2d_texture *nt = icon_build(shape, src);
                 if (nt) { icon_retire(e->tex); e->tex = nt; e->src = src; }
             }
@@ -3734,7 +3737,7 @@ static vita2d_texture *icon_shaped(const char *url, int shape)
             return e->tex;  // keep our copy even if src NULL
         }
     }
-    if (!src) return NULL;  // nothing cached, not loaded
+    if (!src || s_icon_ngrave>=ICON_CACHE_MAX) return NULL;  // retry next frame
     // Choose an empty slot, else evict the LRU.
     int slot = -1;
     for (int i = 0; i < ICON_CACHE_MAX; i++)
@@ -3743,8 +3746,9 @@ static vita2d_texture *icon_shaped(const char *url, int shape)
         unsigned oldest = 0xffffffffu;
         for (int i = 0; i < ICON_CACHE_MAX; i++)
             if (s_iconcache[i].last_use < oldest) { oldest = s_iconcache[i].last_use; slot = i; }
-        icon_retire(s_iconcache[slot].tex);
+        if(!icon_retire(s_iconcache[slot].tex))return NULL;
         s_iconcache[slot].tex = NULL;
+        if(s_icon_ngrave>=ICON_CACHE_MAX)return NULL;
     }
     vita2d_texture *nt = icon_build(shape, src);
     if (!nt) return NULL;
@@ -6183,7 +6187,7 @@ static void draw_call_compact(int x,int w){
     call_small_button(s_call_compact_buttons[3],start+3*(bw+gap),y+117,bw,42,PI_PHONE_DISCONNECT,COL_RED);
 }
 static void draw_call_panel(void){
-    imagecache_frame_begin();icon_gc();
+    imagecache_frame_begin();
     ui_rect(0,0,SCREEN_W,SCREEN_H,RGBA8(12,12,15,255));
     char name[80],uid[24],av[40];call_channel_info(voice_channel_id(),name,uid,av);
     ui_text_bold_clip(24,18,FS_TITLE,COL_TEXT_BRIGHT,name,SCREEN_W-116);
@@ -6272,7 +6276,6 @@ void browser_draw(void)
     if(s_pad_options){draw_pad_options();return;}
     imagecache_frame_begin();  // reset the "a GIF drew this frame" dirty signal
     ui_prime_glyphs();  // one-time; inside the draw frame (safe on Vita3K)
-    icon_gc();  // free shaped-icon textures retired a couple frames ago
     if(s_inbox_mode==2){draw_inbox();draw_toast();return;}
     if(s_friends_open){
         draw_friends();draw_confirm();draw_toast();
