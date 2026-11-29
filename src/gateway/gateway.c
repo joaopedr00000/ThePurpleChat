@@ -595,30 +595,35 @@ static int find_user_js(int users, const char *id)
     }
     return -1;
 }
+// Prefer actual activity over a custom status; keep the latter as fallback.
 static void activity_text_js(int d, char *out, int cap)
 {
     out[0] = 0;
     int acts = jt_get(d, "activities");
     if (!jt_is_arr(acts)) return;
-    int have_game = 0, gametype = -1;
-    char game[128] = "";
+    char custom[128] = "";
     JT_FOREACH(acts, a) {
         int type = (int)jt_int(jt_get(a, "type"));
+        char name[128] = "", state[128] = "", details[128] = "";
+        jt_gets(a, "state", state, sizeof state);
         if (type == 4) {
-            char state[128]; jt_gets(a, "state", state, sizeof state);
-            int em = jt_get(a, "emoji");
-            char ename[64] = ""; if (em >= 0) jt_gets(em, "name", ename, sizeof ename);
-            int custom = (em >= 0 && jt_get(em, "id") >= 0);
-            if (ename[0] && !custom && state[0]) snprintf(out, cap, "%s %s", ename, state);
-            else if (state[0]) snprintf(out, cap, "%s", state);
-            if (out[0]) return;
-        } else if (!have_game) { jt_gets(a, "name", game, sizeof game); gametype = type; have_game = 1; }
+            if (!custom[0] && state[0]) snprintf(custom, sizeof custom, "%s", state);
+            continue;
+        }
+        jt_gets(a, "name", name, sizeof name);
+        if (!name[0]) continue;
+        jt_gets(a, "details", details, sizeof details);
+        const char *verb = type==1?"Streaming ":type==2?"Listening to ":
+                           type==3?"Watching ":type==5?"Competing in ":"Playing ";
+        snprintf(out, cap, "%s%s", verb, name);
+        const char *extra = details[0] ? details : state;
+        if (extra[0] && strcmp(extra,name)) {
+            size_t used = strlen(out);
+            if (used < (size_t)cap) snprintf(out+used, cap-used, " - %s", extra);
+        }
+        return;
     }
-    if (have_game && game[0]) {
-        const char *verb = gametype==1?"Streaming ":gametype==2?"Listening to ":
-                           gametype==3?"Watching ":gametype==5?"Competing in ":"Playing ";
-        snprintf(out, cap, "%s%s", verb, game);
-    }
+    snprintf(out, cap, "%s", custom);
 }
 static int seed_presences_js(int arr)
 {
@@ -631,7 +636,7 @@ static int seed_presences_js(int arr)
         char st[16]; jt_gets(p, "status", st, sizeof st);
         store_set_presence(uid, status_from_str(st));
         char act[128]; activity_text_js(p, act, sizeof act);
-        if (act[0]) store_set_activity(uid, act);
+        store_set_activity(uid, act);
         seeded++;
     }
     return seeded;
@@ -1130,7 +1135,7 @@ static void parse_ready(json_t *d)
             store_set_presence(uid,
                 status_from_str(json_string_value(json_object_get(p, "status"))));
             char act[128]; activity_text(p, act, sizeof(act));
-            if (act[0]) store_set_activity(uid, act);
+            store_set_activity(uid, act);
         }
     }
 
@@ -1330,39 +1335,35 @@ static int status_from_str(const char *s)
     return 0;  // offline / invisible
 }
 
-// Best single activity line from a presence's `activities`: a custom status
-// (type 4, emoji + state) if present, else the first game ("Playing <name>" etc).
+// Prefer a real activity over a custom status. Both Gateway parsers agree.
 static void activity_text(json_t *d, char *out, size_t cap)
 {
-    out[0] = '\0';
+    out[0] = 0;
     json_t *acts = json_object_get(d, "activities");
     if (!json_is_array(acts)) return;
-    size_t n = json_array_size(acts);
-    const char *game = NULL; int gametype = -1;
-    for (size_t i = 0; i < n; i++) {
-        json_t *a = json_array_get(acts, i);
+    const char *custom = NULL;
+    size_t i; json_t *a;
+    json_array_foreach(acts, i, a) {
         int type = (int)json_integer_value(json_object_get(a, "type"));
-        if (type == 4) {  // custom status
-            const char *state = json_string_value(json_object_get(a, "state"));
-            json_t *em = json_object_get(a, "emoji");
-            const char *ename = em ? json_string_value(json_object_get(em, "name")) : NULL;
-            int custom_emoji = em && json_object_get(em, "id");  // skip custom (needs CDN)
-            if (ename && !custom_emoji && state && state[0])
-                snprintf(out, cap, "%s %s", ename, state);
-            else if (state && state[0])
-                snprintf(out, cap, "%s", state);
-            if (out[0]) return;  // custom status wins
-        } else if (!game) {
-            game = json_string_value(json_object_get(a, "name"));
-            gametype = type;
+        const char *state = json_string_value(json_object_get(a, "state"));
+        if (type == 4) {
+            if (!custom && state && *state) custom = state;
+            continue;
         }
+        const char *name = json_string_value(json_object_get(a, "name"));
+        if (!name || !*name) continue;
+        const char *details = json_string_value(json_object_get(a, "details"));
+        const char *verb = type==1?"Streaming ":type==2?"Listening to ":
+                           type==3?"Watching ":type==5?"Competing in ":"Playing ";
+        snprintf(out, cap, "%s%s", verb, name);
+        const char *extra = details && *details ? details : state;
+        if (extra && *extra && strcmp(extra,name)) {
+            size_t used = strlen(out);
+            if (used < cap) snprintf(out+used, cap-used, " - %s", extra);
+        }
+        return;
     }
-    if (game && game[0]) {
-        const char *verb = gametype == 1 ? "Streaming "     : gametype == 2 ? "Listening to " :
-                           gametype == 3 ? "Watching "      : gametype == 5 ? "Competing in " :
-                                           "Playing ";
-        snprintf(out, cap, "%s%s", verb, game);
-    }
+    if (custom) snprintf(out, cap, "%s", custom);
 }
 
 static void parse_presence(json_t *d)
@@ -1391,7 +1392,7 @@ static int seed_presences(json_t *arr)
         if (!uid) continue;
         store_set_presence(uid, status_from_str(json_string_value(json_object_get(p, "status"))));
         char act[128]; activity_text(p, act, sizeof(act));
-        if (act[0]) store_set_activity(uid, act);
+        store_set_activity(uid, act);
         seeded++;
     }
     return seeded;
