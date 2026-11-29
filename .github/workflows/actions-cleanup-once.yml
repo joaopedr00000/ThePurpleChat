@@ -1,0 +1,54 @@
+name: One-time reviewed Actions cleanup
+on:
+  push:
+    branches: ['maintenance/actions-cleanup-20261129-b']
+    paths: ['.github/workflows/actions-cleanup-once.yml']
+permissions:
+  actions: write
+  contents: read
+jobs:
+  cleanup:
+    if: github.repository == 'joaopedr00000/ThePurpleChat' && github.event.before == 'f861937c213ec0f4e8b2568f884a4479ed89c33c'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Remove reviewed obsolete runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATES: '[{"id":46321553320,"sha":"cd10f0302d8e85b109c6778023b26633aa556a6a","c":"cancelled","allowArtifact":false},{"id":46320971422,"sha":"235c7456ba1fefb2fc655cb03645c14f58258eb5","c":"cancelled","allowArtifact":false},{"id":46312056572,"sha":"11e9ad86a116423d7a48007a8c7c46515b9dbff8","c":"cancelled","allowArtifact":false},{"id":46306440716,"sha":"cebd346da610678fa8287ad87fb9a89ac69a3aff","c":"success","allowArtifact":false},{"id":46305830629,"sha":"fa223c717bea84222e80c9a5a195cb79a91c5eb4","c":"success","allowArtifact":false},{"id":46304487087,"sha":"4fef633c63e6ee0f61c904cfa77f8dd28eb26d46","c":"success","allowArtifact":false},{"id":46304435910,"sha":"68b522854eb5259d465566889000e794cae9f085","c":"cancelled","allowArtifact":false},{"id":46303303270,"sha":"23b533957c7efa18687caf15947f26092861579c","c":"success","allowArtifact":false},{"id":46303285917,"sha":"482d9a72cabaec32745f6df99a416b065ea3a32d","c":"cancelled","allowArtifact":false},{"id":46303242988,"sha":"faf7cd6ef3cb5c5894256bb23f9594d30627fafe","c":"cancelled","allowArtifact":false},{"id":46303002816,"sha":"af0f9c797353c3c0244ba3980f7311b92a386712","c":"cancelled","allowArtifact":false},{"id":46302967221,"sha":"116931c2fbe4d548fce58216b52884db866ae49c","c":"failure","allowArtifact":false},{"id":46302952071,"sha":"6c2748b138aa4aa87515fcb7d591907ac9579c24","c":"cancelled","allowArtifact":false},{"id":46302951920,"sha":"041cf660b10490645438a2b39cc03984486c8cf6","c":"cancelled","allowArtifact":false}]'
+        run: |
+          python3 - <<'PY'
+          import json, os, subprocess, time
+          repo = os.environ['GITHUB_REPOSITORY']
+          def api(path, *args):
+              return subprocess.check_output(['gh','api',path,*args],text=True)
+          tags = {t['commit']['sha'] for page in json.loads(api(f'repos/{repo}/tags?per_page=100','--paginate','--slurp')) for t in page}
+          removed = skipped = failed = 0
+          for c in json.loads(os.environ['CANDIDATES']):
+              i = c['id']
+              if str(i) == os.environ['GITHUB_RUN_ID'] or c['sha'] in tags:
+                  skipped += 1
+                  continue
+              endpoint = f'repos/{repo}/actions/runs/{i}'
+              try:
+                  r = json.loads(api(endpoint))
+                  if (r['status'],r['head_sha'],r['conclusion']) != ('completed',c['sha'],c['c']):
+                      skipped += 1
+                      continue
+                  if c['c'] == 'success' and not c['allowArtifact']:
+                      if json.loads(api(endpoint+'/artifacts?per_page=1'))['total_count']:
+                          skipped += 1
+                          continue
+                  api(endpoint,'-X','DELETE','--silent')
+                  removed += 1
+                  print(f'Deleted {i} ({c["c"]})',flush=True)
+                  time.sleep(1)
+              except Exception as e:
+                  failed += 1
+                  print(f'Could not delete {i}: {e}',flush=True)
+          summary = f'Removed: {removed}\nSkipped: {skipped}\nFailed: {failed}\n'
+          print(summary)
+          with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as f:
+              f.write(summary)
+          raise SystemExit(bool(failed))
+          PY
