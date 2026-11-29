@@ -6045,7 +6045,12 @@ static void call_avatar_tile(const call_tile *t,int x,int y,int r,int width,int 
         pi_draw(t->deafened?PI_HEADPHONES_SLASH:PI_MICROPHONE_SLASH,x+r-5,y+r-5,14,COL_WHITE);
     }
     if(labels)call_center_text(x,y+r+7,FS_SMALL,COL_TEXT_BRIGHT,t->name,width);
-    if(t->streaming&&labels)call_center_text(x,y+r+28,FS_TINY,COL_RED,TR("LIVE","AO VIVO"),width);
+    if(t->streaming){
+        /* This is the remote user's advertised state, not a video subscription. */
+        vita2d_draw_fill_circle(x-r+5,y-r+5,11,bg);
+        vita2d_draw_fill_circle(x-r+5,y-r+5,8,COL_RED);
+        pi_draw(PI_MONITOR,x-r+5,y-r+5,12,COL_WHITE);
+    }
 }
 static bool call_compact_visible(void){
     return voice_active()&&s_have_open&&!s_forum_view&&!strcmp(s_open_ch.id,voice_channel_id())&&
@@ -6078,7 +6083,11 @@ static void draw_call_compact(int x,int w){
     call_center_text(cx,y+5,FS_TINY,COL_TEXT_MUTED,status,w-12);
     call_tile tiles[12];int n=call_tiles(voice_channel_id(),tiles,12);
     int shown=n>4?4:n,step=w/(shown?shown:1);if(step>100)step=100;
-    for(int i=0;i<shown;i++)call_avatar_tile(&tiles[i],cx+(2*i-shown+1)*step/2,y+67,27,step-4,0);
+    for(int i=0;i<shown;i++){
+        int px=cx+(2*i-shown+1)*step/2;
+        call_avatar_tile(&tiles[i],px,y+62,25,step-4,0);
+        call_center_text(px,y+92,FS_TINY,COL_TEXT_BRIGHT,tiles[i].name,step-5);
+    }
     if(n>shown){char extra[24];snprintf(extra,sizeof extra,"+%d",n-shown);ui_text_clip(x+w-37,y+35,FS_TINY,COL_TEXT_MUTED,extra,32);}
     int bw=w<230?34:42,gap=6,start=cx-(4*bw+3*gap)/2;
     call_small_button(s_call_compact_buttons[0],start,y+117,bw,42,voice_audio_muted()?PI_MICROPHONE_SLASH:PI_MICROPHONE,voice_audio_muted()?COL_RED:COL_ELEVATED);
