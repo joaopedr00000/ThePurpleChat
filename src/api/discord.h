@@ -33,10 +33,11 @@ int discord_get_me(const char *token, const char *cacert_path,
 // Loads a channel's newest 50 messages into the store; a non-empty around_id
 // centers the window on it instead.
 int discord_get_messages(const char *channel_id, const char *around_id,
-                         const char *token, const char *cacert_path);
+                         const char *token, const char *cacert_path,unsigned generation);
 // Loads older history before before_id; prepends. Returns the count prepended.
 int discord_get_messages_before(const char *channel_id, const char *before_id,
-                                const char *token, const char *cacert_path);
+                                const char *token, const char *cacert_path,unsigned generation);
+int discord_ring_call(const char *channel_id,const char *token,const char *cacert_path);
 
 int discord_send_message(const char *channel_id, const char *content,
                          const char *token, const char *cacert_path);

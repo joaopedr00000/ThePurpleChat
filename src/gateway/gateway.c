@@ -50,6 +50,7 @@ static char   s_custom_status[128];
 
 // pending op 4 voice-state change from the voice thread
 static volatile int s_want_voice;
+static int s_voice_muted=1;
 static char   s_voice_guild[24];
 static char   s_voice_chan[24];  // empty = disconnect
 
@@ -1582,6 +1583,11 @@ static int run_connection(bool resuming)
                     } else if (t && strcmp(t, "RESUMED") == 0) {
                         console_dbgf("[gw] RESUMED"); s_status = "Connected";
                         s_made_progress = true;
+                    } else if(t&&!strcmp(t,"VOICE_STATE_UPDATE")){
+                        const char *uid=json_string_value(json_object_get(d,"user_id"));
+                        const char *cid=json_string_value(json_object_get(d,"channel_id"));
+                        const char *sid=json_string_value(json_object_get(d,"session_id"));
+                        if(uid&&!strcmp(uid,store_me_id()))voice_on_state(cid,sid,uid);
                     } else if (t && strcmp(t, "VOICE_SERVER_UPDATE") == 0) {
                         // Voice gateway token + endpoint; the voice session_id is this gateway's.
                         const char *vtok = json_string_value(json_object_get(d, "token"));
@@ -1589,7 +1595,7 @@ static int run_connection(bool resuming)
                         const char *vgid = json_string_value(json_object_get(d, "guild_id"));
                         console_dbgf("[gw] VOICE_SERVER_UPDATE endpoint=%s", vep ? vep : "(null)");
                         if (vep)  // null endpoint means "no server yet"; wait for the next
-                            voice_on_server(vtok, vep, s_session_id, vgid, store_me_id());
+                            voice_on_server(vtok,vep,NULL,vgid,json_string_value(json_object_get(d,"channel_id")));
                     }
                 }
                 json_decref(root);
@@ -1639,8 +1645,8 @@ static int run_connection(bool resuming)
         if (s_want_voice) {
             s_want_voice = 0;
             // op4 Voice State Update: move into s_voice_chan, or out (null) if empty.
-            json_t *dd = json_pack("{s:s, s:b, s:b}",
-                                   "guild_id", s_voice_guild, "self_mute", 0, "self_deaf", 0);
+            json_t *dd=json_pack("{s:b,s:b}","self_mute",s_voice_muted,"self_deaf",0);
+            json_object_set_new(dd,"guild_id",s_voice_guild[0]?json_string(s_voice_guild):json_null());
             if (s_voice_chan[0]) json_object_set_new(dd, "channel_id", json_string(s_voice_chan));
             else                 json_object_set_new(dd, "channel_id", json_null());
             json_t *p = json_pack("{s:i, s:o}", "op", 4, "d", dd);
@@ -1733,7 +1739,10 @@ void gateway_set_custom_status(const char *text)
 
 void gateway_voice_update(const char *guild_id, const char *channel_id)
 {
+    s_voice_muted=1;
     snprintf(s_voice_guild, sizeof(s_voice_guild), "%s", guild_id ? guild_id : "");
     snprintf(s_voice_chan, sizeof(s_voice_chan), "%s", channel_id ? channel_id : "");
     s_want_voice = 1;
 }
+
+void gateway_voice_set_muted(int muted){s_voice_muted=!!muted;if(s_voice_chan[0])s_want_voice=1;}

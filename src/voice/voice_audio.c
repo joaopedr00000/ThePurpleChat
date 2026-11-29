@@ -177,6 +177,7 @@ static OpusEncoder *s_enc;
 static int s_muted = 1;  // explicit unmute required; default to privacy
 void voice_audio_set_muted(int muted) { __atomic_store_n(&s_muted, !!muted, __ATOMIC_RELAXED); }
 int voice_audio_muted(void) { return __atomic_load_n(&s_muted, __ATOMIC_RELAXED); }
+int voice_audio_mic_available(void){return s_run&&s_mic>=0&&s_enc&&s_tx_thread>=0;}
 
 static void tx_send(const uint8_t *payload, int len, uint16_t *seq, uint32_t *ts, uint32_t *ctr)
 {

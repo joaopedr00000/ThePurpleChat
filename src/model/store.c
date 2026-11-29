@@ -17,6 +17,7 @@ typedef struct {
     bool    ready;
 
     char    open_channel[24];
+    unsigned open_generation;
     message messages[MAX_MESSAGES];
     int     message_count;
     bool    msg_loading;
@@ -168,10 +169,12 @@ channel *store_dms(int *count_out)
 
 void store_set_open_channel(const char *channel_id)
 {
+    S->open_generation++;
     snprintf(S->open_channel, sizeof(S->open_channel), "%s",
              channel_id ? channel_id : "");
 }
 const char *store_open_channel(void) { return S->open_channel; }
+unsigned store_open_generation(void){return S->open_generation;}
 
 void store_clear_messages(void) { S->message_count = 0; S->msg_rev++; }
 

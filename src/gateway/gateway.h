@@ -22,5 +22,6 @@ void gateway_set_custom_status(const char *text);
 
 // Op 4 Voice State Update; an empty channel_id leaves the voice channel.
 void gateway_voice_update(const char *guild_id, const char *channel_id);
+void gateway_voice_set_muted(int muted);
 
 #endif  // CORDLESS_GATEWAY_GATEWAY_H

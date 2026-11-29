@@ -151,6 +151,7 @@ channel *store_dms(int *count_out);
 
 void store_set_open_channel(const char *channel_id);
 const char *store_open_channel(void);
+unsigned store_open_generation(void); // caller holds store lock
 void store_clear_messages(void);
 // Append a fully-built message (copied into the ring buffer).
 void store_push_message(const message *src);

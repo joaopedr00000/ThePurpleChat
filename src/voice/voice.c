@@ -1,3 +1,4 @@
+#include "api/discord.h"
 #include "voice/voice.h"
 #include "voice/voice_audio.h"
 #include "voice/dave.h"
@@ -45,7 +46,8 @@ static const char  *s_status = "Idle";
 static char s_guild[24], s_chan[24], s_token[128], s_cacert[256];
 
 // Server assignment from the main gateway (VOICE_SERVER_UPDATE + STATE_UPDATE).
-static volatile int s_have_server;
+static volatile int s_have_server,s_have_state,s_media_ready;
+static int s_ring_private;
 static char s_vtoken[256], s_endpoint[128], s_session[64], s_user[24];
 
 static unsigned      s_ssrc;
@@ -106,6 +108,8 @@ static int64_t now_ms(void)
 
 int         voice_active(void)     { return s_active; }
 int         voice_connected(void)  { return s_connected; }
+int voice_media_ready(void){return s_media_ready&&s_connected;}
+void voice_set_muted(int muted){voice_audio_set_muted(muted);gateway_voice_set_muted(muted);console_logf("[voice] mute=%d",muted);}
 const char *voice_channel_id(void) { return s_active ? s_chan : ""; }
 const char *voice_status(void)     { return s_status; }
 
@@ -185,7 +189,7 @@ static int dave_handle_json(ws_client *ws, int op, json_t *d)
     case DAVE_OP_EXECUTE_TRANSITION: {
         int tid = (int)json_integer_value(json_object_get(d, "transition_id"));
         console_logf("[dave] execute_transition tid=%d", tid);
-        s_dave_pending_tid = -1;  // the new epoch is applied via the MLS commit
+        if(s_dave_pending_tid==tid&&s_dave&&dave_established(s_dave)){s_dave_pending_tid=-1;s_media_ready=1;console_logf("[dave] media ready");}
         return 1;
     }
     case DAVE_OP_PREPARE_EPOCH: {
@@ -213,8 +217,7 @@ static void dave_handle_binary(ws_client *ws, const uint8_t *msg, size_t n)
 {
     if (n < 3) return;
     int          op = msg[2];
-    const uint8_t *pl = msg + 3;
-    size_t        pn = n - 3;
+    const uint8_t *pl=msg+3;size_t pn=n-3;
     console_logf("[dave] <- op%d (%u bytes)", op, (unsigned)pn);
     if (!s_dave) return;
     switch (op) {
@@ -242,13 +245,21 @@ static void dave_handle_binary(ws_client *ws, const uint8_t *msg, size_t n)
         break;
     }
     case DAVE_OP_ANNOUNCE_COMMIT:
-        if (dave_on_commit(s_dave, pl, pn) != 0)
-            console_logf("[dave] announce_commit apply failed");
-        break;
-    case DAVE_OP_WELCOME:
-        if (dave_on_welcome(s_dave, pl, pn, NULL, 0) != 0)
-            console_logf("[dave] welcome join failed");
-        break;
+    case DAVE_OP_WELCOME:{
+        if(pn<2){console_logf("[dave] missing transition id");break;}
+        unsigned tid=((unsigned)pl[0]<<8)|pl[1];
+        s_media_ready=0;
+        int rc=op==DAVE_OP_WELCOME?dave_on_welcome(s_dave,pl+2,pn-2,NULL,0):dave_on_commit(s_dave,pl+2,pn-2);
+        console_logf("[dave] transition %u apply=%d",tid,rc);
+        if(rc==0&&dave_established(s_dave)){
+            if(tid==0){s_dave_pending_tid=-1;s_media_ready=1;}
+            else{s_dave_pending_tid=(int)tid;json_t *r=json_pack("{s:i,s:{s:i}}","op",DAVE_OP_READY_FOR_TRANSITION,"d","transition_id",tid);vws_send(ws,r);json_decref(r);}
+        }else{
+            json_t *r=json_pack("{s:i,s:{s:i}}","op",DAVE_OP_INVALID_COMMIT_WELCOME,"d","transition_id",tid);vws_send(ws,r);json_decref(r);
+            s_status="DAVE transition failed";
+        }
+        break;}
+
     default:
         console_logf("[dave] unhandled binary op%d", op);
         break;
@@ -260,7 +271,7 @@ static int dave_my_key(uint8_t gen, uint8_t key[16])
 {
     int r = 0;
     dave_lock();
-    if (s_dave && dave_established(s_dave))
+    if (s_media_ready&&s_dave&&dave_established(s_dave))
         r = (dave_sender_key(s_dave, s_user, gen, key) == 0);
     dave_unlock();
     return r;
@@ -270,7 +281,7 @@ static int dave_peer_key(unsigned ssrc, uint8_t gen, uint8_t key[16])
 {
     int r = 0;
     dave_lock();
-    if (s_dave && dave_established(s_dave)) {
+    if (s_media_ready&&s_dave&&dave_established(s_dave)) {
         const char *uid = dave_uid_for_ssrc(ssrc);
         if (uid) r = (dave_sender_key(s_dave, uid, gen, key) == 0);
     }
@@ -339,7 +350,7 @@ static void send_identify(ws_client *ws)
     // advertise our E2EE capability (0 when the gate is off)
     int dave_ver = VOICE_DAVE_ENABLE ? DAVE_PROTOCOL_VERSION : 0;
     json_t *d = json_pack("{s:s, s:s, s:s, s:s, s:i}",
-                          "server_id", s_guild, "user_id", s_user,
+                          "server_id",s_guild[0]?s_guild:s_chan,"user_id",s_user,
                           "session_id", s_session, "token", s_vtoken,
                           "max_dave_protocol_version", dave_ver);
     json_t *p = json_pack("{s:i, s:o}", "op", 0, "d", d);
@@ -366,11 +377,13 @@ static int worker(SceSize argsz, void *argp)
 
     // wait for the main gateway to deliver the voice server assignment
     int64_t start = now_ms();
-    while (s_run && !s_have_server) {
+    while(s_run&&(!s_have_server||!s_have_state)){
         if (now_ms() - start > 10000) { console_logf("[voice] no server update"); goto done; }
         sceKernelDelayThread(30 * 1000);
     }
     if (!s_run) goto done;
+    console_logf("[voice] state and server received");
+    if(s_ring_private){int r=discord_ring_call(s_chan,s_token,s_cacert);console_logf("[voice] private ring HTTP=%d",r);s_ring_private=0;}
 
     // build a wss URL from the endpoint (may arrive as bare host[:port])
     char url[192];
@@ -518,8 +531,8 @@ done:
     dave_session_free(s_dave); s_dave = NULL;
 #endif
     if (s_udp >= 0) { close(s_udp); s_udp = -1; }
-    s_connected = 0;
-    if (s_active) s_status = "Disconnected";
+    s_connected=0;s_media_ready=0;
+    if(s_active&&s_run)s_status="Disconnected";
     return 0;
 }
 
@@ -529,17 +542,21 @@ void voice_on_server(const char *token, const char *endpoint,
                      const char *user_id)
 {
     if (!s_active) return;
-    if (guild_id && s_guild[0] && strcmp(guild_id, s_guild) != 0) return;
+    if(s_guild[0]){if(!guild_id||strcmp(guild_id,s_guild))return;}
+    else{if(guild_id||!user_id||strcmp(user_id,s_chan))return;}
     snprintf(s_vtoken, sizeof(s_vtoken), "%s", token ? token : "");
     snprintf(s_endpoint, sizeof(s_endpoint), "%s", endpoint ? endpoint : "");
-    snprintf(s_session, sizeof(s_session), "%s", session_id ? session_id : "");
-    snprintf(s_user, sizeof(s_user), "%s", user_id ? user_id : "");
-    s_have_server = 1;
+    (void)session_id;
+    __atomic_store_n(&s_have_server,1,__ATOMIC_RELEASE);
     console_dbgf("[voice] server assigned: %s", s_endpoint);
 }
 
-int voice_join(const char *guild_id, const char *channel_id,
-               const char *token, const char *cacert_path)
+void voice_on_state(const char *channel_id,const char *session_id,const char *user_id){
+    if(!s_active||!channel_id||strcmp(channel_id,s_chan)||!session_id||!session_id[0])return;
+    snprintf(s_session,sizeof s_session,"%s",session_id);snprintf(s_user,sizeof s_user,"%s",user_id?user_id:"");
+    __atomic_store_n(&s_have_state,1,__ATOMIC_RELEASE);
+}
+static int voice_join_impl(const char *guild_id,const char *channel_id,const char *token,const char *cacert_path,int ring)
 {
     if (!guild_id || !channel_id || !channel_id[0]) return -1;
     if (!VOICE_JOIN_ENABLE) {
@@ -563,7 +580,8 @@ int voice_join(const char *guild_id, const char *channel_id,
     snprintf(s_chan, sizeof(s_chan), "%s", channel_id);
     snprintf(s_token, sizeof(s_token), "%s", token ? token : "");
     snprintf(s_cacert, sizeof(s_cacert), "%s", cacert_path ? cacert_path : "");
-    s_have_server = 0; s_have_secret = 0; s_connected = 0;
+    s_have_server=s_have_state=s_media_ready=0;s_have_secret=0;s_connected=0;s_ring_private=ring;
+    voice_audio_set_muted(1);
     s_active = 1; s_run = 1; s_status = "Requesting";
 
     // ask the main gateway to move us into the voice channel (op4)
@@ -579,6 +597,9 @@ int voice_join(const char *guild_id, const char *channel_id,
     return 0;
 }
 
+int voice_join(const char *guild_id,const char *channel_id,const char *token,const char *ca){return voice_join_impl(guild_id,channel_id,token,ca,0);}
+int voice_join_private(const char *channel_id,const char *token,const char *ca){return voice_join_impl("",channel_id,token,ca,1);}
+
 void voice_leave(void)
 {
     if (!s_active) return;
@@ -591,7 +612,7 @@ void voice_leave(void)
         sceKernelDeleteThread(s_thread);
         s_thread = -1;
     }
-    s_active = 0; s_connected = 0; s_have_server = 0;
+    s_active=0;s_connected=0;s_have_server=s_have_state=s_media_ready=0;
     s_chan[0] = '\0';
     s_status = "Idle";
 }

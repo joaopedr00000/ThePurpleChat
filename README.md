@@ -24,6 +24,14 @@ Voice (sound) channels are still in progress and untested. The code is there but
 stays off behind `VOICE_JOIN_ENABLE`, since non-stage voice now needs Discord's
 DAVE end-to-end encryption, and none of it has been exercised on hardware yet.
 
+## Beta 12 changes
+
+- Serialize/coalesce channel history requests, reject stale results via open-view generation, fetch the latest 25 messages initially, and retain a bounded 3-channel/16-message RAM cache (cleared on account switch). Images yield to history requests. No disk message history.
+- Scope nickname overrides to the actual opened guild, never private chats. Prevent selection mismatch in the composer and chat header.
+- Experimental private outgoing call button: join a DM using null guild_id and the private channel ID; ring only after explicit user tap and server assignment. Incoming call notifications/video are not implemented.
+- Wait for both own VOICE_STATE_UPDATE and matching VOICE_SERVER_UPDATE; DAVE commit/welcome transition IDs parsed before MLS payload; acknowledge successful transitions and gate media on readiness. Mic indicator and gateway mute synchronization.
+- Voice interoperability, audio and private calling are unverified on hardware. No authentication changes.
+
 ## Beta 11 changes
 
 - Brazilian Portuguese default, English switch in Settings > Language. Existing settings files migrate without resetting accounts or session data. UI translation covers primary menus, login, messages, profiles, settings, action results and common errors; some inherited technical strings remain in English.

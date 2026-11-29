@@ -26,6 +26,7 @@ void voice_audio_stop(void);
 // Muting suppresses captured speech; each session starts muted.
 void voice_audio_set_muted(int muted);
 int voice_audio_muted(void);
+int voice_audio_mic_available(void);
 
 #if VOICE_DAVE_ENABLE
 // DAVE inner-layer key resolvers registered by voice.c (NULL restores passthrough).

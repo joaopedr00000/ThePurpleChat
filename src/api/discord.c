@@ -614,7 +614,7 @@ void discord_json_to_message(json_t *m, message *out)
 }
 
 int discord_get_messages(const char *channel_id, const char *around_id,
-                         const char *token, const char *cacert_path)
+                         const char *token, const char *cacert_path, unsigned generation)
 {
     char url[200];
     if (around_id && around_id[0])
@@ -623,7 +623,7 @@ int discord_get_messages(const char *channel_id, const char *around_id,
                  channel_id, around_id);
     else
         snprintf(url, sizeof(url),
-                 DISCORD_API_BASE "/channels/%s/messages?limit=50", channel_id);
+                 DISCORD_API_BASE "/channels/%s/messages?limit=25", channel_id);
 
     char *resp = NULL;
     long code = rest_call("GET", url, NULL, token, cacert_path, &resp);
@@ -632,6 +632,7 @@ int discord_get_messages(const char *channel_id, const char *around_id,
         json_t *arr = json_loads(resp, 0, &err);
         if (json_is_array(arr)) {
             store_lock();
+            if(strcmp(store_open_channel(),channel_id)||store_open_generation()!=generation){store_unlock();json_decref(arr);free(resp);return -2;}
             store_clear_messages();
             // Discord returns newest-first; add in reverse for oldest-first.
             for (int i = (int)json_array_size(arr) - 1; i >= 0; i--) {
@@ -1308,7 +1309,7 @@ int discord_react(const char *channel_id, const char *message_id,
 
 // Fetch up to 50 messages before before_id and prepend them (older history).
 int discord_get_messages_before(const char *channel_id, const char *before_id,
-                                const char *token, const char *cacert_path)
+                                const char *token, const char *cacert_path,unsigned generation)
 {
     char url[160];
     snprintf(url, sizeof(url),
@@ -1322,6 +1323,7 @@ int discord_get_messages_before(const char *channel_id, const char *before_id,
         json_t *arr = json_loads(resp, 0, NULL);
         if (json_is_array(arr)) {
             store_lock();
+            if(strcmp(store_open_channel(),channel_id)||store_open_generation()!=generation){store_unlock();json_decref(arr);free(resp);return -2;}
             // Discord returns newest-first; prepend in that order for oldest-first.
             size_t n = json_array_size(arr);
             for (size_t i = 0; i < n; i++) {
@@ -1336,6 +1338,11 @@ int discord_get_messages_before(const char *channel_id, const char *before_id,
     }
     free(resp);
     return added;
+}
+
+int discord_ring_call(const char *channel_id,const char *token,const char *cacert_path){
+    char url[128];snprintf(url,sizeof url,DISCORD_API_BASE "/channels/%s/call/ring",channel_id);
+    return api_perform("POST",url,"{}",token,cacert_path);
 }
 
 int discord_send_message(const char *channel_id, const char *content,

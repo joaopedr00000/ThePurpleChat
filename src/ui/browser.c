@@ -34,7 +34,7 @@ static long long now_ms(void)
     return (long long)(t.tick / 1000);
 }
 
-#define CL_VERSION "1.11 beta"  // shown in Settings > About
+#define CL_VERSION "1.12 beta"  // shown in Settings > About
 
 #define RAIL_W     64
 #define SIDE_X     RAIL_W
@@ -146,8 +146,14 @@ static bool snowflake_gt(const char *a, const char *b)
     return strcmp(a, b) > 0;
 }
 
-static SceUID s_fetch_thread = -1;
-static char   s_fetch_cid[24];
+static bool s_fetch_running,s_fetch_pending;
+static unsigned s_fetch_generation;
+static char s_fetch_cid[24];
+#define RECENT_CACHE_SLOTS 3
+#define RECENT_CACHE_COUNT 16
+static struct {char cid[24];unsigned use;int n;message *msgs;} s_recent[RECENT_CACHE_SLOTS];
+static unsigned s_recent_clock;
+static char s_open_gid[24];
 // the view actually open; can differ from the sidebar selection
 static channel s_open_ch;
 static bool    s_have_open;
@@ -159,6 +165,8 @@ static volatile int s_fetch_http;
 static volatile bool s_loading_older;
 static volatile bool s_history_done;  // reached the start of the channel
 static char s_older_cid[24];
+static unsigned s_older_generation;
+static int s_call_x0=-1,s_call_x1=-1;
 static char s_restore_anchor[24];  // keep this msg id at the top after prepend
 
 typedef struct { int y0, y1; char id[24]; bool own; bool has_spoiler;
@@ -524,34 +532,67 @@ static void build_rows(const guild *g, bool home)
 }
 
 
-static int fetch_worker(SceSize args, void *argp)
-{
-    (void)args; (void)argp;
-    const char *around = s_fetch_around[0] ? s_fetch_around : NULL;
-    s_fetch_http = discord_get_messages(s_fetch_cid, around, s_token, s_cacert);
-    // ack the channel's newest message (captured at open); DMs fall back to
-    // the newest loaded message id
-    char ack[24] = "";
-    store_lock();
-    store_set_msg_loading(false);
-    if (s_ack_newest[0]) snprintf(ack, sizeof(ack), "%s", s_ack_newest);
-    else { int mc = 0; message *ms = store_messages(&mc);
-           if (mc > 0) snprintf(ack, sizeof(ack), "%s", ms[mc-1].id); }
-    store_unlock();
-    if (ack[0]) discord_ack_message(s_fetch_cid, ack, s_token, s_cacert);
+// Small RAM-only conversation cache. Caller holds the store lock.
+static void recent_save(void){
+    int n=0;message *ms=store_messages(&n);const char *cid=store_open_channel();
+    if(!cid[0]||n<=0||store_msg_loading())return;
+    int k=0;for(int i=0;i<RECENT_CACHE_SLOTS;i++){
+        if(!strcmp(s_recent[i].cid,cid)){k=i;break;}
+        if(s_recent[i].use<s_recent[k].use)k=i;
+    }
+    if(!s_recent[k].msgs)s_recent[k].msgs=malloc(sizeof(message)*RECENT_CACHE_COUNT);
+    if(!s_recent[k].msgs)return;
+    if(n>RECENT_CACHE_COUNT){ms+=n-RECENT_CACHE_COUNT;n=RECENT_CACHE_COUNT;}
+    memcpy(s_recent[k].msgs,ms,n*sizeof(message));s_recent[k].n=n;s_recent[k].use=++s_recent_clock;
+    snprintf(s_recent[k].cid,24,"%s",cid);
+}
+static int recent_restore(const char *cid){
+    for(int i=0;i<RECENT_CACHE_SLOTS;i++)if(s_recent[i].msgs&&!strcmp(s_recent[i].cid,cid)){
+        s_recent[i].use=++s_recent_clock;
+        for(int j=0;j<s_recent[i].n;j++)store_push_message(&s_recent[i].msgs[j]);
+        return s_recent[i].n;
+    }
+    return 0;
+}
+static int fetch_worker(SceSize args,void *argp){
+    (void)args;(void)argp;
+    for(;;){
+        char cid[24],around[24],ack[24],token[128],ca[256];unsigned gen;
+        store_lock();
+        if(!s_fetch_pending){s_fetch_running=false;store_unlock();break;}
+        s_fetch_pending=false;gen=s_fetch_generation;
+        snprintf(cid,sizeof cid,"%s",s_fetch_cid);snprintf(around,sizeof around,"%s",s_fetch_around);
+        snprintf(ack,sizeof ack,"%s",s_ack_newest);snprintf(token,sizeof token,"%s",s_token);snprintf(ca,sizeof ca,"%s",s_cacert);
+        store_unlock();
+        int http=discord_get_messages(cid,around[0]?around:NULL,token,ca,gen);
+        store_lock();
+        bool current=gen==store_open_generation()&&!strcmp(cid,store_open_channel());
+        if(current){
+            s_fetch_http=http;store_set_msg_loading(false);store_touch();
+            int mc=0;message *ms=store_messages(&mc);
+            if(!ack[0]&&mc>0)snprintf(ack,sizeof ack,"%s",ms[mc-1].id);
+            if(http==200)store_mark_read(cid);
+        }
+        bool pending=s_fetch_pending;
+        store_unlock();
+        console_logf("[chat] fetch HTTP=%d current=%d",http,current);
+        if(current&&!pending&&http==200&&ack[0])discord_ack_message(cid,ack,token,ca);
+    }
     return sceKernelExitDeleteThread(0);
 }
 
 static int older_worker(SceSize args, void *argp)
 {
     (void)args; (void)argp;
-    char before[24];
-    store_lock(); snprintf(before, sizeof(before), "%s", store_oldest_message_id());
-    store_unlock();
+    char before[24],cid[24];unsigned gen;
+    store_lock();gen=s_older_generation;snprintf(cid,sizeof cid,"%s",s_older_cid);
+    snprintf(before,sizeof before,"%s",store_open_generation()==gen?store_oldest_message_id():"");store_unlock();
     int added = before[0]
-        ? discord_get_messages_before(s_older_cid, before, s_token, s_cacert) : 0;
-    if (added > 0) snprintf(s_restore_anchor, sizeof(s_restore_anchor), "%s", before);
-    else           s_history_done = true;  // start of channel: stop asking
+        ? discord_get_messages_before(cid, before, s_token, s_cacert,gen) : 0;
+    store_lock();if(gen==store_open_generation()){
+        if(added>0)snprintf(s_restore_anchor,sizeof s_restore_anchor,"%s",before);
+        else if(added==0)s_history_done=true;
+    }store_unlock();
     console_dbgf("[ui] load older <%s -> +%d", before, added);
     s_loading_older = false;
     return sceKernelExitDeleteThread(0);
@@ -573,11 +614,10 @@ static void maybe_load_older(void)
     store_unlock();
     if (!can) return;
     s_loading_older = true;
-    snprintf(s_older_cid, sizeof(s_older_cid), "%s", cid);
+    store_lock();s_older_generation=store_open_generation();snprintf(s_older_cid,sizeof s_older_cid,"%s",cid);store_unlock();
     SceUID th = sceKernelCreateThread("cl_older", older_worker, 0x40,
                                       0x100000, 0, SCE_KERNEL_CPU_MASK_USER_1, NULL);
-    if (th >= 0) sceKernelStartThread(th, 0, NULL);
-    else s_loading_older = false;
+    if(th<0||sceKernelStartThread(th,0,NULL)<0){if(th>=0)sceKernelDeleteThread(th);s_loading_older=false;}
 }
 
 static void open_forum(const channel *c);
@@ -652,7 +692,9 @@ static void set_toast(const char *msg);
 
 static void open_channel(const channel *c)
 {
-    if (!c) return;
+    if(!c)return;
+    channel snapshot;
+    store_lock();snapshot=*c;store_unlock();c=&snapshot;
     if (c->type == CH_VOICE) {
 #if VOICE_JOIN_ENABLE
         if (voice_active() && strcmp(voice_channel_id(), c->id) == 0) voice_leave();
@@ -663,24 +705,22 @@ static void open_channel(const channel *c)
 #endif
         return;
     }
-    s_open_ch = *c; s_have_open = true;
+    s_open_ch=*c;s_have_open=true;
+    snprintf(s_open_gid,sizeof s_open_gid,"%s",(c->type==CH_DM||c->type==CH_GROUP_DM)?"":s_cur_guild_id);
     if (c->type == CH_FORUM) { open_forum(c); return; }
     s_forum_view = false;
     store_lock();
-    store_set_open_channel(c->id);
-    store_clear_messages();
-    store_set_msg_loading(true);
+    recent_save();store_set_open_channel(c->id);store_clear_messages();
+    int cached=s_jump_to[0]?0:recent_restore(c->id);
+    store_set_msg_loading(true);s_fetch_http=0;
     // capture the last-read id before marking read
     snprintf(s_unread_boundary, sizeof(s_unread_boundary), "%s", c->last_read_id);
-    bool unread = c->last_read_id[0] && snowflake_gt(c->last_message_id, c->last_read_id);
-    snprintf(s_fetch_around, sizeof(s_fetch_around), "%s", unread ? c->last_read_id : "");
+    s_fetch_around[0]=0; // newest messages first; only explicit reply/pin jumps use around
     snprintf(s_ack_newest, sizeof(s_ack_newest), "%s", c->last_message_id);
-    store_mark_read(c->id);
     store_unlock();
-    save_last_view(s_cur_guild_id, c->id);
+    save_last_view(s_open_gid,c->id);
     s_msg_scroll = 0;
-    s_want_unread = (s_unread_boundary[0] != '\0');
-    s_want_bottom = !s_want_unread;
+    s_want_unread=false;s_want_bottom=true;
     s_history_done = false; s_restore_anchor[0] = '\0'; s_pin_anchor[0] = '\0';
 
     if (s_jump_to[0]) {
@@ -690,13 +730,16 @@ static void open_channel(const channel *c)
         s_jump_to[0] = '\0';
     }
 
-    snprintf(s_fetch_cid, sizeof(s_fetch_cid), "%s", c->id);
-    SceUID th = sceKernelCreateThread("gw_fetch", fetch_worker, 0x40,
-                                      0x100000, 0, SCE_KERNEL_CPU_MASK_USER_1, NULL);
-    if (th >= 0) sceKernelStartThread(th, 0, NULL);
-
-    if (s_cur_guild_id[0])
-        gateway_request_members(s_cur_guild_id, c->id);
+    store_lock();
+    snprintf(s_fetch_cid,sizeof s_fetch_cid,"%s",c->id);s_fetch_generation=store_open_generation();s_fetch_pending=true;
+    bool start=!s_fetch_running;if(start)s_fetch_running=true;
+    store_unlock();
+    if(start){
+        SceUID th=sceKernelCreateThread("gw_fetch",fetch_worker,0x40,0x100000,0,SCE_KERNEL_CPU_MASK_USER_1,NULL);
+        if(th<0||sceKernelStartThread(th,0,NULL)<0){if(th>=0)sceKernelDeleteThread(th);store_lock();s_fetch_running=s_fetch_pending=false;store_set_msg_loading(false);s_fetch_http=-1;store_touch();store_unlock();}
+    }
+    if(s_open_gid[0])gateway_request_members(s_open_gid,c->id);
+    if(cached)console_logf("[chat] restored %d cached messages",cached);
     console_dbgf("[ui] open #%s", c->name);
 }
 
@@ -761,8 +804,10 @@ static void thread_go_back(void)
 
 void browser_init(const char *token, const char *cacert_path)
 {
-    snprintf(s_token, sizeof(s_token), "%s", token);
-    snprintf(s_cacert, sizeof(s_cacert), "%s", cacert_path);
+    store_lock();s_fetch_pending=false;store_set_open_channel("");store_clear_messages();store_set_msg_loading(false);
+    for(int i=0;i<RECENT_CACHE_SLOTS;i++){free(s_recent[i].msgs);memset(&s_recent[i],0,sizeof s_recent[i]);}
+    s_have_open=false;s_open_gid[0]=0;
+    snprintf(s_token,sizeof s_token,"%s",token);snprintf(s_cacert,sizeof s_cacert,"%s",cacert_path);store_unlock();
     s_restored = false;  // re-run the last-view restore for this login
 }
 
@@ -1078,7 +1123,7 @@ static void set_toast(const char *msg)
 // dots); GIFs and new images are reported separately via imagecache_*
 bool browser_wants_redraw(void)
 {
-    if (s_compose_active || voice_active()) return true;
+    if (s_compose_active || voice_active() || store_msg_loading()) return true;
     if (s_menu)           return true;
     if (s_toast[0] && now_ms() < s_toast_until) return true;
     bool typing = false;
@@ -1501,7 +1546,7 @@ static int forum_worker(SceSize sz, void *p)
 }
 static void open_forum(const channel *c)
 {
-    store_lock(); store_set_open_channel(c->id); store_unlock();
+    store_lock();recent_save();store_set_open_channel(c->id);store_clear_messages();store_set_msg_loading(false);s_fetch_pending=false;store_unlock();
     s_forum_view = true; s_forum_n = 0; s_forum_scroll = 0; s_forum_loading = true;
     s_forum_status[0] = '\0';
     snprintf(s_forum_id, sizeof(s_forum_id), "%s", c->id);
@@ -2468,6 +2513,11 @@ void browser_touch(int x, int y, int dy, bool tap)
             x >= s_chtoggle_r[0] && x < s_chtoggle_r[0] + s_chtoggle_r[2]) {
             s_channels_collapsed = !s_channels_collapsed; return;
         }
+        if(y<TOPBAR_H&&s_call_x0>=0&&x>=s_call_x0&&x<s_call_x1&&s_have_open&&(s_open_ch.type==CH_DM||s_open_ch.type==CH_GROUP_DM)){
+            if(voice_active()&&!strcmp(voice_channel_id(),s_open_ch.id))voice_leave();
+            else if(voice_join_private(s_open_ch.id,s_token,s_cacert)<0)set_toast(TR("Private call unavailable","Chamada privada indisponível"));
+            return;
+        }
         // Topbar back button (in a thread) / Pins button.
         if (y < TOPBAR_H && s_back_r[2] &&
             x >= s_back_r[0] && x < s_back_r[0] + s_back_r[2]) { thread_go_back(); return; }
@@ -2599,7 +2649,7 @@ void browser_touch(int x, int y, int dy, bool tap)
             }
             if (voice_active() && y >= sidebar_bottom()) {
                 if (x >= SIDE_X + SIDE_W - 50) voice_leave();
-                else if (x >= SIDE_X + SIDE_W - 102) voice_audio_set_muted(!voice_audio_muted());
+                else if(x>=SIDE_X+SIDE_W-102){if(!voice_connected()||!voice_audio_mic_available())set_toast(TR("Microphone unavailable","Microfone indisponível"));else voice_set_muted(!voice_audio_muted());}
                 return;
             }
             // Home header "Friends" button.
@@ -2920,12 +2970,12 @@ static void draw_sidebar(guild *g, bool home)
         ui_rect(SIDE_X, vy, SIDE_W, VOICE_BAR_H, COL_ELEVATED);
         ui_text_bold_clip(SIDE_X + 10, vy + 3, FS_SMALL,
                           voice_connected() ? COL_GREEN : COL_TEXT_BRIGHT,
-                          voice_connected() ? TR("Voice connected","Voz conectada") : TR("Connecting voice","Conectando voz"), SIDE_W - 112);
+                          voice_media_ready()?TR("Voice ready","Voz pronta"):voice_connected()?TR("Waiting for keys","Aguardando chaves"):TR("Voice setup","Preparando voz"), SIDE_W-112);
         ui_text_clip(SIDE_X + 10, vy + 22, FS_TINY, COL_TEXT_MUTED,
                      voice_status(), SIDE_W - 112);
-        ui_rounded_rect(SIDE_X + SIDE_W - 100, vy + 6, 46, 32, 10, COL_SELECTED);
-        ui_text(SIDE_X + SIDE_W - 95, vy + 15, FS_TINY, COL_TEXT_BRIGHT,
-                voice_audio_muted() ? TR("Unmute","Ativar") : TR("Mute","Mudo"));
+        bool mic=voice_audio_mic_available();bool muted=voice_audio_muted();
+        ui_rounded_rect(SIDE_X+SIDE_W-100,vy+6,46,32,10,!mic?COL_ELEVATED:muted?COL_RED:COL_GREEN);
+        ui_text_clip(SIDE_X+SIDE_W-96,vy+15,FS_TINY,COL_WHITE,!mic?"N/D":muted?TR("Muted","Mudo"):TR("Mic ON","Mic ON"),38);
         ui_rounded_rect(SIDE_X + SIDE_W - 48, vy + 6, 42, 32, 10, COL_RED);
         ui_text(SIDE_X + SIDE_W - 41, vy + 15, FS_TINY, COL_WHITE, TR("Leave","Sair"));
     }
@@ -3662,6 +3712,7 @@ static void draw_topbar(const channel *cc, int msg_w)
     const channel *c = s_have_open ? &s_open_ch : cc;  // the actual open view
     s_back_r[2] = 0;
     s_chtoggle_r[2] = s_memtoggle_r[2] = 0;
+    s_call_x0=s_call_x1=-1;
     s_pin_btn_x0 = s_pin_btn_x1 = s_search_btn_x0 = s_search_btn_x1 = s_thr_btn_x0 = s_thr_btn_x1 = -1;
     if (c && c->name[0]) {
         // Right-side header buttons, laid out right-to-left.
@@ -3676,6 +3727,13 @@ static void draw_topbar(const channel *cc, int msg_w)
             s_memtoggle_r[0] = ax; s_memtoggle_r[1] = 0;
             s_memtoggle_r[2] = 26; s_memtoggle_r[3] = TOPBAR_H;
             rx = ax;
+        }
+        if(c->type==CH_DM||c->type==CH_GROUP_DM){
+            int bx=rx-42;bool active=voice_active()&&!strcmp(voice_channel_id(),c->id);
+            ui_rounded_rect(bx,8,36,34,10,active?COL_RED:COL_ELEVATED);
+            // Compact phone handset drawn without external assets.
+            ui_text_bold(bx+8,13,FS_HEADER,active?COL_WHITE:COL_GREEN,active?"X":"\xE2\x98\x8E");
+            s_call_x0=bx;s_call_x1=bx+36;rx=bx;
         }
         // Pins
         int pw = ui_text_bold_w(FS_SMALL, TR("Pins","Fixadas")) + 20;
@@ -3790,7 +3848,7 @@ static void draw_messages(void)
     ui_rect(g_msg_x, 0, msg_w, SCREEN_H, COL_CHAT);
     s_jump_show = false;  // off unless the normal path re-enables it
 
-    const channel *c = selected_channel();
+    const channel *c = s_have_open?&s_open_ch:NULL;
 
     // Forum channels show a scrollable list of post threads, not a message stream.
     if (s_forum_view) {
@@ -3813,7 +3871,8 @@ static void draw_messages(void)
     int tw = msg_right - txt_x - 16;
 
     store_lock();
-    if (store_msg_loading()) {
+    int loaded=0;store_messages(&loaded);
+    if (store_msg_loading() && !loaded) {
         ui_text(g_msg_x + 16, pane_top + 8, FS_BODY, COL_TEXT_MUTED, TR("Loading messages...","Carregando mensagens..."));
         store_unlock();
         draw_topbar(c, msg_w);
@@ -4039,7 +4098,7 @@ static void draw_messages(void)
                              msgs[i].author_id, msgs[i].avatar);
                 // Per-server nickname from the loaded member list (covers REST
                 // history, which omits member.nick); else the stored name.
-                const char *dispname = store_member_nick(msgs[i].author_id);
+                const char *dispname = (s_open_gid[0]&&!strcmp(s_open_gid,store_members_guild()))?store_member_nick(msgs[i].author_id):NULL;
                 if (!dispname || !dispname[0]) dispname = msgs[i].author;
                 if (!compact) {  // cozy: circular avatar + presence dot in the left gutter
                     draw_avatar(g_msg_x + 16 + 18, my + 18, 18, aurl, dispname, COL_BLURPLE);

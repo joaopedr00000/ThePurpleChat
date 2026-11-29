@@ -13,6 +13,10 @@
 int  voice_join(const char *guild_id, const char *channel_id,
                 const char *token, const char *cacert_path);
 void voice_leave(void);
+int voice_join_private(const char *channel_id,const char *token,const char *cacert_path);
+int voice_media_ready(void);
+void voice_set_muted(int muted);
+void voice_on_state(const char *channel_id,const char *session_id,const char *user_id);
 
 // voice_active() is true from join until disconnect; voice_connected() once the
 // session description arrives.

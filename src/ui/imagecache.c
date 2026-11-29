@@ -3,6 +3,7 @@
 #include "net_common.h"
 #include "console.h"
 #include "tls/https_get.h"
+#include "model/store.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -163,6 +164,8 @@ static int fetch(const char *url, unsigned char **out, int *outn)
     unsigned char *cached = disk_read(path, outn);
     if (cached) { *out = cached; return 0; }
 
+    // Give chat history the next network slot; don't start another image download while loading.
+    for(int i=0;i<100;i++){store_lock();bool busy=store_msg_loading();store_unlock();if(!busy)break;sceKernelDelayThread(20000);}
     long code = 0;
     net_lock();
     int rc = https_get_mbedtls(url, s_cacert, out, outn, &code, IMG_MAX_BYTES);
