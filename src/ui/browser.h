@@ -8,6 +8,7 @@
 // Reads the shared store and fetches channel history on demand.
 
 void browser_init(const char *token, const char *cacert_path);
+void browser_notify(const char *msg);
 
 // `pressed` = rising-edge buttons, `held` = current buttons, `ly` = left-stick
 // Y (-128..127).
