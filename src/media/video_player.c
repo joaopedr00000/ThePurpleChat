@@ -10,6 +10,7 @@
 #include <limits.h>
 
 #include <stdlib.h>
+#include <stdio.h>
 #include <string.h>
 
 #include <vita2d.h>
@@ -344,7 +345,7 @@ void video_play(const char *url, const char *cacert_path)
 
         if(dr>=0&&arr.numOfOutput>0)have_frame=1;
         i++;
-        if(seek_target>=0&&i<=seek_target)continue;
+        if(seek_target>=0&&i<=seek_target){if((i&7)==0){vita2d_start_drawing();vita2d_clear_screen();if(have_frame){float sc=960.0f/W;if(440.0f/H<sc)sc=440.0f/H;vita2d_draw_texture_scale(tex,(960-W*sc)/2,(440-H*sc)/2,sc,sc);}ui_text(32,482,FS_BODY,COL_WHITE,TR("Seeking...","Avançando vídeo..."));vita2d_end_drawing();vita2d_swap_buffers();}continue;}
         if(seek_target>=0){seek_target=-1;anchor=sceKernelGetProcessTimeWide()/1000ULL-position;__atomic_store_n(&actx.paused,paused,__ATOMIC_RELEASE);}
         else position=pts[i];
         }
