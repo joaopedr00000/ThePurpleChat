@@ -20,6 +20,7 @@ typedef struct {
     int mute_message_sounds; // 0=play, 1=silent (calls unaffected)
     int mic_source; // 0 automatic, 1 built-in, 2 wired headset
     int audio_prefs_version;
+    int noise_reduction, push_to_talk, mic_sensitivity, perf_overlay;
 } app_settings;
 
 extern app_settings g_settings;
