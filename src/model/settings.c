@@ -10,6 +10,8 @@
 #include <psp2/io/fcntl.h>
 #include <psp2/io/stat.h>
 #include <psp2/audioin.h>
+// Older VitaSDK headers omit this firmware export (SceAudioIn NID A0EB852F).
+extern int sceAudioInSelectInput(int mode);
 
 #define DATA_DIR      "ux0:data/cordless"
 #define SETTINGS_PATH DATA_DIR "/settings.bin"
@@ -58,7 +60,7 @@ void settings_load(void)
 int settings_apply_mic_source(void){
     int v=g_settings.mic_source;
     if(!v)return 0;
-    return sceAudioInSelectInput(v==1?SCE_AUDIO_IN_INPUT_MODE_BUILTIN_MIC:SCE_AUDIO_IN_INPUT_MODE_HEADSET_MIC);
+    return sceAudioInSelectInput(v==1?0:1);
 }
 
 void settings_save(void)
