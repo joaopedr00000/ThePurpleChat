@@ -12,6 +12,7 @@
 
 #include "tls/https_get.h"
 #include <jansson.h>
+#include <psa/crypto.h>
 
 #include <psp2/io/fcntl.h>  // sceIoOpen/Read for multipart uploads
 #include <psp2/kernel/threadmgr.h>  // sceKernelDelayThread for 429 backoff
@@ -1527,6 +1528,72 @@ static int post_multipart(const char *channel_id, const char *content,
     free(bodybuf);
     if (r != 0) console_logf("[api] upload transport err");
     return (int)code;
+}
+
+
+/* Video upload: read only one bounded TLS chunk from the file at a time.
+ * The multipart envelope is separate; the whole video is never allocated. */
+typedef struct {
+    SceUID fd;
+    char pre[512],post[80];
+    int pre_n,post_n,file_n,pos,total;
+    discord_upload_progress report;
+} video_upload_body;
+static int video_upload_read(void *arg,unsigned char *buf,int cap){
+    video_upload_body *u=arg;int pos=u->pos,n=0;
+    if(pos<u->pre_n){
+        n=u->pre_n-pos;if(n>cap)n=cap;
+        memcpy(buf,u->pre+pos,n);
+    }else if(pos<u->pre_n+u->file_n){
+        n=u->pre_n+u->file_n-pos;if(n>cap)n=cap;
+        n=sceIoRead(u->fd,buf,(SceSize)n);
+    }else{
+        int offset=pos-u->pre_n-u->file_n;
+        n=u->post_n-offset;if(n>cap)n=cap;
+        if(n>0)memcpy(buf,u->post+offset,n);
+    }
+    if(n>0)u->pos+=n;
+    return n;
+}
+static void video_upload_sent(void *arg,int sent,int total){
+    (void)total;video_upload_body *u=arg;
+    int file_sent=sent-u->pre_n;
+    if(file_sent<0)file_sent=0;if(file_sent>u->file_n)file_sent=u->file_n;
+    if(u->report)u->report(file_sent,u->file_n);
+}
+int discord_send_video(const char *cid,const char *path,const char *token,const char *ca,discord_upload_progress report){
+    if(!cid||!*cid||strspn(cid,"0123456789")!=strlen(cid)||strlen(cid)>23||!path||!token||!ca)return -1;
+    size_t pn=strlen(path);if(pn<4||strcasecmp(path+pn-4,".mp4"))return -1;
+    video_upload_body u={0};u.fd=sceIoOpen(path,SCE_O_RDONLY,0);
+    if(u.fd<0)return -1;
+    SceOff size=sceIoLseek(u.fd,0,SCE_SEEK_END);
+    if(size<=0||size>DISCORD_VIDEO_UPLOAD_LIMIT||sceIoLseek(u.fd,0,SCE_SEEK_SET)<0){sceIoClose(u.fd);return -2;}
+    u.file_n=(int)size;u.report=report;
+    unsigned char random[16];char boundary[48]="----VDVideo";
+    if(psa_crypto_init()!=PSA_SUCCESS||psa_generate_random(random,sizeof random)!=PSA_SUCCESS){sceIoClose(u.fd);return -1;}
+    for(unsigned i=0;i<sizeof random;i++)snprintf(boundary+11+i*2,3,"%02x",random[i]);
+    const char *base=path;for(const char *p=path;*p;p++)if(*p=='/'||*p==':'||*p=='\\')base=p+1;
+    char name[96];size_t j=0;for(const unsigned char *p=(const unsigned char*)base;*p&&j<sizeof name-5;p++){
+        unsigned char ch=*p;name[j++]=(ch>=32&&ch<127&&ch!='"'&&ch!='\\')?(char)ch:'_';
+    }
+    name[j]=0;if(j<4||strcasecmp(name+j-4,".mp4"))snprintf(name,sizeof name,"video.mp4");
+    u.pre_n=snprintf(u.pre,sizeof u.pre,"--%s\r\nContent-Disposition: form-data; name=\"payload_json\"\r\nContent-Type: application/json\r\n\r\n{\"content\":\"\"}\r\n--%s\r\nContent-Disposition: form-data; name=\"files[0]\"; filename=\"%s\"\r\nContent-Type: video/mp4\r\n\r\n",boundary,boundary,name);
+    u.post_n=snprintf(u.post,sizeof u.post,"\r\n--%s--\r\n",boundary);
+    if(u.pre_n<=0||u.pre_n>=(int)sizeof u.pre||u.post_n<=0||u.post_n>=(int)sizeof u.post){sceIoClose(u.fd);return -1;}
+    u.total=u.pre_n+u.file_n+u.post_n;
+    char url[128],sprops[1200],auth[300],xsp[1400],ct[128];
+    snprintf(url,sizeof url,DISCORD_API_BASE "/channels/%s/messages",cid);
+    discord_superprops_b64(sprops,sizeof sprops);
+    snprintf(auth,sizeof auth,"Authorization: %s",token);
+    snprintf(xsp,sizeof xsp,"X-Super-Properties: %s",sprops);
+    snprintf(ct,sizeof ct,"Content-Type: multipart/form-data; boundary=%s",boundary);
+    const char *hdrs[]={"User-Agent: " UA,auth,xsp,"Accept: application/json","X-Discord-Locale: en-US",ct,NULL};
+    long http=-1;if(report)report(0,u.file_n);
+    net_lock();
+    int rc=https_request_stream("POST",url,ca,hdrs,u.total,video_upload_read,video_upload_sent,&u,&http,1<<20);
+    net_unlock();sceIoClose(u.fd);
+    memset(auth,0,sizeof auth);
+    return rc==0?(int)http:-1;
 }
 
 int discord_send_file(const char *channel_id, const char *content,
