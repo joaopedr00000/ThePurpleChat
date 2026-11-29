@@ -147,14 +147,15 @@ static void validate_token(void)
     if (code == 200) {
         g_validate_tries = 0;
         if (tokenstore_unlocked()) {
-            bool saved=tokenstore_save(g_token);
             bool roster=accounts_add(g_token, g_me.global_name[0] ? g_me.global_name : g_me.username,
                                      g_me.id, g_me.avatar);
+            bool saved=roster&&tokenstore_save(g_token);
             if(!saved||!roster)console_logf("[vault] credential save failed");
             else sceIoRemove("ux0:data/cordless/token.txt");
         }
         snprintf(g_msg, sizeof(g_msg), "");
         if (!g_app_started) {
+            imagecache_set_account(g_me.id);
             store_set_me(g_me.username, g_me.global_name, g_me.id, g_me.avatar);
             if (gateway_start(g_token, g_cacert) != 0) { begin_qr_login(); snprintf(g_msg, sizeof g_msg, TR("Gateway worker failed; retry saved account.","Falha no gateway. Tente a conta salva.")); return; }
             g_gateway_started = clock_ms();
@@ -616,6 +617,7 @@ int main(void)
         vita2d_start_drawing(); vita2d_clear_screen(); console_draw();
         vita2d_end_drawing(); vita2d_swap_buffers();
     }
+    if(g_workers_started)imagecache_fini();
     tokenstore_lock(); nl_wipe(g_token,sizeof g_token); nl_wipe(s_qr_accts,sizeof s_qr_accts);
     vita2d_fini(); net_finish(); sceKernelExitProcess(0);
 #endif
@@ -776,6 +778,7 @@ int main(void)
                     console_logf("[app] gateway auth failed; clearing saved login");
                     inlinekbd_close(); voice_leave(); gateway_stop();
                     g_app_started = false;
+                    imagecache_set_account(NULL);
                     store_lock(); store_clear_guilds(); store_unlock();
                     if (g_me.id[0]) accounts_remove(g_me.id);
                     tokenstore_clear();
@@ -789,6 +792,7 @@ int main(void)
                 if (browser_wants_logout()) {
                     inlinekbd_close(); voice_leave(); gateway_stop();
                     g_app_started = false;
+                    imagecache_set_account(NULL);
                     store_lock(); store_clear_guilds(); store_unlock();
                     if (g_me.id[0]) accounts_remove(g_me.id);  // forget this account
                     tokenstore_clear();
@@ -802,12 +806,14 @@ int main(void)
                     if (browser_pending_switch(swtok, sizeof(swtok))) {
                         inlinekbd_close(); voice_leave(); gateway_stop();
                         g_app_started = false;
+                        imagecache_set_account(NULL);
                         store_lock(); store_clear_guilds(); store_unlock();
                         snprintf(g_token, sizeof(g_token), "%s", swtok);
                         g_state = ST_VALIDATING;
                     } else if (browser_wants_add_account()) {
                         inlinekbd_close(); voice_leave(); gateway_stop();
                         g_app_started = false;
+                        imagecache_set_account(NULL);
                         store_lock(); store_clear_guilds(); store_unlock();
                         g_token[0] = '\0';
                         begin_qr_login();  // keep saved roster; add a new one
@@ -918,7 +924,16 @@ int main(void)
             }
             default:       draw_loading(TR("Loading\xE2\x80\xA6","Carregando..."), frame); break;
         }
-        if(g_state==ST_HOME&&store_ready()&&g_settings.perf_overlay&&overlay[0]){ui_rounded_rect(68,SCREEN_H-23,SCREEN_W-72,22,4,RGBA8(0,0,0,210));ui_text_clip(74,SCREEN_H-20,FS_TINY,RGBA8(255,255,255,255),overlay,SCREEN_W-82);}
+        if(g_state==ST_HOME&&store_ready()&&g_settings.perf_overlay&&overlay[0]){
+            char security[240];
+            snprintf(security,sizeof security,"VAULT %s | WS %s | VOICE %s | MIC %s | ENC CACHE %u MiB",
+                tokenstore_unlocked()?"OPEN":"TEMP",gateway_status(),
+                voice_media_ready()?"KEYS READY":voice_active()?"CONNECTING":"OFF",
+                voice_audio_muted()?"MUTED":voice_active()?"UNMUTED":"OFF",imagecache_disk_bytes()/1048576u);
+            ui_rounded_rect(68,SCREEN_H-43,SCREEN_W-72,42,4,RGBA8(0,0,0,210));
+            ui_text_clip(74,SCREEN_H-40,FS_TINY,RGBA8(255,255,255,255),security,SCREEN_W-82);
+            ui_text_clip(74,SCREEN_H-20,FS_TINY,RGBA8(255,255,255,255),overlay,SCREEN_W-82);
+        }
         vita2d_end_drawing();
         perf_draw+=clock_ms()-phase;phase=clock_ms();
         inlinekbd_present();
