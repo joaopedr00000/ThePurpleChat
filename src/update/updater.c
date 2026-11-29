@@ -8,6 +8,9 @@
 #include "console.h"
 #include <jansson.h>
 #include <mbedtls/sha256.h>
+#ifdef VD_UPDATE_SIGNING_KEY
+#include <sodium.h>
+#endif
 #include <zlib.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -243,8 +246,28 @@ static bool checksum(const char *txt,unsigned char out[32]){
   if(found)return false;for(int i=0;i<32;i++){int a=hexval(txt[2*i]),b=hexval(txt[2*i+1]);if(a<0||b<0)return false;out[i]=(unsigned char)(a*16+b);}found=true;
  }txt=*e?e+1:e;}return found;
 }
+/* Manifest binds the exact application, release version, VPK variant, size and SHA-256.
+ * Never accept a checksum alone as publisher authentication. */
+static bool signed_manifest(const char *ver,int size,const unsigned char hash[32],
+                            const char *manifest_url,const char *signature_url){
+#ifdef VD_UPDATE_SIGNING_KEY
+ unsigned char key[32],*m=NULL,*sig=NULL;int mn=0,sn=0;bool ok=false;
+ const char *hex=VD_UPDATE_SIGNING_KEY;
+ if(strlen(hex)!=64||sodium_init()<0)return false;
+ for(int i=0;i<32;i++){int a=hexval(hex[i*2]),b=hexval(hex[i*2+1]);if(a<0||b<0)return false;key[i]=(unsigned char)(a*16+b);}
+ char digest[65];for(int i=0;i<32;i++)snprintf(digest+i*2,3,"%02x",hash[i]);
+ char canonical[256];int len=snprintf(canonical,sizeof canonical,
+   "VitaDiscord-release-v1\napp=%s\nversion=%s\nasset=%s\nsize=%d\nsha256=%s\n",APP_TITLEID,ver,ASSET,size,digest);
+ if(len>0&&len<(int)sizeof canonical&&fetch(manifest_url,&m,&mn,1024)&&mn==len&&
+    !memcmp(m,canonical,(size_t)len)&&fetch(signature_url,&sig,&sn,64)&&sn==64)
+     ok=crypto_sign_verify_detached(sig,m,(unsigned long long)mn,key)==0;
+ free(m);free(sig);return ok;
+#else
+ (void)ver;(void)size;(void)hash;(void)manifest_url;(void)signature_url;return false;
+#endif
+}
 static int worker(SceSize argc,void *arg){
- (void)argc;(void)arg;unsigned char *data=NULL;int n=0;update_state result=UP_FAILED;char best[6]=APP_VERSION,url[256]="",sumurl[256]="";int size=0;
+ (void)argc;(void)arg;unsigned char *data=NULL;int n=0;update_state result=UP_FAILED;char best[6]=APP_VERSION,url[256]="",sumurl[256]="",manifest_url[256]="",sig_url[256]="";int size=0;
  if(!installed_version_ok()||blocked){console_logf("[update] version/recovery preflight refused");goto done;}
  if(!fetch(API,&data,&n,1024*1024))goto done;
  json_t *releases=json_loadb((const char *)data,n,JSON_REJECT_DUPLICATES,NULL);free(data);data=NULL;
@@ -255,16 +278,20 @@ static int worker(SceSize argc,void *arg){
   #ifndef VOICE_JOIN_ENABLE
   if(json_is_true(json_object_get(rel,"prerelease")))continue;
   #endif
-  json_t *assets=json_object_get(rel,"assets"),*a;size_t k;const char *u=NULL,*s=NULL;int sz=0,ac=0,sc=0;
+  json_t *assets=json_object_get(rel,"assets"),*a;size_t k;const char *u=NULL,*s=NULL,*m=NULL,*sig=NULL;int sz=0,ac=0,sc=0,mc=0,sg=0;
   json_array_foreach(assets,k,a){const char *name=jsstr(a,"name"),*link=jsstr(a,"browser_download_url");
    if(!strcmp(name,ASSET)&&release_url(tag,name,link)){json_int_t x=json_integer_value(json_object_get(a,"size"));if(x>0&&x<=LIMIT){u=link;sz=(int)x;ac++;}}
    if(!strcmp(name,"SHA256SUMS.txt")&&release_url(tag,name,link)){s=link;sc++;}
+   if(!strcmp(name,ASSET ".manifest")&&release_url(tag,name,link)){m=link;mc++;}
+   if(!strcmp(name,ASSET ".sig")&&release_url(tag,name,link)){sig=link;sg++;}
   }
-  if(ac==1&&sc==1){snprintf(best,sizeof best,"%s",ver);snprintf(url,sizeof url,"%s",u);snprintf(sumurl,sizeof sumurl,"%s",s);size=sz;}
+  if(ac==1&&sc==1&&mc==1&&sg==1){snprintf(best,sizeof best,"%s",ver);snprintf(url,sizeof url,"%s",u);snprintf(sumurl,sizeof sumurl,"%s",s);snprintf(manifest_url,sizeof manifest_url,"%s",m);snprintf(sig_url,sizeof sig_url,"%s",sig);size=sz;}
  }json_decref(releases);
  if(!url[0]){result=UP_CURRENT;goto done;}
  unsigned char expected[32],actual[32];if(!fetch(sumurl,&data,&n,65536)||!checksum((const char *)data,expected))goto done;
- free(data);data=NULL;publish(UP_DOWNLOADING);
+ free(data);data=NULL;
+ if(!signed_manifest(best,size,expected,manifest_url,sig_url)){console_logf("[update] release signature rejected");goto done;}
+ publish(UP_DOWNLOADING);
  if(!fetch(url,&data,&n,size)||n!=size)goto done;
  publish(UP_VERIFYING);
  if(mbedtls_sha256(data,n,actual,0)||memcmp(expected,actual,32)){console_logf("[update] SHA256 mismatch");goto done;}
@@ -283,6 +310,9 @@ done:
 void update_start(const char *ca){
  if(__atomic_load_n(&state,__ATOMIC_ACQUIRE)!=UP_IDLE)return;
  if(blocked||!version_ok(APP_VERSION)){publish(UP_FAILED);return;}
+#ifndef VD_UPDATE_SIGNING_KEY
+ console_logf("[update] no release trust key configured; automatic updates disabled");publish(UP_FAILED);return;
+#endif
  #ifdef CORDLESS_INSECURE_TLS
  publish(UP_FAILED);return;
  #endif
