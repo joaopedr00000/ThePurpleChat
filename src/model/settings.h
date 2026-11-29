@@ -28,6 +28,7 @@ void settings_save(void);
 int settings_locked(void);
 int settings_check_password(const char *password);
 void settings_set_password(const char *password);
+int settings_utc_tick(const char *iso, SceRtcTick *out);
 int settings_local_iso(const char *iso, SceDateTime *out);
 int settings_local_unix(long long seconds, SceDateTime *out);
 

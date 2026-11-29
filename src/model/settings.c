@@ -87,7 +87,7 @@ int settings_local_unix(long long seconds,SceDateTime *out){
     if(seconds<0||seconds>253402300799LL||sceRtcGetTick(&base,&t)<0)return 0;
     t.tick+=(uint64_t)seconds*1000000ULL;return local_tick(&t,out);
 }
-int settings_local_iso(const char *iso,SceDateTime *out){
+int settings_utc_tick(const char *iso,SceRtcTick *out){
     int y,m,d,h,mi,s=0,n=0;SceDateTime dt={0};SceRtcTick t;
     if(!iso||sscanf(iso,"%d-%d-%dT%d:%d:%d%n",&y,&m,&d,&h,&mi,&s,&n)!=6)return 0;
     if(y<1970||y>9999||m<1||m>12||d<1||d>31||h<0||h>23||mi<0||mi>59||s<0||s>59)return 0;
@@ -96,5 +96,7 @@ int settings_local_iso(const char *iso,SceDateTime *out){
     const char *q=iso+n;if(*q=='.'){q++;while(*q>='0'&&*q<='9')q++;}
     if(*q=='+'||*q=='-'){int oh=0,om=0;if(sscanf(q+1,"%2d:%2d",&oh,&om)==2&&oh<=23&&om<=59){
         uint64_t offset=(uint64_t)(oh*60+om)*60000000ULL;if(*q=='+')t.tick-=offset;else t.tick+=offset;}}
-    return local_tick(&t,out);
+    *out=t;return 1;
 }
+
+int settings_local_iso(const char *iso,SceDateTime *out){SceRtcTick t;return settings_utc_tick(iso,&t)&&local_tick(&t,out);}

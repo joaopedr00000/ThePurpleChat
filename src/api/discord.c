@@ -298,6 +298,20 @@ static void resolve_mentions(const char *raw, json_t *mentions, char *out, size_
     out[o] = '\0';
 }
 
+void discord_call_summary(message *out,const char *ended_timestamp,int ended)
+{
+    if(!out)return;
+    out->call_ended=!!ended;
+    if(!ended){snprintf(out->content,sizeof out->content,"%s",TR("Voice call","Chamada de voz"));return;}
+    SceRtcTick start={0},end={0};
+    int have_start=settings_utc_tick(out->timestamp,&start);
+    int have_end=ended_timestamp?settings_utc_tick(ended_timestamp,&end):sceRtcGetCurrentTick(&end)>=0;
+    if(!have_start||!have_end||end.tick<start.tick){snprintf(out->content,sizeof out->content,"%s",TR("Call ended","Chamada encerrada"));return;}
+    unsigned long long sec=(end.tick-start.tick)/1000000ULL;
+    if(sec>=3600)snprintf(out->content,sizeof out->content,"%s - %llu:%02llu:%02llu",TR("Call ended","Chamada encerrada"),sec/3600,sec/60%60,sec%60);
+    else snprintf(out->content,sizeof out->content,"%s - %02llu:%02llu",TR("Call ended","Chamada encerrada"),sec/60,sec%60);
+}
+
 void discord_json_to_message(json_t *m, message *out)
 {
     memset(out, 0, sizeof(*out));
@@ -342,7 +356,7 @@ void discord_json_to_message(json_t *m, message *out)
         }
     }
 
-    if(out->type==3&&!out->content[0]){json_t *call=json_object_get(m,"call");snprintf(out->content,sizeof out->content,"%s",json_is_string(json_object_get(call,"ended_timestamp"))?TR("Call ended","Chamada encerrada"):TR("Voice call","Chamada de voz"));}
+    if(out->type==3){json_t *call=json_object_get(m,"call");const char *ended=json_string_value(json_object_get(call,"ended_timestamp"));discord_call_summary(out,ended,ended!=NULL);}
     // First image attachment (png/jpeg/gif/webp).
     json_t *atts = json_object_get(m, "attachments");
     if (json_is_array(atts) && json_array_size(atts) >= 1) {

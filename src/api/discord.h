@@ -157,5 +157,6 @@ int discord_forward_message(const char *to_channel_id, const char *from_channel_
                             const char *cacert_path);
 
 void discord_json_to_message(json_t *m, message *out);
+void discord_call_summary(message *out,const char *ended_timestamp,int ended);
 
 #endif  // CORDLESS_API_DISCORD_H

@@ -27,14 +27,15 @@
 int voice_audio_selftest(void) { return voice_crypto_selftest(); }
 
 // RX thread: drains the non-blocking UDP socket (net_lock held only per recv),
-// decrypts + Opus-decodes per SSRC, mixes into 20ms stereo frames for sceAudioOut.
+// decrypts + Opus-decodes per SSRC, mixes into 20ms mono frames for sceAudioOut.
 
 #define VA_FRAME_SAMPLES 960  // 20ms @ 48kHz, per channel
 #define VA_MAX_SPEAKERS  8
 #define VA_JITTER_SLOTS 16
 #define VA_OPUS_MAX 1275
 #define VA_DECODE_MAX 5760
-#define VA_PREFILL 3
+#define VA_PREFILL 5
+#define VA_RX_RATE 48000
 #define VA_MIC_FRAME 320
 
 static volatile int  s_run;
@@ -56,7 +57,7 @@ typedef struct {
     unsigned ssrc;OpusDecoder *dec;
     va_packet q[VA_JITTER_SLOTS];
     unsigned count;uint16_t next;uint32_t next_ts;int started,wait,missing;
-    int pcm_pos,pcm_n;int16_t pcm[VA_DECODE_MAX*2];
+    int pcm_pos,pcm_n;int16_t pcm[VA_DECODE_MAX];
 } va_speaker;
 static va_speaker s_spk[VA_MAX_SPEAKERS];
 static unsigned s_activity_ssrc[VA_MAX_SPEAKERS],s_activity_until[VA_MAX_SPEAKERS],s_local_until;
@@ -111,7 +112,7 @@ static int rxkey_get(unsigned ssrc, uint8_t gen, uint8_t out[16])
 static va_speaker *speaker_for(unsigned ssrc){
     for(int i=0;i<VA_MAX_SPEAKERS;i++)if(s_spk[i].dec&&s_spk[i].ssrc==ssrc)return &s_spk[i];
     for(int i=0;i<VA_MAX_SPEAKERS;i++)if(!s_spk[i].dec){
-        int err=0;OpusDecoder *d=opus_decoder_create(48000,2,&err);if(!d)return NULL;
+        int err=0;OpusDecoder *d=opus_decoder_create(VA_RX_RATE,1,&err);if(!d)return NULL;
         s_spk[i].dec=d;s_spk[i].ssrc=ssrc;
         __atomic_store_n(&s_activity_ssrc[i],ssrc,__ATOMIC_RELEASE);
         return &s_spk[i];
@@ -141,7 +142,7 @@ static int playout(va_speaker *sp,int16_t *out,unsigned *plc,unsigned *bad,unsig
     while(filled<VA_FRAME_SAMPLES){
         if(sp->pcm_pos<sp->pcm_n){
             int take=sp->pcm_n-sp->pcm_pos;if(take>VA_FRAME_SAMPLES-filled)take=VA_FRAME_SAMPLES-filled;
-            memcpy(out+filled*2,sp->pcm+sp->pcm_pos*2,(size_t)take*2*sizeof(int16_t));
+            memcpy(out+filled,sp->pcm+sp->pcm_pos,(size_t)take*sizeof(int16_t));
             sp->pcm_pos+=take;filled+=take;real=1;continue;
         }
         sp->pcm_n=sp->pcm_pos=0;
@@ -167,7 +168,7 @@ static int playout(va_speaker *sp,int16_t *out,unsigned *plc,unsigned *bad,unsig
         }
         if(got<=0)break;sp->pcm_n=got;
     }
-    if(filled<VA_FRAME_SAMPLES)memset(out+filled*2,0,(VA_FRAME_SAMPLES-filled)*2*sizeof(int16_t));
+    if(filled<VA_FRAME_SAMPLES)memset(out+filled,0,(VA_FRAME_SAMPLES-filled)*sizeof(int16_t));
     return real;
 }
 
@@ -175,14 +176,16 @@ static int rx_worker(SceSize sz, void *p)
 {
     (void)sz; (void)p;
     static uint8_t pkt[1600], plain[1600];
-    static int16_t frame[VA_FRAME_SAMPLES*2],mix[VA_FRAME_SAMPLES*2];
-    static int32_t sum[VA_FRAME_SAMPLES*2];
+    static int16_t frame[VA_FRAME_SAMPLES];
+    static int16_t buffers[2][VA_FRAME_SAMPLES] __attribute__((aligned(64)));
+    static int32_t sum[VA_FRAME_SAMPLES];
+    unsigned buf_index=0,log_start=audio_ms(),output_start=audio_ms(),output_frames=0;
 
     unsigned packets=0,outer=0,no_key=0,inner=0,decoded=0,outfail=0,ticks=0,late=0,plc=0,bad=0,overflow=0;
     while (s_run) {
-        memset(mix,0,sizeof mix);memset(sum,0,sizeof sum);
+        int16_t *mix=buffers[buf_index++&1];memset(mix,0,VA_FRAME_SAMPLES*sizeof *mix);memset(sum,0,sizeof sum);
         // Local join cue remains available when transport is ready.
-        if(ticks<8){unsigned period=ticks<4?80:60;for(unsigned i=0;i<VA_FRAME_SAMPLES;i++){int phase=(i+ticks*VA_FRAME_SAMPLES)%period;int v=(phase<(int)period/2?phase:(int)period-phase)*160-1600;mix[i*2]=mix[i*2+1]=(int16_t)v;}}
+        if(ticks<8){unsigned period=ticks<4?80:60;for(unsigned i=0;i<VA_FRAME_SAMPLES;i++){int phase=(i+ticks*VA_FRAME_SAMPLES)%period;int v=(phase<(int)period/2?phase:(int)period-phase)*160-1600;mix[i]=(int16_t)v;}}
         for (int guard = 0; guard < 64 && s_run; guard++) {  // drain this tick's packets
             // Dedicated UDP socket; do not queue real-time audio behind HTTPS.
             int n = (int)recv(s_udp,pkt,sizeof pkt,0);
@@ -230,15 +233,17 @@ static int rx_worker(SceSize sz, void *p)
         }
         int active=0;for(int k=0;k<VA_MAX_SPEAKERS;k++)if(s_spk[k].dec){
             memset(frame,0,sizeof frame);if(!playout(&s_spk[k],frame,&plc,&bad,&decoded))continue;
-            int64_t energy=0;for(int j=0;j<VA_FRAME_SAMPLES*2;j++){int v=frame[j];energy+=(int64_t)v*v;sum[j]+=v;}
-            if(energy/(VA_FRAME_SAMPLES*2)>90000)activity_mark(&s_activity_until[k]);active++;
+            int64_t energy=0;for(int j=0;j<VA_FRAME_SAMPLES;j++){int v=frame[j];energy+=(int64_t)v*v;sum[j]+=v;}
+            if(energy/VA_FRAME_SAMPLES>90000)activity_mark(&s_activity_until[k]);active++;
         }
         __atomic_store_n(&s_decoded,decoded,__ATOMIC_RELAXED);
         int gain=__atomic_load_n(&g_settings.output_gain,__ATOMIC_RELAXED);
         int divisor=active>1?active:1;
-        for(int i=0;i<VA_FRAME_SAMPLES*2;i++)mix[i]=output_sample(sum[i]/divisor+mix[i],gain);
-        if (s_aport >= 0) {if(sceAudioOutOutput(s_aport,mix)<0){outfail++;sceKernelDelayThread(20000);}else s_played++;} // ~20ms
+        for(int i=0;i<VA_FRAME_SAMPLES;i++)mix[i]=output_sample(sum[i]/divisor+mix[i],gain);
+        if(s_aport>=0){if(sceAudioOutOutput(s_aport,mix)<0){outfail++;sceKernelDelayThread(20000);}else{s_played++;output_frames+=VA_FRAME_SAMPLES;}}
         else sceKernelDelayThread(20 * 1000);
+        unsigned now=audio_ms();
+        if(now-log_start>=5000){unsigned elapsed=now-output_start;console_logf("[voice-rx] mono PCM frames=%u elapsed_ms=%u effective_hz=%u",output_frames,elapsed,elapsed?(unsigned)((uint64_t)output_frames*1000/elapsed):0);log_start=now;output_start=now;output_frames=0;}
         if(++ticks%250==0)console_logf("[voice-rx] UDP=%u outer_fail=%u no_key=%u inner_fail=%u opus=%u out_fail=%u late=%u plc=%u bad=%u overflow=%u",packets,outer,no_key,inner,decoded,outfail,late,plc,bad,overflow);
     }
     console_logf("[voice-rx] final UDP=%u outer_fail=%u no_key=%u inner_fail=%u opus=%u out_fail=%u late=%u plc=%u bad=%u overflow=%u",packets,outer,no_key,inner,decoded,outfail,late,plc,bad,overflow);
@@ -349,9 +354,11 @@ int voice_audio_start(int udp_fd, unsigned ssrc, const unsigned char secret_key[
     console_logf("[voice] UDP nonblocking result=%d",nb);
     if(nb<0){console_logf("[voice] UDP setup failed before audio port");return -1;}
 
-    s_aport = sceAudioOutOpenPort(SCE_AUDIO_OUT_PORT_TYPE_MAIN, VA_FRAME_SAMPLES,
-                                  48000, SCE_AUDIO_OUT_MODE_STEREO);
+    s_aport=sceAudioOutOpenPort(SCE_AUDIO_OUT_PORT_TYPE_MAIN,VA_FRAME_SAMPLES,VA_RX_RATE,SCE_AUDIO_OUT_MODE_MONO);
     if (s_aport < 0) {console_logf("[voice] audio out open failed 0x%08x", (unsigned)s_aport);return -1;}
+    int actual_len=sceAudioOutGetConfig(s_aport,SCE_AUDIO_OUT_CONFIG_TYPE_LEN),actual_rate=sceAudioOutGetConfig(s_aport,SCE_AUDIO_OUT_CONFIG_TYPE_FREQ),actual_mode=sceAudioOutGetConfig(s_aport,SCE_AUDIO_OUT_CONFIG_TYPE_MODE);
+    console_logf("[voice-rx] PCM config len=%d rate=%d mode=%d (expected 960/48000/mono)",actual_len,actual_rate,actual_mode);
+    if(actual_len!=VA_FRAME_SAMPLES||actual_rate!=VA_RX_RATE||actual_mode!=SCE_AUDIO_OUT_MODE_MONO){console_logf("[voice-rx] mismatched hardware format");sceAudioOutReleasePort(s_aport);s_aport=-1;return -1;}
     int vol[2]={SCE_AUDIO_VOLUME_0DB,SCE_AUDIO_VOLUME_0DB};
     int vr=sceAudioOutSetVolume(s_aport,SCE_AUDIO_VOLUME_FLAG_L_CH|SCE_AUDIO_VOLUME_FLAG_R_CH,vol);
     console_logf("[voice] output volume result=%d",vr);s_played=0;__atomic_store_n(&s_decoded,0,__ATOMIC_RELAXED);voice_audio_set_muted(1);
@@ -402,7 +409,7 @@ void voice_audio_stop(void)
     for (int i = 0; i < VA_MAX_SPEAKERS; i++)
         if (s_spk[i].dec) { opus_decoder_destroy(s_spk[i].dec); s_spk[i].dec = NULL; }
     if (s_aport >= 0) {
-        if(s_played){static int16_t cue[VA_FRAME_SAMPLES*2];for(int j=0;j<6;j++){int period=j<3?60:90;for(int i=0;i<VA_FRAME_SAMPLES;i++){int phase=i%period;int v=(phase<period/2?phase:period-phase)*100-1200;cue[i*2]=cue[i*2+1]=(int16_t)v;}sceAudioOutOutput(s_aport,cue);}}
+        if(s_played){static int16_t cue[VA_FRAME_SAMPLES] __attribute__((aligned(64)));for(int j=0;j<6;j++){int period=j<3?60:90;for(int i=0;i<VA_FRAME_SAMPLES;i++){int phase=i%period;int v=(phase<period/2?phase:period-phase)*100-1200;cue[i]=(int16_t)v;}sceAudioOutOutput(s_aport,cue);}}
         sceAudioOutReleasePort(s_aport);s_aport=-1;s_played=0;
     }
     s_udp = -1;

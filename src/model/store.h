@@ -83,7 +83,8 @@ typedef struct {
     char avatar[40];  // avatar hash, empty if none
     char content[2048];
     char timestamp[40];  // ISO8601 from Discord
-    int  type;  // 0 = normal, 7 = member join, 19 = reply, etc.
+    int  type;  // 0 = normal, 3 = call, 7 = member join, 19 = reply, etc.
+    bool call_ended; // only for type 3
     bool is_reply;
     char reply_author[80];  // who the reply is to
     char reply_content[160];

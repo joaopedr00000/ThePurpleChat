@@ -1211,10 +1211,20 @@ static void parse_message_update(json_t *d)
 {
     const char *cid = json_string_value(json_object_get(d, "channel_id"));
     const char *content = json_string_value(json_object_get(d, "content"));
-    if (!cid || !content) return;  // embed/other updates carry no content
+    if(!cid)return;
+    const char *id=json_string_value(json_object_get(d,"id"));
+    if(!id)return;
     store_lock();
-    if (strcmp(cid, store_open_channel()) == 0)
-        store_update_message(json_string_value(json_object_get(d, "id")), content);
+    if(!strcmp(cid,store_open_channel())){
+        int count=0;message *msgs=store_messages(&count);int handled=0;
+        for(int i=0;i<count;i++)if(!strcmp(msgs[i].id,id)&&msgs[i].type==3){
+            json_t *call=json_object_get(d,"call");
+            const char *ended=json_string_value(json_object_get(call,"ended_timestamp"));
+            if(ended){discord_call_summary(&msgs[i],ended,1);store_touch();}
+            handled=1;break;
+        }
+        if(!handled&&content)store_update_message(id,content);
+    }
     store_unlock();
 }
 
@@ -1588,6 +1598,17 @@ static int run_connection(bool resuming)
                         json_t *ring=json_object_get(d,"ringing");int ringing=0;
                         if(json_is_array(ring)){size_t i;json_t *v;json_array_foreach(ring,i,v){const char *uid=json_string_value(v);if(uid&&!strcmp(uid,store_me_id()))ringing=1;}}
                         if(!strcmp(t,"CALL_DELETE")||json_is_array(ring))voice_incoming_update(cid,ringing);
+                        if(cid&&!strcmp(t,"CALL_DELETE")){
+                            const char *mid=json_string_value(json_object_get(d,"message_id"));
+                            store_lock();
+                            if(!strcmp(cid,store_open_channel())){
+                                int n=0;message *msgs=store_messages(&n);
+                                for(int i=n-1;i>=0;i--)if(msgs[i].type==3&&!msgs[i].call_ended&&(!mid||!strcmp(mid,msgs[i].id))){
+                                    discord_call_summary(&msgs[i],NULL,1);store_touch();break;
+                                }
+                            }
+                            store_unlock();
+                        }
                         json_t *states=json_object_get(d,"voice_states");if(json_is_array(states)){size_t i;json_t *v;json_array_foreach(states,i,v){voice_peer_update(json_string_value(json_object_get(v,"user_id")),json_string_value(json_object_get(v,"channel_id"))?:cid,json_is_true(json_object_get(v,"self_stream")),json_is_true(json_object_get(v,"self_video")));}}
                     } else if(t&&!strcmp(t,"VOICE_STATE_UPDATE")){
                         const char *uid=json_string_value(json_object_get(d,"user_id"));
