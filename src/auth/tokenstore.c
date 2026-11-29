@@ -116,6 +116,7 @@ bool tokenstore_unlocked(void){return unlocked;}
 static int legacy_read(const char *p,unsigned char *b,size_t cap){
     static const unsigned char legacy_key[16]={
         0x9e,0x3f,0xa1,0x77,0x42,0xdb,0x10,0x8c,0x55,0x2a,0xe4,0x63,0xbf,0x19,0x7d,0xc0};
+    b[0]=0;
     if(!exists(p))return 0;
     SceUID fd=sceIoOpen(p,SCE_O_RDONLY,0);if(fd<0)return -1;
     size_t pos=0;
