@@ -65,6 +65,9 @@ static int  s_memtoggle_r[4],s_notify_r[4];
 static bool s_channels_collapsed;
 static int  s_chtoggle_r[4],s_dm_profile_r[4],s_favorite_r[4];
 static int s_inbox_mode,s_inbox_scroll,s_inbox_filter;
+static store_notice s_preview;
+static unsigned long long s_preview_until;
+static void preview_pump(void);
 #define MAX_FAV 128
 static char s_fav_ids[MAX_FAV][24],s_fav_user[24];static int s_fav_n;
 static void favorites_toggle(const char *cid);
@@ -889,7 +892,7 @@ void browser_init(const char *token, const char *cacert_path)
     s_have_open=false;s_open_gid[0]=0;s_discover_open=false;
     snprintf(s_token,sizeof s_token,"%s",token);snprintf(s_cacert,sizeof s_cacert,"%s",cacert_path);store_unlock();
     s_compose_active=false;s_compose_reply[0]=0;
-    s_inbox_mode=0;notification_reset();s_fav_user[0]=0;s_fav_n=0;
+    s_inbox_mode=0;notification_reset();memset(&s_preview,0,sizeof s_preview);s_preview_until=0;s_fav_user[0]=0;s_fav_n=0;
     s_friend_edit=0;s_friends_open=false;s_friends_n=0;s_friend_query[0]=s_friend_add_name[0]=0;
     fp_uid[0]=0;memset(&fp,0,sizeof fp);s_cat_foldgen++;rail_n=rail_fn=0;
     s_restored = false;  // re-run the last-view restore for this login
@@ -1276,6 +1279,7 @@ static void set_toast(const char *msg)
 bool browser_wants_redraw(void)
 {
     char incoming[24];if(voice_incoming(incoming))return true;
+    if(s_preview_until&&now_ms()<s_preview_until)return true;
     if(s_gain_dirty||__atomic_load_n(&s_send_done,__ATOMIC_ACQUIRE))return true;
     if(s_inbox_mode||s_friends_open||s_discover_open||s_settings_open||s_compose_active||voice_active()||voice_mic_test_active()||s_call_panel)return true;
     store_lock();bool loading=store_msg_loading();store_unlock();if(loading)return true;
@@ -1983,6 +1987,10 @@ static void jump_to_message(const char *cid, const char *mid)
     snprintf(s_jump_to, sizeof(s_jump_to), "%s", mid);
     open_channel(&pc);
 }
+
+static void preview_pump(void){store_notice n;store_lock();int got=store_notice_take(&n);store_unlock();if(got){s_preview=n;s_preview_until=now_ms()+6000;}}
+static void draw_preview(void){if(!s_preview_until||now_ms()>=s_preview_until)return;int x=SCREEN_W-330,y=58;ui_rounded_rect(x,y,320,80,10,COL_ELEVATED);ui_rect(x+2,y+10,3,60,COL_BLURPLE);ui_text_bold_clip(x+14,y+9,FS_SMALL,COL_TEXT_BRIGHT,s_preview.author,270);pi_draw(PI_X,x+300,y+18,18,COL_TEXT_MUTED);ui_text_clip(x+14,y+34,FS_SMALL,COL_TEXT_MUTED,s_preview.preview,292);ui_text_clip(x+14,y+58,FS_TINY,COL_BLURPLE,TR("Tap to open message","Toque para abrir a mensagem"),292);}
+static void preview_open(void){char cid[24],mid[24];snprintf(cid,24,"%s",s_preview.cid);snprintf(mid,24,"%s",s_preview.mid);s_preview_until=0;channel copy;bool found=false;store_lock();int n=0;guild *gs=store_guilds(&n);for(int i=0;i<n&&!found;i++)for(int j=0;j<gs[i].channel_count;j++){channel *c=&gs[i].channels[j];if(!c->hidden&&!strcmp(c->id,cid)){copy=*c;found=true;s_guild=i;snprintf(s_cur_guild_id,24,"%s",gs[i].id);break;}}if(!found){channel *c=store_find_channel(cid);if(c&&!c->hidden&&(c->type==CH_DM||c->type==CH_GROUP_DM)){copy=*c;found=true;s_guild=-1;s_cur_guild_id[0]=0;}}store_unlock();if(found){s_pending_open=false;s_side_scroll=0;snprintf(s_jump_to,24,"%s",mid);open_channel(&copy);}}
 
 // Local per-account favorites and read-state inbox. Snapshot only visible
 // channel metadata; no extra REST traffic, no cache of private message text.
@@ -2881,6 +2889,7 @@ void browser_touch(int x, int y, int dy, bool tap)
     if (!tap && s_menu == 3) { s_emoji_scroll -= dy; return; }  // drag scrolls the grid
     if (s_menu) return;  // ignore other drags while the menu is up
 
+    if(tap&&s_preview_until&&now_ms()<s_preview_until&&x>=SCREEN_W-330&&y>=58&&y<138){if(x>=SCREEN_W-48&&y<88)s_preview_until=0;else preview_open();return;}
     if (tap) {
         int msg_right0 = SCREEN_W - (s_members_collapsed ? 0 : MEMBER_W);
         // Forum view: New Post button, or tap a post card to open that thread.
@@ -5841,5 +5850,6 @@ void browser_draw(void)
     draw_confirm();
     draw_lightbox();
     draw_toast();
+    if(!s_menu&&!s_prof_open&&!s_settings_open&&!s_compose_active&&!s_discover_open&&!s_search_open&&!s_friends_open&&!s_lightbox_open&&!s_confirm_open&&!s_forward_open&&!s_mention_open){preview_pump();draw_preview();}
     draw_inline_composer();  // on top: the live message box under the keyboard
 }
