@@ -4890,7 +4890,7 @@ static void settings_action(int id,int x,int tap){
     else if(id==SA_SENS){__atomic_store_n(&g_settings.mic_sensitivity,(g_settings.mic_sensitivity+25)%125,__ATOMIC_RELAXED);settings_save();}
     else if(id==SA_MIC_SOURCE){if(voice_active()||voice_mic_test_active()){set_toast(TR("Leave call or stop test first","Saia da chamada ou pare o teste primeiro"));return;}int old=g_settings.mic_source;g_settings.mic_source=old==1?2:1;if(settings_apply_mic_source()<0){g_settings.mic_source=old;set_toast(TR("Microphone route unavailable","Entrada de microfone indisponível"));}else settings_save();}
     else if(id>=SA_STATUS&&id<SA_STATUS+4){static const int code[]={1,2,3,0};static const char *st[]={"online","idle","dnd","invisible"};s_my_status=code[id-SA_STATUS];gateway_set_status(st[id-SA_STATUS]);}
-    else if(id>=SA_PREF&&id<SA_PREF+9){switch(id-SA_PREF){
+    else if(id>=SA_PREF&&id<SA_PREF+10){switch(id-SA_PREF){
         case 0:g_settings.theme^=1;theme_set(g_settings.theme);break;
         case 1:g_settings.accent=(g_settings.accent+1)%theme_accent_count();theme_set_accent(g_settings.accent);break;
         case 2:g_settings.font_size=(g_settings.font_size+1)%3;font_set(g_settings.font_size);break;
@@ -4900,6 +4900,7 @@ static void settings_action(int id,int x,int tap){
         case 6:g_settings.low_battery^=1;break;
         case 7:g_settings.language=(g_settings.language+1)%VD_LANG_COUNT;break;
         case 8:__atomic_store_n(&g_settings.mute_message_sounds,!__atomic_load_n(&g_settings.mute_message_sounds,__ATOMIC_RELAXED),__ATOMIC_RELAXED);break;
+        case 9:g_settings.perf_overlay^=1;break;
     }settings_save();}
 }
 static void setting_register(int id,int x,int y,int w,int h){
@@ -4995,11 +4996,11 @@ static void draw_settings(void){
         return;
     }
     if(s_settings_page==7){ui_text_wrapped(cx,92,FS_BODY,COL_TEXT,TR("Sign out of the current account?","Sair da conta atual?"),cw,FS_BODY+6);setting_button(SA_LOGOUT,cx,170,cw,56,TR("Log out","Sair da conta"),COL_RED,COL_WHITE);return;}
-    const char *names[]={TR("Theme","Tema"),TR("Accent","Cor de destaque"),TR("UI scale","Escala da interface"),TR("Density","Densidade"),TR("Clock","Relógio"),TR("Open To","Abrir em"),TR("Low Battery","Economia de bateria"),TR("Language","Idioma"),TR("Mute message sounds","Silenciar sons de mensagens")};
+    const char *names[]={TR("Theme","Tema"),TR("Accent","Cor de destaque"),TR("UI scale","Escala da interface"),TR("Density","Densidade"),TR("Clock","Relógio"),TR("Open To","Abrir em"),TR("Low Battery","Economia de bateria"),TR("Language","Idioma"),TR("Mute message sounds","Silenciar sons de mensagens"),TR("Performance monitor","Monitor de desempenho")};
     const char *fs[]={TR("Small","Pequena"),TR("Medium","Média"),TR("Large","Grande")};
-    const char *val[]={g_settings.theme?TR("Light","Claro"):TR("Dark","Escuro"),"",fs[g_settings.font_size%3],g_settings.density?TR("Compact","Compacto"):TR("Cozy","Confortável"),g_settings.clock_24h?TR("24-hour","24 horas"):TR("12-hour","12 horas"),g_settings.open_last?TR("Last channel","Último canal"):TR("Home","Início"),g_settings.low_battery?TR("On","Sim"):TR("Off","Não"),vd_lang_name(g_settings.language),g_settings.mute_message_sounds?TR("On","Sim"):TR("Off","Não")};
+    const char *val[]={g_settings.theme?TR("Light","Claro"):TR("Dark","Escuro"),"",fs[g_settings.font_size%3],g_settings.density?TR("Compact","Compacto"):TR("Cozy","Confortável"),g_settings.clock_24h?TR("24-hour","24 horas"):TR("12-hour","12 horas"),g_settings.open_last?TR("Last channel","Último canal"):TR("Home","Início"),g_settings.low_battery?TR("On","Sim"):TR("Off","Não"),vd_lang_name(g_settings.language),g_settings.mute_message_sounds?TR("On","Sim"):TR("Off","Não"),g_settings.perf_overlay?TR("On","Sim"):TR("Off","Não")};
     int y=84;
-    for(int i=0;i<9;i++){int cat=i<2?3:i<4?4:i==4||i==7?6:5;if(cat!=s_settings_page)continue;
+    for(int i=0;i<10;i++){int cat=i<2?3:i<4?4:i==4||i==7?6:5;if(cat!=s_settings_page)continue;
         setting_register(SA_PREF+i,cx,y,cw,78);ui_rounded_rect(cx,y,cw,78,10,COL_ELEVATED);
         ui_text_bold_clip(cx+16,y+10,FS_BODY,COL_TEXT_BRIGHT,names[i],cw-70);
         if(i==1)ui_rounded_rect(cx+16,y+42,74,24,6,COL_BLURPLE);else ui_text_clip(cx+16,y+43,FS_SMALL,COL_TEXT_MUTED,val[i],cw-60);
