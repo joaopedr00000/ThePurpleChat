@@ -110,7 +110,7 @@ ws_client *ws_open(const char *url, const char *cacert_path,
     if (!w) return NULL;
     w->fd = -1;
 
-    psa_crypto_init();
+    if (psa_crypto_init() != PSA_SUCCESS) { free(w); return NULL; }
     struct addrinfo hints, *res = NULL;
     memset(&hints, 0, sizeof(hints));
     hints.ai_family = AF_INET; hints.ai_socktype = SOCK_STREAM;
@@ -131,8 +131,9 @@ ws_client *ws_open(const char *url, const char *cacert_path,
     const char *pers = "cordless-ws";
     if (mbedtls_ctr_drbg_seed(&w->drbg, mbedtls_entropy_func, &w->ent,
                               (const unsigned char *)pers, strlen(pers)) != 0) goto fail;
-    mbedtls_ssl_config_defaults(&w->conf, MBEDTLS_SSL_IS_CLIENT,
-                                MBEDTLS_SSL_TRANSPORT_STREAM, MBEDTLS_SSL_PRESET_DEFAULT);
+    if (mbedtls_ssl_config_defaults(&w->conf, MBEDTLS_SSL_IS_CLIENT,
+                                MBEDTLS_SSL_TRANSPORT_STREAM, MBEDTLS_SSL_PRESET_DEFAULT) != 0) goto fail;
+    mbedtls_ssl_conf_min_tls_version(&w->conf, MBEDTLS_SSL_VERSION_TLS1_2);
     mbedtls_x509_crt *ca = ca_bundle_get();
     if (!ca) { console_logf("[tls] CA unavailable; refusing connection"); goto fail; }
     mbedtls_ssl_conf_ca_chain(&w->conf, ca, NULL);
@@ -149,9 +150,11 @@ ws_client *ws_open(const char *url, const char *cacert_path,
     while ((rc == MBEDTLS_ERR_SSL_WANT_READ || rc == MBEDTLS_ERR_SSL_WANT_WRITE) && sceKernelGetProcessTimeWide() < end);
     if (rc != 0) { console_logf("[ws] handshake %s rc=-0x%04x", host, -rc); goto fail; }
 
+    if (mbedtls_ssl_get_verify_result(&w->ssl) != 0) goto fail;
+
     // HTTP Upgrade.
     unsigned char keyraw[16];
-    for (int i = 0; i < 16; i += 8) sceKernelGetRandomNumber(keyraw + i, 8);
+    if (sceKernelGetRandomNumber(keyraw, sizeof keyraw) < 0) goto fail;
     char key_b64[32]; b64_encode(keyraw, 16, key_b64);
     char req[1024];
     int rl = snprintf(req, sizeof(req),
@@ -207,6 +210,7 @@ fail:
 // then write it. Returns 0 on success.
 static int send_frame(ws_client *w, int opcode, const unsigned char *payload, int len)
 {
+    if (len < 0 || (unsigned)len > WS_MAX_FRAME || (len && !payload)) return -1;
     unsigned char hdr[14]; int h = 0;
     hdr[h++] = (unsigned char)(0x80 | (opcode & 0x0F));  // FIN + opcode
     if (len < 126) hdr[h++] = (unsigned char)(0x80 | len);
@@ -218,7 +222,7 @@ static int send_frame(ws_client *w, int opcode, const unsigned char *payload, in
         for (int i = 7; i >= 0; i--) hdr[h++] = (unsigned char)((unsigned long long)len >> (i * 8) & 0xFF);
     }
     unsigned char mask[4];
-    sceKernelGetRandomNumber(mask, 4);
+    if (sceKernelGetRandomNumber(mask, sizeof mask) < 0) return -1;
     memcpy(hdr + h, mask, 4); h += 4;
 
     if (ssl_write_blocking(&w->ssl, hdr, h) != 0) return -1;
@@ -260,6 +264,7 @@ static int rx_reserve(ws_client *w, size_t extra)
 
 static int msg_append(ws_client *w, const unsigned char *p, size_t n)
 {
+    if (w->msg_len > WS_MAX_FRAME || n > WS_MAX_FRAME - w->msg_len) return -1;
     if (w->msg_len + n + 1 > w->msg_cap) {
         size_t nc = w->msg_cap ? w->msg_cap : 8192;
         while (nc < w->msg_len + n + 1) nc *= 2;
@@ -280,6 +285,7 @@ static int consume_frame(ws_client *w, int *done)
     unsigned char *b = w->rx;
     int fin = b[0] & 0x80, opcode = b[0] & 0x0F;
     int masked = b[1] & 0x80;  // server frames are not masked
+    if (masked || (b[0] & 0x70)) return -1;
     unsigned long long paylen = b[1] & 0x7F;
     size_t off = 2;
     if (paylen == 126) {
@@ -296,7 +302,7 @@ static int consume_frame(ws_client *w, int *done)
         return -1;
     }
     // control frames (close/ping/pong) are capped at 125 bytes by RFC 6455
-    if ((opcode == 0x8 || opcode == 0x9 || opcode == 0xA) && paylen > 125) return -1;
+    if ((opcode == 0x8 || opcode == 0x9 || opcode == 0xA) && (!fin || paylen > 125)) return -1;
     size_t mask_off = off;
     if (masked) off += 4;
     if (w->rx_len < off + paylen) return 0;  // frame incomplete
@@ -318,6 +324,7 @@ static int consume_frame(ws_client *w, int *done)
         send_frame(w, 0xA, pl, (int)paylen);
     } else if (opcode == 0xA) {  // pong: ignore
     } else if (opcode == 0x1 || opcode == 0x2 || opcode == 0x0) {
+        if ((opcode == 0 && !w->msg_started) || (opcode != 0 && w->msg_started)) return -1;
         if (opcode != 0x0) { w->msg_started = 1; w->msg_opcode = opcode; }  // start of text/binary
         if (msg_append(w, pl, paylen) != 0) return -1;  // OOM: fail, don't truncate
         if (fin) { *done = 1; w->msg_started = 0; }
