@@ -267,37 +267,40 @@ void voice_audio_set_muted(int muted) { __atomic_store_n(&s_muted, !!muted, __AT
 int voice_audio_muted(void) { return __atomic_load_n(&s_muted, __ATOMIC_RELAXED); }
 int voice_audio_mic_available(void){return s_run&&s_mic>=0&&s_enc&&s_tx_thread>=0;}
 
-static void tx_send(const uint8_t *payload, int len, uint16_t *seq, uint32_t *ts, uint32_t *ctr)
+static int tx_send(const uint8_t *payload, int len, uint16_t *seq, uint32_t *ts, uint32_t *ctr)
 {
     uint8_t hdr[12], pkt[1400];
 #if VOICE_DAVE_ENABLE
     // Fail closed: never send speech before a DAVE media key is ready.
     uint8_t wrapped[1400];
-    if (!s_dave_hooks || !s_dave_hooks->my_key || !s_dave_hooks->revision) return;
-    unsigned revision=s_dave_hooks->revision();if(!revision)return;
+    if (!s_dave_hooks || !s_dave_hooks->my_key || !s_dave_hooks->revision) return -1;
+    unsigned revision=s_dave_hooks->revision();if(!revision)return -1;
     uint8_t gen=(uint8_t)(s_tx_nonce>>24);
     if(!s_tx_key_ok||s_tx_key_gen!=(int)gen||s_tx_key_revision!=revision){s_tx_key_ok=s_dave_hooks->my_key(gen,s_tx_key);s_tx_key_gen=gen;s_tx_key_revision=revision;}
-    if(!s_tx_key_ok||s_tx_nonce==UINT32_MAX||s_dave_hooks->revision()!=revision)return;
+    if(!s_tx_key_ok||s_tx_nonce==UINT32_MAX||s_dave_hooks->revision()!=revision)return -1;
     int wl = dave_frame_encrypt(s_tx_key, s_tx_nonce, payload, (size_t)len, wrapped, sizeof wrapped);
-    if (wl <= 0) return;
+    if (wl <= 0) return -1;
     payload = wrapped; len = wl; s_tx_nonce++;
 #endif
     voice_rtp_build(hdr, *seq, *ts, s_ssrc);
     int pn = voice_packet_seal(s_mode_id, s_key, hdr, 12, *ctr, payload, (size_t)len, pkt, sizeof pkt);
-    if (pn > 0) send(s_udp,pkt,(size_t)pn,0);
-    *seq = (uint16_t)(*seq + 1); (*ctr)++;  // RTP time advances per capture frame, even if silent
+    if(pn<=0)return -1;
+    int sent=(int)send(s_udp,pkt,(size_t)pn,0);
+    // Never reuse an AEAD counter, including after a failed UDP send.
+    *seq=(uint16_t)(*seq+1);(*ctr)++;
+    return sent==pn?0:-2;
 }
 
 static int tx_worker(SceSize sz,void *p){
     (void)sz;(void)p;
     int16_t in16[VA_MIC_GRAIN],acc[VA_MIC_FRAME*3];int accn=0;
     uint8_t opus[1024];uint16_t seq=0;uint32_t ts=0,ctr=1;
-    int speaking=0,quiet=0,tail=0,prev_in=0,prev_hp=0,was_muted=1;
-    unsigned sent=0,errors=0,clips=0,captured=0;unsigned last_log=audio_ms();
+    int speaking=0,quiet=0,prev_in=0,prev_hp=0,was_muted=1;
+    unsigned sent=0,errors=0,clips=0,captured=0,send_fail=0,key_wait=0;unsigned last_log=audio_ms();
     while(s_run){
         if(s_mic<0||!s_enc){sceKernelDelayThread(20000);continue;}
         if(voice_audio_muted()){
-            if(!was_muted){if(speaking&&s_on_speaking)s_on_speaking(0);speaking=quiet=tail=accn=0;prev_in=prev_hp=0;opus_encoder_ctl(s_enc,OPUS_RESET_STATE);was_muted=1;}
+            if(!was_muted){if(speaking&&s_on_speaking)s_on_speaking(0);speaking=quiet=accn=0;prev_in=prev_hp=0;opus_encoder_ctl(s_enc,OPUS_RESET_STATE);was_muted=1;}
             __atomic_store_n(&s_local_until,0,__ATOMIC_RELEASE);ts+=768;sceKernelDelayThread(16000);continue;
         }
         was_muted=0;
@@ -311,18 +314,19 @@ static int tx_worker(SceSize sz,void *p){
         }
         while(accn>=VA_MIC_FRAME&&s_run){
             int64_t energy=0;for(int i=0;i<VA_MIC_FRAME;i++){int v=acc[i];energy+=(int64_t)v*v;}
-            int active=energy/VA_MIC_FRAME>90000;captured++;
-            if(active){activity_mark(&s_local_until);quiet=0;tail=5;if(!speaking){speaking=1;if(s_on_speaking)s_on_speaking(1);}}
-            else if(speaking&&++quiet>=12){speaking=0;if(s_on_speaking)s_on_speaking(0);}
-            if((speaking||tail>0)&&!voice_audio_muted()){
+            int active=energy/VA_MIC_FRAME>2500;captured++;
+            if(active){activity_mark(&s_local_until);quiet=0;if(!speaking){speaking=1;if(s_on_speaking)s_on_speaking(1);}}
+            else if(speaking&&++quiet>=25){speaking=0;if(s_on_speaking)s_on_speaking(0);}
+            // Do not discard quiet speech before the Opus encoder. Mute still
+            // prevents all capture transmission, and DAVE still fails closed.
+            if(!voice_audio_muted()){
                 int n=opus_encode(s_enc,acc,VA_MIC_FRAME,opus,sizeof opus);
-                if(n>0){uint16_t before=seq;tx_send(opus,n,&seq,&ts,&ctr);if(before!=seq)sent++;}else errors++;
-                if(!speaking&&tail>0)tail--;
+                if(n>0){int rc=tx_send(opus,n,&seq,&ts,&ctr);if(rc==0)sent++;else if(rc==-2)send_fail++;else key_wait++;}else errors++;
             }
             ts+=VA_FRAME_SAMPLES;
             memmove(acc,acc+VA_MIC_FRAME,(accn-VA_MIC_FRAME)*sizeof acc[0]);accn-=VA_MIC_FRAME;
         }
-        unsigned now=audio_ms();if(now-last_log>=5000){console_logf("[voice-tx] captured=%u sent=%u errors=%u clipped=%u",captured,sent,errors,clips);last_log=now;}
+        unsigned now=audio_ms();if(now-last_log>=5000){console_logf("[voice-tx] captured=%u sent=%u errors=%u clipped=%u udp_fail=%u media_not_ready=%u",captured,sent,errors,clips,send_fail,key_wait);last_log=now;}
     }
     __atomic_store_n(&s_local_until,0,__ATOMIC_RELEASE);if(speaking&&s_on_speaking)s_on_speaking(0);
     return 0;
@@ -381,8 +385,10 @@ int voice_audio_start(int udp_fd, unsigned ssrc, const unsigned char secret_key[
         opus_encoder_ctl(s_enc, OPUS_SET_PACKET_LOSS_PERC(10));
         opus_encoder_ctl(s_enc, OPUS_SET_SIGNAL(OPUS_SIGNAL_VOICE));
         opus_encoder_ctl(s_enc, OPUS_SET_COMPLEXITY(3));
+        opus_encoder_ctl(s_enc, OPUS_SET_DTX(1));
     } else console_logf("[voice] opus encoder create failed %d", eerr);
-    settings_apply_mic_source();
+    int route_rc=settings_apply_mic_source();
+    console_logf("[voice-tx] mic source=%d route_rc=%d",g_settings.mic_source,route_rc);
     s_mic = sceAudioInOpenPort(SCE_AUDIO_IN_PORT_TYPE_VOICE, VA_MIC_GRAIN, 16000,
                                SCE_AUDIO_IN_PARAM_FORMAT_S16_MONO);
     if (s_mic < 0) console_logf("[voice] mic open failed 0x%08x", (unsigned)s_mic);
