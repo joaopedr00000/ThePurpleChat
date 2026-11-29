@@ -29,7 +29,7 @@ set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -frtti -fexceptions -Wno-psabi")
 option(CORDLESS_AUTOEXIT "Exit after auto-running spikes (for Vita3K capture)" OFF)
 
 ## Keep chain-trust verification on but skip TLS hostname matching.
-option(CORDLESS_INSECURE_TLS "Disable TLS hostname matching (Vita3K only)" OFF)
+option(CORDLESS_INSECURE_TLS "Obsolete insecure TLS option (rejected)" OFF)
 
 ## Sources --------------------------------------------------------------------
 add_executable(${PROJECT_NAME}
@@ -108,7 +108,7 @@ if(CORDLESS_AUTOEXIT)
   target_compile_definitions(${PROJECT_NAME} PRIVATE CORDLESS_AUTOEXIT=1)
 endif()
 if(CORDLESS_INSECURE_TLS)
-  target_compile_definitions(${PROJECT_NAME} PRIVATE CORDLESS_INSECURE_TLS=1)
+  message(FATAL_ERROR "Disabling TLS hostname verification is not supported")
 endif()
 # Optional override for the Discord client_build_number.
 # Refresh with scripts/refresh_build_number.sh, then pass -DCLIENT_BUILD_NUMBER=NNN.
