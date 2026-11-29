@@ -32,8 +32,8 @@
 #define JOURNAL TX "/pending"
 #define FAILED ROOT "/update-failed.txt"
 #define MAIN "ux0:app/" APP_TITLEID
-#define API "https://api.github.com/repos/joaopedr00000/VitaDiscord/releases?per_page=20"
-#define BASE "https://github.com/joaopedr00000/VitaDiscord/releases/download/"
+#define API "https://api.github.com/repos/joaopedr00000/ThePurpleChat/releases?per_page=20"
+#define BASE "https://github.com/joaopedr00000/ThePurpleChat/releases/download/"
 #define LIMIT (24u*1024u*1024u)
 #define EXPANDED_LIMIT (64u*1024u*1024u)
 #define MAGIC 0x56445531u

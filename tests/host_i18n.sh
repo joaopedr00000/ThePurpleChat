@@ -11,13 +11,15 @@ cat > "$tmp/test.c" <<'EOF'
 
 int main(void){
     const int expanded[]={2,3,4,5,6,15,16,17,18};
-    const char *keys[]={"Incoming call","Personal vault (optional)","Password","Direct messages","UI scale","Options","Leave call","VitaDiscord - Unlock Password"};
+    const char *keys[]={"Incoming call","Personal vault (optional)","Password","Direct messages","UI scale","Options","Leave call","Discord - Unlock Password"};
+    assert(!strcmp(vd_translate(0,"Discord - Unlock Password","Discord - Senha de desbloqueio"),"Discord - Senha de desbloqueio"));
     assert(!strcmp(vd_translate(0,"Password","Senha"),"Senha"));
     assert(!strcmp(vd_translate(1,"Password","Senha"),"Password"));
     for(unsigned i=0;i<sizeof expanded/sizeof expanded[0];i++){
         for(unsigned k=0;k<sizeof keys/sizeof keys[0];k++){
             const char *s=vd_translate(expanded[i],keys[k],"PT");
             assert(s&&*s);
+            assert(!strstr(s,"VitaDiscord"));
             /* Some borrowed words (e.g. Password in Italian) are legitimate. */
         }
         assert(strcmp(vd_translate(expanded[i],"Incoming call","PT"),"Incoming call"));
