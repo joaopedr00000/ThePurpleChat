@@ -83,7 +83,7 @@ int sceIoMkdir(const char *p,int m){return mkdir(p,m);}
 int sceIoGetstat(const char *p,SceIoStat *st){return stat(p,st);}
 int sceKernelGetRandomNumber(void *p,size_t n){if(fail_rng){fail_rng=0;return -1;}return getrandom(p,n,0)==(ssize_t)n?0:-1;}
 void console_logf(const char *fmt,...){(void)fmt;}
-#define DIR "ux0:data/cordless/"
+#define DIR "ux0:data/discord/account/"
 static void legacy(const char *path,const char *plain){
     const unsigned char key[]={0x9e,0x3f,0xa1,0x77,0x42,0xdb,0x10,0x8c,0x55,0x2a,0xe4,0x63,0xbf,0x19,0x7d,0xc0};
     FILE *f=fopen(path,"wb");assert(f);for(size_t i=0;i<strlen(plain);i++)assert(fputc((unsigned char)plain[i]^key[i%16],f)!=EOF);assert(!fclose(f));
@@ -91,7 +91,7 @@ static void legacy(const char *path,const char *plain){
 int main(int argc,char **argv){
     assert(argc==2&&!chdir(argv[1]));char out[128];account_t a[ACCOUNTS_MAX];
     assert(!tokenstore_exists()&&!tokenstore_save("fake-token")&&!tokenstore_load(out,sizeof out));
-    assert(!mkdir("ux0:data",0700)&&!mkdir("ux0:data/cordless",0700));
+    assert(!mkdir("ux0:data",0700)&&!mkdir("ux0:data/discord",0700)&&!mkdir("ux0:data/discord/account",0700));
     legacy(DIR "session.bin","fake-legacy-token");
     legacy(DIR "accounts.bin","123\tExample\t\tfake-legacy-token\n");
     fail_rng=1;assert(!tokenstore_open("test password only",true));

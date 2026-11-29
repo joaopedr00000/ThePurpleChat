@@ -34,6 +34,7 @@ option(CORDLESS_INSECURE_TLS "Obsolete insecure TLS option (rejected)" OFF)
 ## Sources --------------------------------------------------------------------
 add_executable(${PROJECT_NAME}
   src/main.c
+  src/storage.c
   src/update/updater.c
   src/update/notice.c
   src/update/notice_format.c

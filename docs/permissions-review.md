@@ -6,6 +6,6 @@ Review targets:
 - Direct updater reads and replaces ux0:app/VDSC00001 files; restricted permissions may prohibit self-update.
 - Photo import mounts photo0: through SceAppUtilPhotoMount; camera uses the system camera dialog.
 - Clipboard, audio input routing, power/clock and system memory/CPU diagnostics use VitaSDK system stubs.
-- Credentials, notes, cache and settings use ux0:data/cordless. The app does not need arbitrary access to other applications' data for these features.
+- Credentials, notes, cache and settings use ux0:data/discord (account, cache, settings, logs, media, updates). The app does not need arbitrary access to other applications' data for these features.
 
 Do not remove UNSAFE from the normal package until a real Vita and PS TV confirm login, voice, camera/photo import, clipboard, audio route, monitoring, and file writes. Automatic updates additionally require a trusted signing key. No hardware permission probe is claimed yet.

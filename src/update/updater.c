@@ -27,8 +27,8 @@
 #include <psp2/kernel/processmgr.h>
 #include <psp2/kernel/threadmgr.h>
 
-#define ROOT "ux0:data/cordless"
-#define TX ROOT "/AutoUpdate"
+#define ROOT "ux0:data/discord/updates"
+#define TX ROOT "/transaction"
 #define JOURNAL TX "/pending"
 #define FAILED ROOT "/update-failed.txt"
 #define MAIN "ux0:app/" APP_TITLEID
@@ -86,12 +86,12 @@ static bool matches(const char *p,const Transaction *j,int i){
  unsigned char h[32];uint32_t n;return get_hash(p,h,&n)&&n==j->size[i]&&!memcmp(h,j->sha[i],32);
 }
 static bool write_new(const char *p,const void *data,size_t n){
- int fd=open(p,O_WRONLY|O_CREAT|O_EXCL,0600);if(fd<0)return false;
+ int fd=open(p,O_WRONLY|O_CREAT|O_EXCL,0666);if(fd<0)return false;
  FILE *f=fdopen(fd,"wb");if(!f){close(fd);unlink(p);return false;}
  bool ok=fwrite(data,1,n,f)==n;if(fclose(f))ok=false;if(!ok)unlink(p);return ok;
 }
 static bool copy_new(const char *src,const char *dst){
- FILE *in=fopen(src,"rb");if(!in)return false;int fd=open(dst,O_WRONLY|O_CREAT|O_EXCL,0600);
+ FILE *in=fopen(src,"rb");if(!in)return false;int fd=open(dst,O_WRONLY|O_CREAT|O_EXCL,0666);
  if(fd<0){fclose(in);return false;}FILE *out=fdopen(fd,"wb");if(!out){close(fd);fclose(in);unlink(dst);return false;}
  unsigned char buf[8192];size_t n,total=0;bool ok=true;
  while((n=fread(buf,1,sizeof buf,in))){if(n>LIMIT-total||fwrite(buf,1,n,out)!=n){ok=false;break;}total+=n;}

@@ -149,7 +149,7 @@ See [Go Live design](docs/go-live-360p.md). Targets are design goals, not workin
 
 A homebrew-enabled PS Vita, VitaShell (or a compatible installer), Wi-Fi and adequate storage are required. PS TV compatibility is not certified. Download a matching development VPK from [Actions](../../actions) or a published [Release](../../releases) if available; extract the CI archive, then install the VPK. Back up existing data first.
 
-Current main app title ID is `VDSC00001` and its data directory remains `ux0:data/cordless` for compatibility. It can replace an existing package with the same title ID and share legacy data. Do not assume coexistence or erase that folder. Logs are stored in `ux0:data/cordless/log.txt`; redact credentials and private content before reporting issues.
+Current title ID is `VDSC00001`. **Storage reset:** the first startup of this revision deletes `ux0:data/cordless` and creates `ux0:data/discord`; existing local sessions, settings, cache, notes and custom sounds in the old folder are not migrated. Back up before installing if needed. A marker prevents repeating the deletion on subsequent launches. An interrupted legacy update blocks cleanup until manually resolved. Logs: `ux0:data/discord/logs/log.txt`. See [storage layout](docs/STORAGE.md) and [pre-release checklist](docs/test-checklist.md).
 
 Build with VitaSDK:
 ```sh
@@ -193,7 +193,7 @@ O **ThePurpleChat (O Chat Roxo)** é um cliente homebrew experimental e independ
 
 ### Instalação e riscos
 
-Use uma compilação compatível em [Actions](../../actions) ou [Releases](../../releases), quando disponíveis. Extraia o VPK e instale pelo VitaShell. Faça backup de `ux0:data/cordless`; o title ID atual é `VDSC00001` e o pacote pode substituir uma instalação com o mesmo identificador. Os testes automatizados passaram na revisão indicada acima, mas isso não substitui testes físicos.
+Use uma compilação compatível em [Actions](../../actions) ou [Releases](../../releases), quando disponíveis. Extraia o VPK e instale pelo VitaShell. **Atenção:** no primeiro boot desta revisão, `ux0:data/cordless` será apagada sem migração. Faça backup se precisar dos dados antigos. A nova pasta é `ux0:data/discord`; o title ID permanece `VDSC00001`. Veja a [estrutura de arquivos](docs/STORAGE.md) e o [checklist de lançamento](docs/test-checklist.md). Os testes automatizados passaram na revisão indicada acima, mas isso não substitui testes físicos.
 
 O uso de contas pessoais em clientes não autorizados pode violar os termos do Discord e resultar em suspensão. Não existe garantia contra banimento; não use uma conta que não possa perder. Não compartilhe credenciais, tokens ou logs privados.
 

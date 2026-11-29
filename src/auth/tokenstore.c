@@ -15,7 +15,7 @@
  * 64-bit LE generation), ciphertext, 16-byte GCM tag.
  * Two alternating slots protect the previous verified state on interruption.
  * This format is not rollback-proof against someone who controls the card. */
-#define DIR "ux0:data/cordless"
+#define DIR "ux0:data/discord/account"
 #define LEGACY_SESSION DIR "/session.bin"
 #define LEGACY_ACCOUNTS DIR "/accounts.bin"
 #define ITERATIONS 600000u

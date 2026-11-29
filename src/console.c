@@ -10,15 +10,15 @@
 #include <psp2/io/stat.h>
 
 // Persistent log file on the memory card.
-#define LOG_PATH "ux0:data/cordless/log.txt"
+#define LOG_PATH "ux0:data/discord/logs/log.txt"
 
 static void logfile_open(void)
 {
     sceIoMkdir("ux0:data", 0777);
-    sceIoMkdir("ux0:data/cordless", 0777);
+    sceIoMkdir("ux0:data/discord/logs", 0777);
     // Keep the previous boot's log as log.prev.txt.
-    sceIoRemove("ux0:data/cordless/log.prev.txt");
-    sceIoRename(LOG_PATH, "ux0:data/cordless/log.prev.txt");
+    sceIoRemove("ux0:data/discord/logs/log.prev.txt");
+    sceIoRename(LOG_PATH, "ux0:data/discord/logs/log.prev.txt");
     SceUID fd = sceIoOpen(LOG_PATH, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666);
     if (fd >= 0) sceIoClose(fd);
 }

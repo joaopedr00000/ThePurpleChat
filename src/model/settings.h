@@ -4,7 +4,7 @@
 #include "model/i18n.h"
 #include <psp2/rtc.h>
 
-// App-local settings, saved to ux0:data/cordless/settings.bin.
+// App-local settings, saved to ux0:data/discord/settings/settings.bin.
 typedef struct {
     int  theme;        // 0 dark, 1 light
     int  accent;       // accent preset index

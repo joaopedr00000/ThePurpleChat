@@ -1,4 +1,4 @@
-# set-token.ps1 - write your Discord token to the Vita card for Cordless.
+# set-token.ps1 - write your Discord token to the Vita card for ThePurpleChat.
 # Validates the token, confirms the account, finds the card, writes token.txt.
 #
 # Usage:
@@ -74,20 +74,20 @@ if (-not $SkipCheck) {
     }
 }
 
-# --- 4. find the Vita card (a drive that already has data\cordless) ---------
-function Find-CordlessDrives {
+# --- 4. find the Vita card (a drive that already has data\discord\account) ---------
+function Find-ThePurpleChatDrives {
     Get-PSDrive -PSProvider FileSystem |
-        Where-Object { $_.Root -match '^[A-Za-z]:\\$' -and (Test-Path (Join-Path $_.Root 'data\cordless')) } |
+        Where-Object { $_.Root -match '^[A-Za-z]:\\$' -and (Test-Path (Join-Path $_.Root 'data\discord\account')) } |
         ForEach-Object { $_.Root.Substring(0, 2).ToUpper() }
 }
 
 if (-not $Drive) {
-    $cands = @(Find-CordlessDrives)
+    $cands = @(Find-ThePurpleChatDrives)
     if ($cands.Count -eq 1) {
         $Drive = $cands[0]
-        Write-Host ("Found your Cordless card at {0}" -f $Drive) -ForegroundColor Cyan
+        Write-Host ("Found your ThePurpleChat card at {0}" -f $Drive) -ForegroundColor Cyan
     } elseif ($cands.Count -gt 1) {
-        Write-Host ("More than one card has a Cordless folder: {0}" -f ($cands -join ', ')) -ForegroundColor Yellow
+        Write-Host ("More than one card has a ThePurpleChat folder: {0}" -f ($cands -join ', ')) -ForegroundColor Yellow
         $Drive = Read-Host 'Which drive is the Vita you want to write to? (e.g. D:)'
     } else {
         $Drive = Read-Host 'Enter your Vita card drive letter (e.g. D:)'
@@ -96,7 +96,7 @@ if (-not $Drive) {
 if ($Drive -notmatch '^[A-Za-z]:?$') { Write-Host "Not a drive letter: '$Drive'." -ForegroundColor Red; return }
 $Drive = $Drive.Substring(0, 1).ToUpper() + ':'
 
-$dir  = Join-Path $Drive 'data\cordless'
+$dir  = Join-Path $Drive 'data\discord\account'
 $path = Join-Path $dir  'token.txt'
 
 # --- 5. confirm the target, then write exact bytes (ASCII, no BOM/newline) --
@@ -109,4 +109,4 @@ if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Path $dir -Force | Ou
 
 $wrote = [System.IO.File]::ReadAllBytes($path).Length
 Write-Host ("Wrote {0} bytes to {1}" -f $wrote, $path) -ForegroundColor Green
-Write-Host "Eject the card, put it in the Vita, and launch Cordless." -ForegroundColor Green
+Write-Host "Eject the card, put it in the Vita, and launch ThePurpleChat." -ForegroundColor Green

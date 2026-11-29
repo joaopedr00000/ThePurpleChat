@@ -106,7 +106,7 @@ typedef struct {unsigned magic;int nc,nf,no;char cats[FOLD_CAP][24],opened[MAX_G
 static folder_prefs fp;
 static char fp_uid[24];
 static unsigned s_cat_foldgen;
-static void folder_path(char *p,size_t n){snprintf(p,n,"ux0:data/cordless/folders-%s.bin",fp_uid);}
+static void folder_path(char *p,size_t n){snprintf(p,n,"ux0:data/discord/account/folders/%s.bin",fp_uid);}
 static void folder_load(void){
     char uid[24];snprintf(uid,sizeof uid,"%s",store_me_id());
     if(!uid[0]||strspn(uid,"0123456789")!=strlen(uid)||!strcmp(uid,fp_uid))return;
@@ -770,7 +770,7 @@ static void mark_guild_read(void)
 }
 
 // last-open view; empty guild id = DM/home
-#define LASTVIEW_PATH "ux0:data/cordless/lastview.txt"
+#define LASTVIEW_PATH "ux0:data/discord/settings/lastview.txt"
 static void save_last_view(const char *gid, const char *cid)
 {
     if (!cid || !cid[0]) return;
@@ -1138,7 +1138,7 @@ static void attach_video(void){
     s_video_n=s_video_sel=s_video_scroll=s_video_scanned=0;
     snprintf(s_video_cid,sizeof s_video_cid,"%s",s_open_ch.id);
     imagecache_pause(true);
-    video_scan("ux0:video",0);video_scan("ux0:picture",0);
+    video_scan("ux0:video",0);video_scan("ux0:picture",0);video_scan("ux0:data/discord/media",0);
     video_mode_set(1);
 }
 void browser_video_modal_input(unsigned pressed,int tap_x,int tap_y,bool tap){
@@ -2217,7 +2217,7 @@ static void preview_open(void){char cid[24],mid[24];snprintf(cid,24,"%s",s_previ
 typedef struct {char id[24],name[80],server[96];int mentions;bool unread;} inbox_row;
 static inbox_row inbox_rows[512];static int inbox_n,inbox_sel;
 static unsigned long long inbox_refresh;
-static void favorites_path(char out[128]){snprintf(out,128,"ux0:data/cordless/favorites-%s.bin",s_fav_user);}
+static void favorites_path(char out[128]){snprintf(out,128,"ux0:data/discord/account/favorites/%s.bin",s_fav_user);}
 static void favorites_load(void){
     const char *uid=store_me_id();if(!uid||!*uid||strspn(uid,"0123456789")!=strlen(uid)||!strcmp(uid,s_fav_user))return;
     snprintf(s_fav_user,sizeof s_fav_user,"%s",uid);s_fav_n=0;char path[128];favorites_path(path);
@@ -5264,7 +5264,7 @@ refresh:
         if(uid[0]&&s_token[0]){
             if(!tokenstore_save_account(s_token,name,uid,avatar))
                 set_toast(TR("Current session could not be saved","Não foi possível salvar a sessão atual"));
-            else sceIoRemove("ux0:data/cordless/token.txt");
+            else sceIoRemove("ux0:data/discord/account/token.txt");
             imagecache_set_account(uid);
         }
     }
@@ -6099,8 +6099,8 @@ static void open_personal_note(void){
     if(!tokenstore_account_key(uid,"personal-notes",key)){
         set_toast(TR("Unlock vault to use local notes","Abra o cofre para usar notas locais"));return;
     }
-    snprintf(path,sizeof path,"ux0:data/cordless/notes-%s.vdp",uid);
-    snprintf(legacy,sizeof legacy,"ux0:data/cordless/notes-%s.txt",uid);
+    snprintf(path,sizeof path,"ux0:data/discord/account/notes/%s.vdp",uid);
+    snprintf(legacy,sizeof legacy,"ux0:data/discord/account/notes/%s.txt",uid);
     int rc=privatefile_read(path,key,sizeof note-1,&buf,&n);
     if(rc<0){set_toast(TR("Encrypted note unreadable","Nota criptografada ilegível"));goto done;}
     if(rc==1){memcpy(note,buf,n);mbedtls_platform_zeroize(buf,n+1);free(buf);buf=NULL;}
