@@ -71,6 +71,7 @@ void voice_peer_set_volume(const char *id,int gain){if(!id||!*id)return;if(gain<
 static voice_peer s_peers[128];
 static char s_incoming[24];
 static int s_outgoing_wait,s_outgoing_ringing_seen;
+int voice_outgoing_waiting(void){store_lock();int waiting=s_outgoing_wait;store_unlock();return waiting&&voice_active();}
 // Caller holds store_lock.
 static void ringback_stop_locked(void){s_outgoing_wait=0;s_outgoing_ringing_seen=0;sounds_ringback(0);}
 void voice_call_ring_update(const char *channel,int ringing,int ended){if(!channel)return;store_lock();if(s_outgoing_wait&&!strcmp(channel,s_chan)){if(ended||(!ringing&&s_outgoing_ringing_seen))ringback_stop_locked();else if(ringing)s_outgoing_ringing_seen=1;}store_unlock();}
