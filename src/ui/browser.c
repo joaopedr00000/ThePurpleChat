@@ -3424,6 +3424,21 @@ static void draw_rail(guild *gs, int gcount)
     draw_status_dot(RAIL_W / 2 + 12, uy + 12, s_my_status, COL_GUILDBAR);
 }
 
+/* Red desktop-style counter on the top-right of the profile picture.
+ * A '+' denotes a lower bound if READY did not include an exact total. */
+static void draw_unread_badge(int cx,int cy,int n,bool partial,unsigned bg){
+    if(n<=0)return;
+    char label[8];
+    if(n>=100)snprintf(label,sizeof label,"99+");
+    else snprintf(label,sizeof label,"%d%s",n,partial?"+":"");
+    int fs=FS_TINY;
+    int tw=ui_text_bold_w(fs,label),h=fs+5,w=tw+8;
+    if(w<h)w=h;
+    int x=cx-w/2,y=cy-h/2;
+    ui_rounded_rect(x-2,y-2,w+4,h+4,(h+4)/2,bg);
+    ui_rounded_rect(x,y,w,h,h/2,COL_RED);
+    ui_text_bold(cx-tw/2,y+2,fs,COL_WHITE,label);
+}
 static void draw_sidebar(guild *g, bool home)
 {
     if (s_channels_collapsed) return;  // channel drawer hidden; message pane fills it
@@ -3475,6 +3490,8 @@ static void draw_sidebar(guild *g, bool home)
                              "https://cdn.discordapp.com/avatars/%s/%s.png?size=64",
                              row->ch->recipient_id, row->ch->avatar);
                 draw_avatar(SIDE_X + 30, y + rowh / 2, 20, durl, row->ch->name, COL_BLURPLE);
+                bool partial=false;store_lock();int count=store_dm_badge(row->ch,&partial);store_unlock();
+                draw_unread_badge(SIDE_X+45,y+rowh/2-15,count,partial,sel?COL_SELECTED:COL_SIDEBAR);
                 if (sel) ui_rounded_rect(SIDE_X + 2, y + 7, 3, rowh - 14, 1, COL_BLURPLE);
                 if (unread) ui_text_bold_clip(SIDE_X + 59, text_y, FS_CHANNEL, col, row->ch->name, SIDE_W - 88);
                 else        ui_text_clip(SIDE_X + 59, text_y, FS_CHANNEL, col, row->ch->name, SIDE_W - 88);
@@ -3501,8 +3518,8 @@ static void draw_sidebar(guild *g, bool home)
                     ui_text_clip(SIDE_X + 36, text_y, FS_CHANNEL, ccol, row->ch->name, SIDE_W - 66);
                 }
             }
-            // red mention badge on the right
-            if (mentions > 0) {
+            // Server mentions stay on the right; private counters sit on avatars.
+            if (!home && mentions > 0) {
                 char mb[8]; snprintf(mb, sizeof(mb), "%d", mentions > 99 ? 99 : mentions);
                 int bw = ui_text_bold_w(FS_TINY, mb) + 12;
                 ui_rounded_rect(SIDE_X + SIDE_W - bw - 10, y + 2, bw, 16, 8, COL_RED);
@@ -4231,6 +4248,8 @@ static void draw_friends_panel(void)
                              r->id, r->avatar);
                 draw_avatar(x0 + 20, y + 12, 12, url, r->text, COL_BLURPLE);
                 draw_status_dot(x0 + 29, y + 21, offline ? 0 : st, COL_SIDEBAR);
+                bool partial=false;int count=store_friend_badge(r->id,&partial);
+                draw_unread_badge(x0+28,y+4,count,partial,COL_SIDEBAR);
                 ui_text_clip(x0 + 40, y + 4, FS_SMALL,
                              offline ? COL_TEXT_MUTED : COL_TEXT, r->text, MEMBER_W - 50);
             }
@@ -5720,9 +5739,10 @@ static void draw_friends(void)
             ui_rounded_rect(x,y,w,FRIEND_ROW_H-5,9,COL_ELEVATED);
             char url[256]="";
             if(f->avatar[0])snprintf(url,sizeof url,"https://cdn.discordapp.com/avatars/%s/%s.png?size=64",f->id,f->avatar);
-            store_lock();int st=store_member_status(f->id);store_unlock();
+            bool partial=false;store_lock();int st=store_member_status(f->id),count=store_friend_badge(f->id,&partial);store_unlock();
             draw_avatar(x+30,y+26,20,url,f->name,COL_BLURPLE);
             draw_status_dot(x+44,y+41,st,COL_ELEVATED);
+            draw_unread_badge(x+45,y+11,count,partial,COL_ELEVATED);
             int reserve=f->type==3?100:56;
             ui_text_bold_clip(x+58,y+3,FS_SMALL,COL_TEXT_BRIGHT,f->name,w-58-reserve-10);
             const char *status=f->type==3?TR("Incoming request","Pedido recebido"):f->type==4?TR("Request sent","Pedido enviado"):status_label(st);
