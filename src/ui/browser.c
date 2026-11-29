@@ -1590,7 +1590,7 @@ static void open_profile(const char *id, const char *name, const char *avatar)
     snprintf(s_prof_name, sizeof(s_prof_name), "%s", name ? name : "");
     snprintf(s_prof_avatar, sizeof(s_prof_avatar), "%s", avatar ? avatar : "");
     snprintf(s_prof_guild, sizeof(s_prof_guild), "%s", s_cur_guild_id);
-    s_prof_bio[0] = '\0'; s_prof_accent = 0;
+    s_prof_bio[0] = '\0'; s_prof_banner[0]=0; s_prof_accent = 0;
     s_prof_nroles = 0; s_prof_nmut = 0; s_prof_mod_arm = 0;
     s_prof_open = true; s_prof_loading = true;
     SceUID th = sceKernelCreateThread("cl_prof", prof_worker, 0x60, 0x100000, 0, SCE_KERNEL_CPU_MASK_USER_1, NULL);
@@ -2628,7 +2628,7 @@ void browser_touch(int x, int y, int dy, bool tap)
             }
             #undef MODHIT
             s_prof_mod_arm = 0;
-            s_prof_open = false;
+            if(x<32||x>=928||y<16||y>=528||(x>=880&&y<64)||(y>=490&&x>=840))s_prof_open=false;
         }
         return;
     }
@@ -4756,91 +4756,61 @@ static void draw_profile_popout(void)
     if (!s_prof_open) return;
     ui_rect(0, 0, SCREEN_W, SCREEN_H, RGBA8(0, 0, 0, 0xB0));  // dim
 
-    int cw = 620;
-    // Dynamic height: header (144) + bio + roles + mutuals + footer.
-    // Long bio is truncated with an ellipsis (no clipped rich-text primitive).
-    static char biobuf[260];
-    const int BIO_MAXH = 92;
-    int rawlen = (int)strlen(s_prof_bio), shown = rawlen;
-    for (;;) {
-        memcpy(biobuf, s_prof_bio, shown);
-        biobuf[shown] = '\0';
-        if (shown < rawlen) { biobuf[shown] = '\0'; strcat(biobuf, "\xE2\x80\xA6"); }
-        if (shown <= 8 || ui_richtext_height(FS_SMALL, biobuf, cw - 40, FS_SMALL+3) <= BIO_MAXH) break;
-        shown -= 8;
+    // Large landscape card: fixed header, two columns and a reserved footer.
+    const int cw=896,ch=512,cx=(SCREEN_W-cw)/2,cy=(SCREEN_H-ch)/2;
+    unsigned accent=s_prof_accent?s_prof_accent:COL_BLURPLE;
+    ui_rounded_rect(cx,cy,cw,ch,12,COL_SIDEBAR);
+    draw_profile_banner(cx,cy,cw,112,s_prof_id,s_prof_banner,accent);
+    int avx=cx+76,avy=cy+111;char url[160]="";
+    if(s_prof_avatar[0])snprintf(url,sizeof url,"https://cdn.discordapp.com/avatars/%s/%s.png?size=128",s_prof_id,s_prof_avatar);
+    vita2d_draw_fill_circle(avx,avy,57,COL_SIDEBAR);draw_avatar(avx,avy,51,url,s_prof_name,accent);
+    char activity[128]="",note[256]="";int status,blocked,is_self;
+    store_lock();status=store_member_status(s_prof_id);const char *act=store_member_activity(s_prof_id);if(act)snprintf(activity,sizeof activity,"%s",act);
+    const char *nt=store_get_note(s_prof_id);if(nt)snprintf(note,sizeof note,"%s",nt);
+    is_self=!strcmp(s_prof_id,store_me_id());blocked=store_is_blocked(s_prof_id);store_unlock();
+    draw_status_dot(avx+37,avy+37,status,COL_SIDEBAR);
+    ui_text_bold_clip(cx+146,cy+120,FS_TITLE,COL_TEXT_BRIGHT,s_prof_name,cw-180);
+    ui_text_clip(cx+146,cy+156,FS_SMALL,COL_TEXT_MUTED,activity[0]?activity:(status==1?TR("Online","Online"):status==2?TR("Idle","Ausente"):status==3?TR("Do not disturb","Não perturbe"):TR("Offline","Offline")),cw-180);
+    ui_rounded_rect(cx+cw-48,cy+8,40,40,8,COL_ELEVATED);pi_draw(PI_X,cx+cw-28,cy+28,25,COL_TEXT_BRIGHT);
+    const int lx=cx+22,rx=cx+466,lw=420,rw=408,top=cy+194;
+    ui_rect(cx+450,top,1,250,COL_DIVIDER);
+    s_prof_msg_btn[2]=s_prof_note_r[2]=s_prof_rolesedit_r[2]=0;
+    ui_text_bold(lx,top,FS_SMALL,COL_TEXT_BRIGHT,TR("ABOUT ME","SOBRE MIM"));
+    static char biobuf[260];int len=(int)strlen(s_prof_bio),shown=len;
+    for(;;){memcpy(biobuf,s_prof_bio,shown);biobuf[shown]=0;if(shown<len)strcat(biobuf,"\xE2\x80\xA6");if(shown<=0||ui_richtext_height(FS_SMALL,biobuf,lw,FS_SMALL+4)<=112)break;shown--;while(shown>0&&((unsigned char)s_prof_bio[shown]&0xc0)==0x80)shown--;}
+    if(len)ui_richtext_draw(lx,top+25,FS_SMALL,COL_TEXT,biobuf,lw,FS_SMALL+4);
+    else ui_text(lx,top+25,FS_SMALL,COL_TEXT_MUTED,s_prof_loading?TR("Loading profile...","Carregando perfil..."):TR("No bio.","Sem biografia."));
+    SceDateTime joined={0};unsigned long long sf=strtoull(s_prof_id,NULL,10);
+    if(sf&&settings_local_unix((long long)((sf>>22)+1420070400000ULL)/1000,&joined)){
+        char date[80];snprintf(date,sizeof date,TR("Discord member since: %02d/%02d/%04d","Membro desde: %02d/%02d/%04d"),joined.day,joined.month,joined.year);
+        ui_text_clip(lx,top+146,FS_SMALL,COL_TEXT_MUTED,date,lw);
     }
-    int bioH = s_prof_bio[0] ? ui_richtext_height(FS_SMALL, biobuf, cw - 40, FS_SMALL+3) : 22;
-    if (bioH > BIO_MAXH) bioH = BIO_MAXH;
-    int rolesH = s_prof_nroles ? 16 + prof_role_chips(0, 0, cw - 40, false) + 6 : 0;
-    int mutH   = s_prof_nmut ? 24 + ((s_prof_nmut+1)/2)*(FS_SMALL+4) : 0;
-    const char *act = store_member_activity(s_prof_id);
-    int headerH = 154 + (act && act[0] ? 16 : 0);  // matches the shared header
-    int is_self = store_me_id() && s_prof_id[0] && strcmp(s_prof_id, store_me_id()) == 0;
-    int noteH = is_self ? 0 : 46;  // personal note row
-    guild *ppg = s_prof_guild[0] ? store_find_guild(s_prof_guild) : NULL;
-    int canmanage = ppg && (ppg->my_perms & PERM_MANAGE_ROLES) && !is_self && s_prof_id[0];
-    int ch = headerH + bioH + 8 + rolesH + mutH + noteH + (canmanage ? 26 : 0)
-             + (is_self ? 0 : 42) + 64;
-    if (ch > 500) ch = 500;
-    int cx = (SCREEN_W - cw) / 2, cy = (SCREEN_H - ch) / 2;
-    unsigned accent = s_prof_accent ? s_prof_accent : COL_BLURPLE;
-    ui_rounded_rect(cx, cy, cw, ch, 12, COL_SIDEBAR);
-    int y = draw_profile_card_header(cx, cy, cw, s_prof_id, s_prof_name,
-                                     s_prof_avatar, s_prof_banner, accent, act);
-    // Send Message (open/create a DM) - prominent, not on your own profile.
-    s_prof_msg_btn[2] = 0;
-    if (!is_self && s_prof_id[0]) {
-        int bw = cw - 40, bx = cx + 20, by = y, bh = 26;
-        ui_rounded_rect(bx, by, bw, bh, 6, COL_BLURPLE);
-        ui_text_bold(bx + bw / 2 - ui_text_bold_w(FS_SMALL, TR("Send Message","Enviar mensagem")) / 2, by + 6,
-                     FS_SMALL, COL_WHITE, TR("Send Message","Enviar mensagem"));
-        s_prof_msg_btn[0] = bx; s_prof_msg_btn[1] = by; s_prof_msg_btn[2] = bw; s_prof_msg_btn[3] = bh;
-        y += bh + 8;
+    if(!is_self){
+        ui_text_bold(lx,top+178,FS_TINY,COL_TEXT_MUTED,TR("NOTE","NOTA"));
+        ui_rounded_rect(lx,top+197,lw,40,7,COL_ELEVATED);ui_text_clip(lx+12,top+209,FS_SMALL,note[0]?COL_TEXT:COL_TEXT_MUTED,note[0]?note:TR("Tap to add a note","Toque para adicionar nota"),lw-24);
+        s_prof_note_r[0]=lx;s_prof_note_r[1]=top+197;s_prof_note_r[2]=lw;s_prof_note_r[3]=40;
+        ui_rounded_rect(rx,top,rw,42,8,COL_BLURPLE);ui_text_bold_clip(rx+16,top+10,FS_BODY,COL_WHITE,TR("Send Message","Enviar mensagem"),rw-32);
+        s_prof_msg_btn[0]=rx;s_prof_msg_btn[1]=top;s_prof_msg_btn[2]=rw;s_prof_msg_btn[3]=42;
     }
-    SceDateTime joined={0};unsigned long long sf=strtoull(s_prof_id,NULL,10);if(sf&&settings_local_unix((long long)((sf>>22)+1420070400000ULL)/1000,&joined)){char date[80];snprintf(date,sizeof date,TR("Discord member since: %02d/%02d/%04d","Membro do Discord desde: %02d/%02d/%04d"),joined.day,joined.month,joined.year);ui_text_clip(cx+20,y,FS_SMALL,COL_TEXT_MUTED,date,cw-40);y+=FS_SMALL+8;}
-    if (s_prof_bio[0]) {
-        ui_richtext_draw(cx + 20, y, FS_SMALL, COL_TEXT, biobuf, cw - 40, FS_SMALL+3);
-        y += bioH + 8;
-    } else if (s_prof_loading) {
-        ui_text(cx + 20, y, FS_SMALL, COL_TEXT_MUTED, TR("Loading profile...","Carregando perfil...")); y += 24;
-    } else {
-        ui_text(cx + 20, y, FS_SMALL, COL_TEXT_MUTED, TR("No bio.","Sem biografia.")); y += 24;
+    int y=top+(is_self?0:52);
+    if(s_prof_nroles){
+        ui_text_bold(rx,y,FS_TINY,COL_TEXT_MUTED,TR("ROLES","CARGOS"));y+=20;
+        int max=s_prof_nroles<4?s_prof_nroles:4;
+        for(int i=0;i<max;i++){int xx=rx+(i%2)*204,yy=y+(i/2)*23;ui_rounded_rect(xx,yy,196,21,5,COL_ELEVATED);vita2d_draw_fill_circle(xx+9,yy+10,4,s_prof_role_colors[i]?s_prof_role_colors[i]:COL_TEXT_MUTED);ui_text_clip(xx+18,yy+2,FS_TINY,COL_TEXT,s_prof_roles[i],174);}
+        y+=((max+1)/2)*23;
+        if(s_prof_nroles>max){char more[32];snprintf(more,sizeof more,"+%d",s_prof_nroles-max);ui_text(rx,y,FS_TINY,COL_TEXT_MUTED,more);y+=16;}
     }
-    if (s_prof_nroles) {
-        ui_text_bold(cx + 20, y, FS_TINY, COL_TEXT_MUTED, TR("ROLES","CARGOS")); y += 16;
-        y += prof_role_chips(cx + 20, y, cw - 40, true) + 6;
+    guild *ppg=s_prof_guild[0]?store_find_guild(s_prof_guild):NULL;
+    if(ppg&&(ppg->my_perms&PERM_MANAGE_ROLES)&&!is_self){ui_rounded_rect(rx,y,rw,25,6,COL_ELEVATED);ui_text_clip(rx+10,y+4,FS_TINY,COL_TEXT_BRIGHT,TR("Manage Roles","Gerenciar cargos"),rw-20);s_prof_rolesedit_r[0]=rx;s_prof_rolesedit_r[1]=y;s_prof_rolesedit_r[2]=rw;s_prof_rolesedit_r[3]=25;y+=30;}
+    if(s_prof_nmut&&y<top+220){char h[64];snprintf(h,sizeof h,TR("Mutual servers: %d","Servidores em comum: %d"),s_prof_nmut);ui_text_bold(rx,y,FS_SMALL,COL_TEXT_BRIGHT,h);y+=23;
+        for(int i=0;i<s_prof_nmut;i++){int yy=y+(i/2)*20;if(yy+20>top+252)break;ui_text_clip(rx+(i%2)*204,yy,FS_TINY,COL_TEXT,s_prof_mutuals[i],196);}
     }
-    // Manage Roles button - only with the Manage Roles permission.
-    s_prof_rolesedit_r[2] = 0;
-    if (canmanage) {
-        int bw = 108, bx = cx + 20, by = y, bh = 20;
-        ui_rounded_rect(bx, by, bw, bh, 6, COL_ELEVATED);
-        ui_text(bx + 8, by + 3, FS_TINY, COL_TEXT_BRIGHT, TR("Manage Roles","Gerenciar cargos"));
-        s_prof_rolesedit_r[0] = bx; s_prof_rolesedit_r[1] = by;
-        s_prof_rolesedit_r[2] = bw; s_prof_rolesedit_r[3] = bh;
-        y += bh + 6;
-    }
-    if (s_prof_nmut) {
-        char mh[40];
-        snprintf(mh, sizeof(mh), TR("%d MUTUAL SERVER%s","%d SERVIDOR%s EM COMUM"), s_prof_nmut, s_prof_nmut > 1 ? "S" : "");
-        ui_text_bold(cx + 20, y, FS_TINY, COL_TEXT_MUTED, mh); y += 16;
-        int top=y;for(int i=0;i<s_prof_nmut;i++){int yy=top+(i/2)*(FS_SMALL+4);if(yy+FS_SMALL>cy+ch-90)break;ui_text_clip(cx+20+(i%2)*(cw-40)/2,yy,FS_SMALL,COL_TEXT,s_prof_mutuals[i],(cw-48)/2);y=yy+FS_SMALL+4;}
-    }
-    // Personal note (tap to edit), not on your own profile.
-    s_prof_note_r[2] = 0;
-    if (!is_self && s_prof_id[0]) {
-        const char *nt = store_get_note(s_prof_id);
-        ui_text_bold(cx + 20, y, FS_TINY, COL_TEXT_MUTED, TR("NOTE","NOTA")); y += 15;
-        ui_rounded_rect(cx + 20, y, cw - 40, 22, 6, COL_ELEVATED);
-        ui_text_clip(cx + 28, y + 4, FS_TINY, nt ? COL_TEXT : COL_TEXT_MUTED,
-                     nt ? nt : TR("Tap to add a note","Toque para adicionar nota"), cw - 56);
-        s_prof_note_r[0]=cx+20; s_prof_note_r[1]=y; s_prof_note_r[2]=cw-40; s_prof_note_r[3]=22;
-    }
+    ui_rect(cx+20,cy+ch-46,cw-40,1,COL_DIVIDER);
     // Block / Unblock button (bottom-left), unless this is us.
     s_prof_block_btn[2] = 0;
     if (s_prof_id[0] && !(store_me_id() && strcmp(s_prof_id, store_me_id()) == 0)) {
         bool blocked = store_is_blocked(s_prof_id);
-        int bx = cx + 20, by = cy + ch - 30, bw = 92, bh = 22;
+        int bx = cx + 20, by = cy + ch - 38, bw = 130, bh = 30;
         ui_rounded_rect(bx, by, bw, bh, 6, blocked ? COL_ELEVATED : COL_RED);
         ui_text_bold(bx + 12, by + 4, FS_TINY, COL_WHITE, blocked ? TR("Unblock","Desbloquear") : TR("Block","Bloquear"));
         s_prof_block_btn[0]=bx; s_prof_block_btn[1]=by; s_prof_block_btn[2]=bw; s_prof_block_btn[3]=bh;
@@ -4857,10 +4827,10 @@ static void draw_profile_popout(void)
             { s_prof_ban_btn,     s_prof_mod_arm == 2 ? TR("Ban?","Banir?")  : TR("Ban","Banir"),     PERM_BAN,      2 },
             { s_prof_timeout_btn, s_prof_mod_arm == 3 ? "5m?"   : TR("Timeout","Suspender"), PERM_MODERATE, 3 },
         };
-        int mx = cx + 120, my = cy + ch - 30, mh = 22;
+        int mx = cx + 160, my = cy + ch - 38, mh = 30;
         for (int i = 0; i < 3; i++) {
             if (!(pm & mb[i].need)) continue;
-            int mw = 52;
+            int mw = 96;
             ui_rounded_rect(mx, my, mw, mh, 6, s_prof_mod_arm == mb[i].act ? COL_RED : COL_ELEVATED);
             int lx = mx + (mw - (int)strlen(mb[i].l) * 6) / 2; if (lx < mx + 4) lx = mx + 4;
             ui_text(lx, my + 4, FS_TINY, COL_WHITE, mb[i].l);
