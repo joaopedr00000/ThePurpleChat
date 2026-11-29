@@ -24,6 +24,12 @@ Voice (sound) channels are still in progress and untested. The code is there but
 stays off behind `VOICE_JOIN_ENABLE`, since non-stage voice now needs Discord's
 DAVE end-to-end encryption, and none of it has been exercised on hardware yet.
 
+## Beta 5 changes
+
+- QR remains the default sign-in method. Triangle or the web sign-in button opens the official Discord login URL through the Vita system browser. Square opens the existing advanced token dialog.
+- Browser compatibility with Discord login, human CAPTCHA and MFA is unverified; the browser session is separate and does not authenticate the native app. No password, OTP or browser session credentials are collected or imported. A full native sign-in integration is not implemented.
+- No external CAPTCHA solver or security bypass. Test the official page on hardware before attempting any further integration.
+
 ## Beta 4 changes
 
 - QR exchange failures now display HTTP status and Discord numeric API error code where available; CAPTCHA requirements are reported explicitly, not bypassed.

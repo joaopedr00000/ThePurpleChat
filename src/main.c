@@ -52,6 +52,7 @@ static bool         g_login_active;
 static app_state    g_state;
 static char         g_msg[160];  // transient status line
 static bool         g_app_started;  // gateway + browser initialised
+static int          s_web_login_btn[4];
 static int          s_qrtoken_btn[4];  // "Log in with token" button hit rect
 static account_t    s_qr_accts[ACCOUNTS_MAX];  // saved accounts on the login screen
 static int          s_qr_nacct;
@@ -83,6 +84,7 @@ static SceUID g_validate_thread = -1;
 static int g_validate_result, g_validate_done;
 static bool g_validate_cancel;
 static bool g_manual_pending;
+static bool g_web_pending;
 static unsigned long long g_validate_next, g_gateway_started;
 static unsigned long long clock_ms(void) { return sceKernelGetProcessTimeWide()/1000ull; }
 static int validation_worker(SceSize args, void *arg) {
@@ -192,6 +194,26 @@ static void do_manual_token(void)
     if (g_state == ST_QR) begin_qr_login();  // cancelled: bring the QR back
 }
 
+// Open only the official login origin. No credential capture, cookie import,
+// or claim that a browser session authenticates the native app.
+static void open_official_login(void)
+{
+    if (g_login_active) {
+        g_web_pending = true;
+        g_login.cancel_requested = true;
+        return;
+    }
+    g_login.have_qr = false;
+    static const char url[] = "https://discord.com/login";
+    SceAppUtilWebBrowserParam param = {0};
+    param.str = url;
+    param.strlen = strlen(url);
+    snprintf(g_msg, sizeof g_msg, "Web login is separate. X: new QR.");
+    int r = sceAppUtilLaunchWebBrowser(&param);
+    console_logf("[auth] official web login launch result=0x%08x", (unsigned)r);
+    if (r < 0) snprintf(g_msg, sizeof g_msg, "Browser launch failed. X: retry QR.");
+}
+
 // Log straight into a saved account (accounts.bin) by its stored token.
 static void pick_saved_account(int i)
 {
@@ -264,50 +286,52 @@ static void draw_qr(void)
                 g_msg[0] ? g_msg : "Preparing QR code...");
     }
 
-    ui_text_bold(470, 96, FS_TITLE, COL_TEXT_BRIGHT, "Log in to VitaDiscord");
+    ui_text_bold(470, 45, FS_TITLE, COL_TEXT_BRIGHT, "Log in to VitaDiscord");
 
     // Saved accounts (accounts.bin): tap one to log in; shown instead of the scan steps.
     s_qr_nacct = accounts_load(s_qr_accts, ACCOUNTS_MAX);
     int by;
     if (s_qr_nacct > 0) {
-        ui_text(470, 138, FS_SMALL, COL_TEXT_MUTED, "Tap an account:");
-        for (int i = 0; i < s_qr_nacct; i++) {
-            int ry = 160 + i * 32;
+        ui_text(470, 94, FS_SMALL, COL_TEXT_MUTED, "Saved accounts:");
+        memset(s_qracct_hit, 0, sizeof s_qracct_hit);
+        for (int i = 0; i < s_qr_nacct && i < 5; i++) {
+            int ry = 116 + i * 30;
             ui_rounded_rect(470, ry, 300, 28, 6, COL_ELEVATED);
             const char *nm = s_qr_accts[i].name[0] ? s_qr_accts[i].name : s_qr_accts[i].id;
             ui_text(484, ry + 6, FS_BODY, COL_TEXT_BRIGHT, nm);
             s_qracct_hit[i][0] = 470; s_qracct_hit[i][1] = ry;
             s_qracct_hit[i][2] = 300; s_qracct_hit[i][3] = 28;
         }
-        by = 160 + s_qr_nacct * 32 + 16;
-        if (by > 450) by = 450;
+        by = 280;
     } else {
-        ui_text(470, 150, FS_BODY, COL_TEXT, "1.  Open Discord on your phone");
-        ui_text(470, 180, FS_BODY, COL_TEXT, "2.  Settings -> Scan QR Code");
-        ui_text(470, 210, FS_BODY, COL_TEXT, "3.  Point it at this code");
-        by = 262;
+        ui_text(470, 106, FS_BODY, COL_TEXT, "QR Code (default)");
+        ui_text(470, 142, FS_BODY, COL_TEXT, "1. Open Discord on your phone");
+        ui_text(470, 172, FS_BODY, COL_TEXT, "2. Settings -> Scan QR Code");
+        ui_text(470, 202, FS_BODY, COL_TEXT, "3. Scan and approve");
+        by = 250;
     }
 
-    // "Log in with token" / "Add another account" button.
-    {
-        int bw = 300, bh = 34;
-        ui_rounded_rect(470, by, bw, bh, 8, COL_BLURPLE);
-        const char *bl = s_qr_nacct > 0 ? "Add another account (token)" : "Log in with token";
-        int lw = ui_text_bold_w(FS_BODY, bl);
-        ui_text_bold(470 + bw / 2 - lw / 2, by + 9, FS_BODY, COL_TEXT_BRIGHT, bl);
-        s_qrtoken_btn[0] = 470; s_qrtoken_btn[1] = by;
-        s_qrtoken_btn[2] = bw; s_qrtoken_btn[3] = bh;
-    }
-
-    ui_text(470, by + 46, FS_SMALL, COL_BLURPLE, g_login.cancel_requested && g_login_active ? "Stopping login..." : ra_status(g_login.state));
-    if (!g_login_active) ui_text(470, by + 88, FS_SMALL, COL_TEXT_MUTED, "X: retry QR | Triangle: manual login");
+    // Official account sign-in takes place in the system browser.
+    int bw = 440, bh = 38;
+    ui_rounded_rect(470, by, bw, bh, 9, COL_BLURPLE);
+    const char *web = "Email / password (web, experimental)";
+    ui_text_bold(470 + (bw-ui_text_bold_w(FS_BODY,web))/2, by+10, FS_BODY, COL_WHITE, web);
+    s_web_login_btn[0]=470; s_web_login_btn[1]=by; s_web_login_btn[2]=bw; s_web_login_btn[3]=bh;
+    ui_text(470, by+45, FS_SMALL, COL_TEXT_MUTED, "Official site: CAPTCHA and 2FA if supported.");
+    ui_text(470, by+64, FS_SMALL, COL_TEXT_MUTED, "Web session does not sign in to VitaDiscord.");
+    ui_rounded_rect(470, by+86, bw, 32, 8, COL_ELEVATED);
+    ui_text(484, by+94, FS_SMALL, COL_TEXT, "Advanced: existing token");
+    s_qrtoken_btn[0]=470; s_qrtoken_btn[1]=by+86; s_qrtoken_btn[2]=bw; s_qrtoken_btn[3]=32;
+    ui_text_clip(470, by+127, FS_SMALL, COL_BLURPLE,
+        g_login.cancel_requested && g_login_active ? "Stopping login..." : ra_status(g_login.state), 440);
+    ui_text(470, by+147, FS_SMALL, COL_TEXT_MUTED, "X: QR | Triangle: web | Square: token");
     if (g_login.error[0]) {
         // Reserve the bottom of the screen for the error, even with saved accounts.
         ui_rect(16, SCREEN_H - 48, SCREEN_W - 32, 36, COL_ELEVATED);
         ui_text_clip(26, SCREEN_H - 38, FS_SMALL, COL_RED, g_login.error, SCREEN_W - 52);
     }
-    if (g_login.user_display[0])
-        ui_text(470, by + 66, FS_SMALL, COL_TEXT_MUTED, g_login.user_display);
+    if (g_login.user_display[0] && !g_login.error[0])
+        ui_text_clip(20, 470, FS_SMALL, COL_TEXT_MUTED, "Account recognized", 430);
 }
 
 
@@ -321,6 +345,7 @@ static void pump_qr_login(void)
         if (st == RA_DONE) snprintf(tok, sizeof(tok), "%s", g_login.token);
         remoteauth_join(&g_login);
         g_login_active = false;
+        if (g_web_pending) { g_web_pending = false; open_official_login(); return; }
         if (g_manual_pending) { g_manual_pending = false; do_manual_token(); return; }
         if (st == RA_DONE) {
             snprintf(g_token, sizeof(g_token), "%s", tok);
@@ -417,7 +442,8 @@ int main(void)
         switch (g_state) {
             case ST_QR: {
                 // Add an account / log in via token: Triangle or tap the button.
-                if (pressed & SCE_CTRL_TRIANGLE) { do_manual_token(); break; }
+                if (pressed & SCE_CTRL_TRIANGLE) { open_official_login(); break; }
+                if (pressed & SCE_CTRL_SQUARE) { do_manual_token(); break; }
                 if ((pressed & SCE_CTRL_CROSS) && !g_login_active) { begin_qr_login(); break; }
                 if ((pressed & SCE_CTRL_CIRCLE) && g_login_active) g_login.cancel_requested = true;
                 SceTouchData td;
@@ -434,7 +460,12 @@ int main(void)
                             break;
                         }
                     }
-                    // Tap the "log in with token" button.
+                    if (g_state == ST_QR && s_web_login_btn[2] &&
+                        qx >= s_web_login_btn[0] && qx < s_web_login_btn[0]+s_web_login_btn[2] &&
+                        qy >= s_web_login_btn[1] && qy < s_web_login_btn[1]+s_web_login_btn[3]) {
+                        open_official_login();
+                    }
+                    // Tap the advanced token button.
                     if (g_state == ST_QR && s_qrtoken_btn[2] &&
                         qx >= s_qrtoken_btn[0] && qx < s_qrtoken_btn[0] + s_qrtoken_btn[2] &&
                         qy >= s_qrtoken_btn[1] && qy < s_qrtoken_btn[1] + s_qrtoken_btn[3]) {
