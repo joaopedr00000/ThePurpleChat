@@ -15,6 +15,10 @@ jobs:
         variant: [standard, voice-experimental]
     steps:
       - uses: actions/checkout@v4
+      - name: Prepare notification audio
+        run: |
+          command -v ffmpeg >/dev/null || (sudo apt-get update -qq && sudo apt-get install -y ffmpeg)
+          python3 scripts/prepare_sounds.py
       - name: Build with official VitaSDK image
         env:
           VARIANT: ${{ matrix.variant }}

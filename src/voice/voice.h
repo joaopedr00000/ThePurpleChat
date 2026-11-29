@@ -6,6 +6,7 @@ void voice_peer_update(const char *id,const char *channel,int streaming,int vide
 int voice_peers(const char *channel,voice_peer *out,int max);
 int voice_peer_speaking(const char *id);
 void voice_incoming_update(const char *channel,int ringing);
+void voice_call_ring_update(const char *channel,int ringing,int ended);
 int voice_incoming(char *channel);
 int voice_accept(const char *channel,const char *token,const char *ca);
 

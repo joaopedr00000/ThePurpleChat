@@ -12,8 +12,8 @@
 // PCM signed little-endian mono, 48 kHz, padded to a 20 ms grain.
 // One low-priority worker owns the port; never block gateway/render/voice threads.
 #define GRAIN 960
-static const char *names[SOUND_COUNT]={"mute","unmute","message","join","leave","ring"};
-static unsigned pending,ringing,ready;
+static const char *names[SOUND_COUNT]={"mute","unmute","message","join","leave","ring","ringback"};
+static unsigned pending,ringing,ringback,ready;
 static unsigned last_message;
 static int sound_worker(SceSize args,void *arg){
     (void)args;(void)arg;
@@ -27,13 +27,14 @@ static int sound_worker(SceSize args,void *arg){
             mask&=~(1u<<SOUND_MESSAGE);
             if(event==SOUND_MESSAGE){if(fd>=0)sceIoClose(fd);fd=-1;event=-1;}
         }
-        if(event==SOUND_RING&&(!__atomic_load_n(&ringing,__ATOMIC_ACQUIRE)||mask)){
+        if((event==SOUND_RING&&(!__atomic_load_n(&ringing,__ATOMIC_ACQUIRE)||mask))||(event==SOUND_RINGBACK&&(!__atomic_load_n(&ringback,__ATOMIC_ACQUIRE)||mask))){
             if(fd>=0)sceIoClose(fd);fd=-1;event=-1;
         }
         if(fd<0){
             event=-1;
             for(int i=SOUND_LEAVE;i>=0;i--)if(mask&(1u<<i)){event=i;mask&=~(1u<<i);break;}
             if(event<0&&__atomic_load_n(&ringing,__ATOMIC_ACQUIRE)&&!(missing&(1u<<SOUND_RING)))event=SOUND_RING;
+            if(event<0&&__atomic_load_n(&ringback,__ATOMIC_ACQUIRE)&&!(missing&(1u<<SOUND_RINGBACK)))event=SOUND_RINGBACK;
             if(event<0){if(port>=0){sceAudioOutOutput(port,NULL);sceAudioOutReleasePort(port);port=-1;}sceKernelDelayThread(20000);continue;}
             char path[128];snprintf(path,sizeof path,"app0:data/sounds/%s.pcm",names[event]);
             fd=sceIoOpen(path,SCE_O_RDONLY,0);
@@ -78,3 +79,5 @@ void sounds_play(sound_event event){
     __atomic_fetch_or(&pending,1u<<event,__ATOMIC_RELEASE);
 }
 void sounds_ring(int active){__atomic_store_n(&ringing,!!active,__ATOMIC_RELEASE);}
+
+void sounds_ringback(int active){__atomic_store_n(&ringback,!!active,__ATOMIC_RELEASE);}

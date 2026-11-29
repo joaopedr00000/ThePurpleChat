@@ -155,7 +155,7 @@ target_link_libraries(${PROJECT_NAME}
 ## VPK assembly ---------------------------------------------------------------
 # Optional user-provided sound pack; files are PCM s16le mono 48kHz.
 set(SOUND_VPK_FILES)
-foreach(SOUND mute unmute message join leave ring)
+foreach(SOUND mute unmute message join leave ring ringback)
   if(EXISTS "${CMAKE_SOURCE_DIR}/assets/sounds/${SOUND}.pcm")
     list(APPEND SOUND_VPK_FILES FILE "assets/sounds/${SOUND}.pcm" "data/sounds/${SOUND}.pcm")
   endif()

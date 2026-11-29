@@ -64,17 +64,22 @@ static int           s_local_port;
 static SceUID s_thread = -1;
 static voice_peer s_peers[128];
 static char s_incoming[24];
+static int s_outgoing_wait,s_outgoing_ringing_seen;
+// Caller holds store_lock.
+static void ringback_stop_locked(void){s_outgoing_wait=0;s_outgoing_ringing_seen=0;sounds_ringback(0);}
+void voice_call_ring_update(const char *channel,int ringing,int ended){if(!channel)return;store_lock();if(s_outgoing_wait&&!strcmp(channel,s_chan)){if(ended||(!ringing&&s_outgoing_ringing_seen))ringback_stop_locked();else if(ringing)s_outgoing_ringing_seen=1;}store_unlock();}
 void voice_incoming_update(const char *channel,int ringing){
     if(!channel)return;
     store_lock();
     if(ringing)snprintf(s_incoming,sizeof s_incoming,"%s",channel);
     else if(!strcmp(s_incoming,channel))s_incoming[0]=0;
-    sounds_ring(s_incoming[0]&&!s_active);
+    sounds_ring(s_incoming[0]&&!(s_active&&s_run));
     store_unlock();
 }
 int voice_incoming(char *channel){store_lock();snprintf(channel,24,"%s",s_incoming);store_unlock();return channel[0]!=0;}
 void voice_peer_update(const char *id,const char *channel,int streaming,int video){
     if(!id||!id[0])return;store_lock();int slot=-1;
+    if(s_outgoing_wait&&channel&&!strcmp(channel,s_chan)&&strcmp(id,store_me_id()))ringback_stop_locked();
     for(int i=0;i<128;i++){if(!strcmp(s_peers[i].id,id)){slot=i;break;}if(slot<0&&!s_peers[i].id[0])slot=i;}
     if(slot>=0){voice_peer *p=&s_peers[slot];if(!channel||!channel[0])memset(p,0,sizeof *p);else{snprintf(p->id,sizeof p->id,"%s",id);snprintf(p->channel,sizeof p->channel,"%s",channel);p->streaming=streaming;p->video=video;}}store_unlock();
 }
@@ -421,7 +426,7 @@ static int worker(SceSize argsz, void *argp)
     }
     if (!s_run) goto done;
     console_logf("[voice] state and server received");
-    if(s_ring_private){int r=discord_ring_call(s_chan,s_token,s_cacert);console_logf("[voice] private ring HTTP=%d",r);s_ring_private=0;}
+    if(s_ring_private){int r=discord_ring_call(s_chan,s_token,s_cacert);console_logf("[voice] private ring HTTP=%d",r);s_ring_private=0;store_lock();if(r>=200&&r<300&&s_outgoing_wait&&s_run)sounds_ringback(1);else ringback_stop_locked();store_unlock();}
 
     // build a wss URL from the endpoint (may arrive as bare host[:port])
     char url[192];
@@ -579,6 +584,7 @@ done:
 #endif
     if (s_udp >= 0) { close(s_udp); s_udp = -1; }
     s_connected=0;s_media_ready=0;
+    store_lock();ringback_stop_locked();store_unlock();
     if(had_call)sounds_play(SOUND_LEAVE);
     if(s_active&&s_run){
         if(!strcmp(s_status,"Connecting")||!strcmp(s_status,"Transport ready")||!strcmp(s_status,"Starting audio"))s_status="Disconnected";
@@ -637,6 +643,9 @@ static int voice_join_impl(const char *guild_id,const char *channel_id,const cha
     voice_audio_set_muted(1);
     s_active = 1; s_run = 1; s_status = "Requesting";
     sounds_ring(0);
+    store_lock();ringback_stop_locked();s_outgoing_wait=!!ring;
+    if(s_outgoing_wait)for(int i=0;i<128;i++)if(s_peers[i].id[0]&&!strcmp(s_peers[i].channel,s_chan)&&strcmp(s_peers[i].id,store_me_id())){ringback_stop_locked();break;}
+    store_unlock();
 
     // ask the main gateway to move us into the voice channel (op4)
     gateway_voice_update(guild_id, channel_id);
@@ -663,6 +672,7 @@ void voice_leave(void)
     // tell the gateway to leave the voice channel (op4, empty channel)
     gateway_voice_update(s_guild, "");
     s_run = 0;
+    store_lock();ringback_stop_locked();store_unlock();
     if (s_thread >= 0) {
         sceKernelWaitThreadEnd(s_thread, NULL, NULL);
         sceKernelDeleteThread(s_thread);

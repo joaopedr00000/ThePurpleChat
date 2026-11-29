@@ -1630,6 +1630,7 @@ static int run_connection(bool resuming)
                         json_t *ring=json_object_get(d,"ringing");int ringing=0;
                         if(json_is_array(ring)){size_t i;json_t *v;json_array_foreach(ring,i,v){const char *uid=json_string_value(v);if(uid&&!strcmp(uid,store_me_id()))ringing=1;}}
                         if(!strcmp(t,"CALL_DELETE")||json_is_array(ring))voice_incoming_update(cid,ringing);
+                        if(!strcmp(t,"CALL_DELETE")||json_is_array(ring))voice_call_ring_update(cid,json_is_array(ring)&&json_array_size(ring)>0,!strcmp(t,"CALL_DELETE"));
                         if(cid&&!strcmp(t,"CALL_DELETE")){
                             const char *mid=json_string_value(json_object_get(d,"message_id"));
                             store_lock();
