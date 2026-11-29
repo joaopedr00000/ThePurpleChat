@@ -24,6 +24,13 @@ Voice (sound) channels are still in progress and untested. The code is there but
 stays off behind `VOICE_JOIN_ENABLE`, since non-stage voice now needs Discord's
 DAVE end-to-end encryption, and none of it has been exercised on hardware yet.
 
+## Beta 6 changes
+
+- QR stays default; Triangle opens native experimental login and masked password dialog. TOTP is supported at the request level, not hardware-tested. CAPTCHA and other MFA types remain unsupported; server-required verification stops the flow.
+- SELECT imports an explicitly supplied previously authorized VitaDiscord session JSON at ux0:data/vitadiscord-auth.json (format vitadiscord-session-v1). No official Discord export equivalent or new session acquisition is provided. Treat the file as a password; do not share it.
+- HTTPS and WebSocket certificate and hostname verification required. No Android impersonation or CAPTCHA bypass added. Existing session storage is inherited obfuscation, not an encrypted vault.
+- Unofficial account endpoints may reject the client; use a secondary account for hardware testing.
+
 ## Beta 5 changes
 
 - QR remains the default sign-in method. Triangle or the web sign-in button opens the official Discord login URL through the Vita system browser. Square opens the existing advanced token dialog.

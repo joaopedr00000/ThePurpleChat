@@ -9,4 +9,6 @@
 bool ime_get_text(const char *title, const char *initial,
                   char *out, size_t out_cap);
 
+bool ime_get_secret(const char *title, char *out, size_t cap);
+
 #endif  // CORDLESS_UI_IME_H

@@ -222,18 +222,14 @@ static int do_request(const char *method, const char *url, const char *cacert_pa
                               (const unsigned char *)pers, strlen(pers)) != 0) goto done;
     mbedtls_ssl_config_defaults(&conf, MBEDTLS_SSL_IS_CLIENT,
                                 MBEDTLS_SSL_TRANSPORT_STREAM, MBEDTLS_SSL_PRESET_DEFAULT);
-    // Verify against the shared CA bundle; VERIFY_OPTIONAL tolerates hostname
-    // mismatch (Vita3K DNS). NULL bundle -> no verification.
+    // Require valid server certificate and hostname for all connections.
     mbedtls_x509_crt *ca = ca_bundle_get();
-    if (ca) {
-        mbedtls_ssl_conf_ca_chain(&conf, ca, NULL);
-        mbedtls_ssl_conf_authmode(&conf, MBEDTLS_SSL_VERIFY_OPTIONAL);
-    } else {
-        mbedtls_ssl_conf_authmode(&conf, MBEDTLS_SSL_VERIFY_NONE);
-    }
+    if (!ca) { console_logf("[tls] CA unavailable; refusing connection"); goto done; }
+    mbedtls_ssl_conf_ca_chain(&conf, ca, NULL);
+    mbedtls_ssl_conf_authmode(&conf, MBEDTLS_SSL_VERIFY_REQUIRED);
     mbedtls_ssl_conf_rng(&conf, mbedtls_ctr_drbg_random, &drbg);
     if (mbedtls_ssl_setup(&ssl, &conf) != 0) goto done;
-    mbedtls_ssl_set_hostname(&ssl, host);
+    if (mbedtls_ssl_set_hostname(&ssl, host) != 0) goto done;
     mbedtls_ssl_set_bio(&ssl, &fd, bio_send, bio_recv, NULL);
     unsigned long long handshake_end = deadline_ms() + 20000;
     do { rc = mbedtls_ssl_handshake(&ssl); }

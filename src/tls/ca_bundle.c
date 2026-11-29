@@ -15,7 +15,7 @@ void ca_bundle_init(const char *cacert_path)
         console_dbgf("[tls] CA bundle parsed once: %s", cacert_path);
     } else {
         s_state = -1;
-        console_logf("[tls] CA bundle FAILED to load (%s); TLS will be unverified",
+        console_logf("[tls] CA bundle FAILED to load (%s); TLS connections will be refused",
                      cacert_path ? cacert_path : "(null)");
     }
 }

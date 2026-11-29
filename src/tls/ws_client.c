@@ -134,15 +134,12 @@ ws_client *ws_open(const char *url, const char *cacert_path,
     mbedtls_ssl_config_defaults(&w->conf, MBEDTLS_SSL_IS_CLIENT,
                                 MBEDTLS_SSL_TRANSPORT_STREAM, MBEDTLS_SSL_PRESET_DEFAULT);
     mbedtls_x509_crt *ca = ca_bundle_get();
-    if (ca) {
-        mbedtls_ssl_conf_ca_chain(&w->conf, ca, NULL);
-        mbedtls_ssl_conf_authmode(&w->conf, MBEDTLS_SSL_VERIFY_OPTIONAL);
-    } else {
-        mbedtls_ssl_conf_authmode(&w->conf, MBEDTLS_SSL_VERIFY_NONE);
-    }
+    if (!ca) { console_logf("[tls] CA unavailable; refusing connection"); goto fail; }
+    mbedtls_ssl_conf_ca_chain(&w->conf, ca, NULL);
+    mbedtls_ssl_conf_authmode(&w->conf, MBEDTLS_SSL_VERIFY_REQUIRED);
     mbedtls_ssl_conf_rng(&w->conf, mbedtls_ctr_drbg_random, &w->drbg);
     if (mbedtls_ssl_setup(&w->ssl, &w->conf) != 0) goto fail;
-    mbedtls_ssl_set_hostname(&w->ssl, host);
+    if (mbedtls_ssl_set_hostname(&w->ssl, host) != 0) goto fail;
     mbedtls_ssl_set_bio(&w->ssl, &w->fd, bio_send, bio_recv, NULL);
 
     // Handshake on a blocking socket; switched to non-blocking once established.

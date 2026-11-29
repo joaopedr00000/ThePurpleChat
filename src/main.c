@@ -27,6 +27,7 @@
 #include "voice/voice.h"
 #include "ui/imagecache.h"
 #include "auth/remoteauth.h"
+#include "auth/native_login.h"
 #include <psp2/gxm.h>
 #include "auth/tokenstore.h"
 #include "api/discord.h"
@@ -85,6 +86,12 @@ static int g_validate_result, g_validate_done;
 static bool g_validate_cancel;
 static bool g_manual_pending;
 static bool g_web_pending;
+static int g_alt_pending;
+static SceUID g_native_thread=-1;
+static int g_native_done,g_native_step;
+static nl_result g_native_result;
+static nl_session g_native;
+static char g_native_login[256],g_native_secret[1025];
 static unsigned long long g_validate_next, g_gateway_started;
 static unsigned long long clock_ms(void) { return sceKernelGetProcessTimeWide()/1000ull; }
 static int validation_worker(SceSize args, void *arg) {
@@ -214,6 +221,54 @@ static void open_official_login(void)
     if (r < 0) snprintf(g_msg, sizeof g_msg, "Browser launch failed. X: retry QR.");
 }
 
+static int native_worker(SceSize args,void *arg)
+{
+    (void)args;(void)arg;
+    g_native_result=g_native_step==1?nl_login(&g_native,g_cacert,g_native_login,g_native_secret):nl_totp(&g_native,g_cacert,g_native_secret);
+    nl_wipe(g_native_secret,sizeof g_native_secret);nl_wipe(g_native_login,sizeof g_native_login);
+    __atomic_store_n(&g_native_done,1,__ATOMIC_RELEASE);
+    return 0;
+}
+static void start_native_worker(int step)
+{
+    g_native_step=step;__atomic_store_n(&g_native_done,0,__ATOMIC_RELAXED);
+    g_native_thread=sceKernelCreateThread("native_login",native_worker,0x40,0x100000,0,SCE_KERNEL_CPU_MASK_USER_1,NULL);
+    if(g_native_thread>=0&&sceKernelStartThread(g_native_thread,0,NULL)>=0){
+        snprintf(g_msg,sizeof g_msg,"Authenticating securely...");return;
+    }
+    if(g_native_thread>=0)sceKernelDeleteThread(g_native_thread);
+    g_native_thread=-1;nl_wipe(g_native_secret,sizeof g_native_secret);nl_wipe(g_native_login,sizeof g_native_login);nl_wipe(&g_native,sizeof g_native);
+    snprintf(g_msg,sizeof g_msg,"Unable to start login worker.");
+}
+static void alternate_login(int kind)
+{
+    if(g_native_thread>=0)return;
+    if(g_login_active){g_alt_pending=kind;g_login.cancel_requested=true;return;}
+    g_login.have_qr=false;g_login.error[0]=0;
+    if(kind==2){
+        int r=nl_import(g_token,sizeof g_token);
+        if(!r){g_validate_tries=0;g_validate_next=0;g_state=ST_VALIDATING;}
+        else snprintf(g_msg,sizeof g_msg,r==-1?"JSON not found: ux0:data/vitadiscord-auth.json":"Invalid session JSON.");
+        return;
+    }
+    if(ime_get_text("Email or phone","",g_native_login,sizeof g_native_login)&&
+       ime_get_secret("Discord password",g_native_secret,sizeof g_native_secret))start_native_worker(1);
+    else{nl_wipe(g_native_login,sizeof g_native_login);nl_wipe(g_native_secret,sizeof g_native_secret);snprintf(g_msg,sizeof g_msg,"Login cancelled. X: new QR.");}
+}
+static void pump_native_login(void)
+{
+    if(g_native_thread<0||!__atomic_load_n(&g_native_done,__ATOMIC_ACQUIRE))return;
+    sceKernelWaitThreadEnd(g_native_thread,NULL,NULL);sceKernelDeleteThread(g_native_thread);g_native_thread=-1;
+    if(g_native_result==NL_TOTP){
+        if(ime_get_secret("Authenticator: six-digit code",g_native_secret,sizeof g_native_secret)){start_native_worker(2);return;}
+        snprintf(g_msg,sizeof g_msg,"2FA cancelled.");
+    }else if(g_native_result==NL_SUCCESS){
+        snprintf(g_token,sizeof g_token,"%s",g_native.token);
+        g_validate_tries=0;g_validate_next=0;g_state=ST_VALIDATING;
+    }else snprintf(g_msg,sizeof g_msg,"%s",g_native.status);
+    nl_wipe(&g_native,sizeof g_native);
+}
+
 // Log straight into a saved account (accounts.bin) by its stored token.
 static void pick_saved_account(int i)
 {
@@ -282,8 +337,8 @@ static void draw_qr(void)
     if (g_login.have_qr) {
         qr_draw(g_login.qr, 230, 285, 6);
     } else {
-        ui_text(150, 275, FS_BODY, COL_TEXT_MUTED,
-                g_msg[0] ? g_msg : "Preparing QR code...");
+        ui_text_clip(20, 275, FS_BODY, COL_TEXT_MUTED,
+                g_msg[0] ? g_msg : "Preparing QR code...", 430);
     }
 
     ui_text_bold(470, 45, FS_TITLE, COL_TEXT_BRIGHT, "Log in to VitaDiscord");
@@ -314,17 +369,17 @@ static void draw_qr(void)
     // Official account sign-in takes place in the system browser.
     int bw = 440, bh = 38;
     ui_rounded_rect(470, by, bw, bh, 9, COL_BLURPLE);
-    const char *web = "Email / password (web, experimental)";
+    const char *web = "Email / password (native, experimental)";
     ui_text_bold(470 + (bw-ui_text_bold_w(FS_BODY,web))/2, by+10, FS_BODY, COL_WHITE, web);
     s_web_login_btn[0]=470; s_web_login_btn[1]=by; s_web_login_btn[2]=bw; s_web_login_btn[3]=bh;
-    ui_text(470, by+45, FS_SMALL, COL_TEXT_MUTED, "Official site: CAPTCHA and 2FA if supported.");
-    ui_text(470, by+64, FS_SMALL, COL_TEXT_MUTED, "Web session does not sign in to VitaDiscord.");
+    ui_text(470, by+45, FS_SMALL, COL_TEXT_MUTED, "TOTP supported; CAPTCHA not yet supported.");
+    ui_text(470, by+64, FS_SMALL, COL_TEXT_MUTED, "SELECT: import authorized session JSON");
     ui_rounded_rect(470, by+86, bw, 32, 8, COL_ELEVATED);
     ui_text(484, by+94, FS_SMALL, COL_TEXT, "Advanced: existing token");
     s_qrtoken_btn[0]=470; s_qrtoken_btn[1]=by+86; s_qrtoken_btn[2]=bw; s_qrtoken_btn[3]=32;
     ui_text_clip(470, by+127, FS_SMALL, COL_BLURPLE,
         g_login.cancel_requested && g_login_active ? "Stopping login..." : ra_status(g_login.state), 440);
-    ui_text(470, by+147, FS_SMALL, COL_TEXT_MUTED, "X: QR | Triangle: web | Square: token");
+    ui_text(470, by+147, FS_SMALL, COL_TEXT_MUTED, "X: QR | Triangle: account | Square: token");
     if (g_login.error[0]) {
         // Reserve the bottom of the screen for the error, even with saved accounts.
         ui_rect(16, SCREEN_H - 48, SCREEN_W - 32, 36, COL_ELEVATED);
@@ -345,6 +400,7 @@ static void pump_qr_login(void)
         if (st == RA_DONE) snprintf(tok, sizeof(tok), "%s", g_login.token);
         remoteauth_join(&g_login);
         g_login_active = false;
+        if (g_alt_pending) { int k=g_alt_pending;g_alt_pending=0;alternate_login(k);return; }
         if (g_web_pending) { g_web_pending = false; open_official_login(); return; }
         if (g_manual_pending) { g_manual_pending = false; do_manual_token(); return; }
         if (st == RA_DONE) {
@@ -442,7 +498,9 @@ int main(void)
         switch (g_state) {
             case ST_QR: {
                 // Add an account / log in via token: Triangle or tap the button.
-                if (pressed & SCE_CTRL_TRIANGLE) { open_official_login(); break; }
+                if (g_native_thread>=0) break;
+                if (pressed & SCE_CTRL_TRIANGLE) { alternate_login(1); break; }
+                if (pressed & SCE_CTRL_SELECT) { alternate_login(2); break; }
                 if (pressed & SCE_CTRL_SQUARE) { do_manual_token(); break; }
                 if ((pressed & SCE_CTRL_CROSS) && !g_login_active) { begin_qr_login(); break; }
                 if ((pressed & SCE_CTRL_CIRCLE) && g_login_active) g_login.cancel_requested = true;
@@ -463,7 +521,7 @@ int main(void)
                     if (g_state == ST_QR && s_web_login_btn[2] &&
                         qx >= s_web_login_btn[0] && qx < s_web_login_btn[0]+s_web_login_btn[2] &&
                         qy >= s_web_login_btn[1] && qy < s_web_login_btn[1]+s_web_login_btn[3]) {
-                        open_official_login();
+                        alternate_login(1);
                     }
                     // Tap the advanced token button.
                     if (g_state == ST_QR && s_qrtoken_btn[2] &&
@@ -551,6 +609,7 @@ int main(void)
         }
 
         pump_qr_login();
+        pump_native_login();
         imagecache_pump();  // upload any freshly-fetched avatars (main thread)
 
         // Poll for Wi-Fi and animate the spinner; boot_after_network() picks the next screen.

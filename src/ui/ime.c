@@ -3,6 +3,8 @@
 #include "console.h"
 
 #include <stdio.h>
+#include <string.h>
+#include <psp2/ime_dialog.h>
 
 #include <vita2d.h>
 #include <psp2/ctrl.h>
@@ -68,4 +70,43 @@ bool ime_get_text(const char *title, const char *initial,
         sceKernelDelayThread(8000);
     }
     return ok;
+}
+
+bool ime_get_secret(const char *title, char *out, size_t cap)
+{
+    if (!out || cap < 2) return false;
+    out[0]=0;
+    SceWChar16 title16[80]={0}, input[257]={0}, initial[1]={0};
+    for (size_t i=0; title && title[i] && i<79; ++i) title16[i]=(unsigned char)title[i];
+    SceImeDialogParam p; sceImeDialogParamInit(&p);
+    p.type=SCE_IME_TYPE_DEFAULT;
+    p.dialogMode=SCE_IME_DIALOG_DIALOG_MODE_WITH_CANCEL;
+    p.textBoxMode=SCE_IME_DIALOG_TEXTBOX_MODE_PASSWORD;
+    p.title=title16; p.initialText=initial; p.inputTextBuffer=input; p.maxTextLength=256;
+    if (sceImeDialogInit(&p)<0) return false;
+    while (sceImeDialogGetStatus()!=SCE_COMMON_DIALOG_STATUS_FINISHED) {
+        vita2d_start_drawing(); vita2d_clear_screen(); vita2d_end_drawing();
+        vita2d_common_dialog_update(); vita2d_swap_buffers();
+        sceKernelDelayThread(8000);
+    }
+    SceImeDialogResult result={0};
+    bool ok=sceImeDialogGetResult(&result)>=0 && result.button==SCE_IME_DIALOG_BUTTON_ENTER;
+    sceImeDialogTerm();
+    size_t n=0;
+    if (ok) for (size_t i=0;i<256 && input[i];++i) {
+        unsigned cp=input[i];
+        if (cp>=0xD800 && cp<=0xDBFF && i+1<256 && input[i+1]>=0xDC00 && input[i+1]<=0xDFFF) {
+            unsigned hi=cp; unsigned lo=input[++i]; cp=0x10000+((hi-0xD800)<<10)+(lo-0xDC00);
+        } else if (cp>=0xD800 && cp<=0xDFFF) { ok=false; break; }
+        unsigned char b[4]; size_t k;
+        if(cp<0x80){b[0]=cp;k=1;}
+        else if(cp<0x800){b[0]=0xC0|(cp>>6);b[1]=0x80|(cp&63);k=2;}
+        else if(cp<0x10000){b[0]=0xE0|(cp>>12);b[1]=0x80|((cp>>6)&63);b[2]=0x80|(cp&63);k=3;}
+        else {b[0]=0xF0|(cp>>18);b[1]=0x80|((cp>>12)&63);b[2]=0x80|((cp>>6)&63);b[3]=0x80|(cp&63);k=4;}
+        if(n+k>=cap){ok=false;break;} memcpy(out+n,b,k);n+=k;
+    }
+    out[n]=0;
+    volatile SceWChar16 *v=input; for(size_t i=0;i<257;i++)v[i]=0;
+    if(!ok||!n){volatile char *o=out;for(size_t i=0;i<cap;i++)o[i]=0;return false;}
+    return true;
 }

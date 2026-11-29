@@ -16,7 +16,7 @@ include("${VITASDK}/share/vita.cmake" REQUIRED)
 ## App identity ---------------------------------------------------------------
 set(VITA_APP_NAME  "VitaDiscord")
 set(VITA_TITLEID   "CRDL00001")
-set(VITA_VERSION   "01.05")
+set(VITA_VERSION   "01.06")
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_CXX_STANDARD 17)
@@ -46,6 +46,7 @@ add_executable(${PROJECT_NAME}
   src/util/clipboard.c
   src/auth/racrypto.c
   src/auth/remoteauth.c
+  src/auth/native_login.c
   src/auth/tokenstore.c
   src/api/discord.c
   src/gateway/gateway.c
