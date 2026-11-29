@@ -10,7 +10,7 @@ if(NOT DEFINED CMAKE_TOOLCHAIN_FILE)
   endif()
 endif()
 
-project(vitadiscord C CXX)
+project(discord C CXX)
 include("${VITASDK}/share/vita.cmake" REQUIRED)
 
 ## App identity ---------------------------------------------------------------

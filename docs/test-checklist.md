@@ -1,4 +1,4 @@
-# VitaDiscord 1.02 beta — teste físico
+# Discord 1.02 beta — teste físico
 
 Use uma conta secundária. Faça backup de ux0:data/cordless. O título ainda é CRDL00001 (substitui Cordless). Não envie token, QR de login, credenciais ou conversas privadas nos logs.
 

@@ -1,4 +1,4 @@
-name: Build VitaDiscord VPK
+name: Build Discord VPK
 on:
   push:
     branches: [main, 'security/**']
@@ -83,15 +83,15 @@ jobs:
             converter=/tmp/vita-toolchain/build/src/vita-elf-create
             test -x "$converter"
             cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE="$VITASDK/share/vita.toolchain.cmake" -DVITA_ELF_CREATE="$converter" -DVOICE_JOIN_ENABLE="$1" -DVOICE_DAVE_ENABLE="$1" -DVD_UNSAFE_VPK="$2"
-            cmake --build build --target vitadiscord -j2
-            arm-vita-eabi-readelf -r build/vitadiscord > build/relocations.txt
+            cmake --build build --target discord -j2
+            arm-vita-eabi-readelf -r build/discord > build/relocations.txt
             cmake --build build -j2
             python3 scripts/generate_sbom.py build/sbom.cdx.json
           ' bash "$voice" "$unsafe"
-          test -s build/vitadiscord.vpk
-          python3 scripts/verify_modern_assets.py build/vitadiscord.vpk
-          cp build/vitadiscord.vpk "VitaDiscord-${VARIANT}.vpk"
-          sha256sum "VitaDiscord-${VARIANT}.vpk" > "VitaDiscord-${VARIANT}.sha256"
+          test -s build/discord.vpk
+          python3 scripts/verify_modern_assets.py build/discord.vpk
+          cp build/discord.vpk "Discord-${VARIANT}.vpk"
+          sha256sum "Discord-${VARIANT}.vpk" > "Discord-${VARIANT}.sha256"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: failure()
         with:
@@ -100,10 +100,10 @@ jobs:
           if-no-files-found: ignore
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: VitaDiscord-${{ matrix.variant }}
+          name: Discord-${{ matrix.variant }}
           path: |
-            VitaDiscord-${{ matrix.variant }}.vpk
-            VitaDiscord-${{ matrix.variant }}.sha256
-            build/vitadiscord
+            Discord-${{ matrix.variant }}.vpk
+            Discord-${{ matrix.variant }}.sha256
+            build/discord
             build/sbom.cdx.json
           if-no-files-found: error

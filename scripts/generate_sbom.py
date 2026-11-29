@@ -57,6 +57,6 @@ for name, libs, pcs in [
     component(name,paths,version)
 commit=subprocess.check_output(["git","-c",f"safe.directory={root}","rev-parse","HEAD"],cwd=root,text=True).strip()
 bom={"bomFormat":"CycloneDX","specVersion":"1.5","version":1,
-     "metadata":{"component":{"type":"application","name":"VitaDiscord","version":commit,"bom-ref":"vitadiscord"}},
+     "metadata":{"component":{"type":"application","name":"ThePurpleChat","version":commit,"bom-ref":"thepurplechat"}},
      "components":components}
 Path(sys.argv[1]).write_text(json.dumps(bom,indent=2)+"\n")

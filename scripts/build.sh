@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build VitaDiscord.
+# Build Discord.
 # Mirror sources to a space-free workspace, build there, copy the vpk back.
 set -euo pipefail
 
@@ -12,7 +12,7 @@ if [[ ! -f "$VITASDK/share/vita.toolchain.cmake" ]]; then
 fi
 
 SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-WORK="$HOME/.cache/vitadiscord_build"
+WORK="$HOME/.cache/discord_build"
 JOBS="$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)"
 
 echo ">> Mirroring sources to $WORK"
@@ -32,10 +32,10 @@ cmake -S "$WORK" -B "$WORK/build" \
 echo ">> Building (-j$JOBS)"
 cmake --build "$WORK/build" -j"$JOBS"
 
-VPK="$WORK/build/vitadiscord.vpk"
+VPK="$WORK/build/discord.vpk"
 if [[ -f "$VPK" ]]; then
-  cp "$VPK" "$SRC_DIR/vitadiscord.vpk"
-  echo ">> OK: $SRC_DIR/vitadiscord.vpk ($(du -h "$VPK" | cut -f1))"
+  cp "$VPK" "$SRC_DIR/discord.vpk"
+  echo ">> OK: $SRC_DIR/discord.vpk ($(du -h "$VPK" | cut -f1))"
 else
   echo ">> BUILD FAILED: no vpk produced" >&2
   exit 1

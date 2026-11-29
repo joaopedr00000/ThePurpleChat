@@ -1,6 +1,6 @@
 # Security policy
 
-VitaDiscord is an unofficial client. Report suspected vulnerabilities using a private GitHub security advisory if available; do not publish real tokens, passwords, messages, session files or signing secrets. If private reporting is unavailable, open a minimal issue without sensitive details and request a private channel.
+ThePurpleChat is an unofficial client. Report suspected vulnerabilities using a private GitHub security advisory if available; do not publish real tokens, passwords, messages, session files or signing secrets. If private reporting is unavailable, open a minimal issue without sensitive details and request a private channel.
 
 ## Experimental security branch
 

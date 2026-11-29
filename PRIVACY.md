@@ -2,7 +2,7 @@
 
 ## Português
 
-O VitaDiscord é um cliente não oficial. A plataforma Discord recebe os dados necessários para autenticação, mensagens, mídias e chamadas; suas políticas e restrições continuam aplicáveis. O aplicativo não oferece anonimato nem garante proteção contra um console comprometido.
+O ThePurpleChat é um cliente não oficial. A plataforma Discord recebe os dados necessários para autenticação, mensagens, mídias e chamadas; suas políticas e restrições continuam aplicáveis. O aplicativo não oferece anonimato nem garante proteção contra um console comprometido.
 
 As credenciais são persistidas com criptografia AES-256-GCM por padrão, sem exigir senha pessoal. Em Configurações > Segurança e privacidade, a senha do cofre é opcional. No modo automático, uma chave aleatória de proteção fica em arquivo separado no armazenamento local; copiar todos os arquivos, inclusive essa chave, pode permitir acesso aos dados. No modo com senha, o mesmo segredo de armazenamento é protegido por uma chave derivada da senha. Ativar ou desativar a senha preserva as credenciais e chaves de notas/cache. Cancelar o desbloqueio de um cofre com senha inicia sessão temporária. A migração tenta remover os arquivos antigos após verificar a cópia criptografada. A exclusão na memória flash não garante eliminação física.
 
@@ -10,7 +10,7 @@ O cofre usa AES-256-GCM e PBKDF2-HMAC-SHA256; a senha local é distinta da senha
 
 ## English
 
-VitaDiscord is an unofficial client. Discord receives the data required for authentication, messages, media and calls; its policies and restrictions continue to apply. This client does not provide anonymity or protect against a compromised console.
+ThePurpleChat is an unofficial client. Discord receives the data required for authentication, messages, media and calls; its policies and restrictions continue to apply. This client does not provide anonymity or protect against a compromised console.
 
 Credentials are persisted using AES-256-GCM by default, without a personal password. Settings > Security & privacy allows optional password protection. Automatic mode stores a randomly generated wrapping key in a separate local storage file; copying all files including that key may expose data. Password mode protects the same storage root using a password-derived key. Switching modes preserves credentials and note/cache keys. Canceling a password-protected vault unlock starts a temporary session. Migration attempts removal of old files after authenticated readback. Flash deletion does not guarantee physical erasure.
 

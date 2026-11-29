@@ -20,11 +20,11 @@ static nl_result request(nl_session *s,const char *ca,const char *url,json_t *re
     if(req)json_decref(req);
     if(!body){snprintf(s->status,sizeof s->status,TR("Out of memory","Memória insuficiente"));return NL_FAILED;}
     // Consistent, truthful client metadata for both password and MFA requests.
-    static const char properties[]="{\"os\":\"PlayStation Vita\",\"browser\":\"VitaDiscord\",\"device\":\"PS Vita\",\"browser_user_agent\":\"VitaDiscord/1.08 (PlayStation Vita)\",\"client_version\":\"1.08\",\"release_channel\":\"beta\"}";
+    static const char properties[]="{\"os\":\"PlayStation Vita\",\"browser\":\"ThePurpleChat\",\"device\":\"PS Vita\",\"browser_user_agent\":\"ThePurpleChat/1.08 (PlayStation Vita)\",\"client_version\":\"1.08\",\"release_channel\":\"beta\"}";
     char encoded[4*((sizeof properties+2)/3)+1],header[sizeof encoded+24];
     b64_encode((const unsigned char*)properties,strlen(properties),encoded);
     snprintf(header,sizeof header,"X-Super-Properties: %s",encoded);
-    const char *headers[]={"User-Agent: VitaDiscord/1.08 (PlayStation Vita)","Content-Type: application/json","Accept: application/json",header,NULL};
+    const char *headers[]={"User-Agent: ThePurpleChat/1.08 (PlayStation Vita)","Content-Type: application/json","Accept: application/json",header,NULL};
     unsigned char *out=NULL;int n=0;long http=0;
     net_lock();
     int rc=https_request("POST",url,ca,headers,(unsigned char*)body,(int)strlen(body),&out,&n,&http,1024*1024);

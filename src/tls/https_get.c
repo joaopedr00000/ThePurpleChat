@@ -265,7 +265,7 @@ static int do_request(const char *method, const char *url, const char *cacert_pa
         if (strncasecmp(headers[i], "Accept:", 7) == 0) has_accept = 1;
         if (append_header(req, sizeof req, &rl, "%s\r\n", headers[i])) goto done;
     }
-    if (!has_ua && append_header(req, sizeof req, &rl, "User-Agent: VitaDiscord\r\n")) goto done;
+    if (!has_ua && append_header(req, sizeof req, &rl, "User-Agent: ThePurpleChat\r\n")) goto done;
     if (!has_accept && append_header(req, sizeof req, &rl, "Accept: text/html,application/json,*/*\r\n")) goto done;
     if ((body||reader) && body_len > 0 && append_header(req, sizeof req, &rl, "Content-Length: %d\r\n", body_len)) goto done;
     if (append_header(req, sizeof req, &rl, "Accept-Encoding: identity\r\nConnection: close\r\n\r\n")) goto done;
@@ -383,7 +383,7 @@ int https_get_mbedtls(const char *url, const char *cacert_path, unsigned char **
 }
 int https_get_update(const char *url,const char *ca,unsigned char **out,int *len,int max_bytes,https_update_progress progress){
     long code=0;*out=NULL;*len=0;
-    static const char *hdr[]={"User-Agent: VitaDiscord-Updater","Accept: application/json, application/octet-stream, */*",NULL};
+    static const char *hdr[]={"User-Agent: ThePurpleChat-Updater","Accept: application/json, application/octet-stream, */*",NULL};
     if(!progress)return -1;
     return do_request("GET",url,ca,hdr,NULL,0,out,len,&code,max_bytes,0,1,1,NULL,0,progress,NULL,NULL,NULL);
 }

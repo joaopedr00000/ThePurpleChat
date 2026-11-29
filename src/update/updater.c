@@ -38,9 +38,9 @@
 #define EXPANDED_LIMIT (64u*1024u*1024u)
 #define MAGIC 0x56445531u
 #ifdef VOICE_JOIN_ENABLE
-#define ASSET "VitaDiscord-voice-experimental.vpk"
+#define ASSET "Discord-voice-experimental.vpk"
 #else
-#define ASSET "VitaDiscord-standard.vpk"
+#define ASSET "Discord-standard.vpk"
 #endif
 
 static const char *const live[2]={MAIN "/sce_sys/param.sfo",MAIN "/eboot.bin"};

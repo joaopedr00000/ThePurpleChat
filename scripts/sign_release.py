@@ -11,7 +11,7 @@ p.add_argument("vpk", type=pathlib.Path)
 p.add_argument("version", help="APP_VER, e.g. 01.15")
 p.add_argument("--private-key", type=pathlib.Path, required=True)
 a = p.parse_args()
-if a.vpk.name not in ("VitaDiscord-standard.vpk", "VitaDiscord-voice-experimental.vpk"):
+if a.vpk.name not in ("Discord-standard.vpk", "Discord-voice-experimental.vpk"):
     p.error("Unexpected VPK filename")
 if not re.fullmatch(r"[0-9]{2}\.[0-9]{2}", a.version):
     p.error("Invalid version")
