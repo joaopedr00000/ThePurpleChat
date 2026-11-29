@@ -386,16 +386,17 @@ static volatile bool s_me_loading;
 static int s_my_status=1;
 static char s_me_custom[128];
 static int s_set_scroll,s_settings_page,s_settings_focus;
+static int s_vault_mode=TOKENSTORE_AUTOMATIC;
 static const int s_settings_pages[]={0,2,3,4,5,6,8,7};
 #define SETTINGS_PAGE_COUNT ((int)(sizeof s_settings_pages/sizeof s_settings_pages[0]))
 #define SETTINGS_NAV_STEP 48
-enum { SA_NAME=1,SA_AVATAR,SA_BIO,SA_CUSTOM,SA_SWITCH,SA_LOCK,SA_LOCK_SET,SA_LOCK_REMOVE,SA_LOGOUT,SA_MIC_TEST,SA_AUDIO_TEST,SA_MIC_GAIN,SA_OUT_GAIN,SA_MIC_SOURCE,SA_NOISE,SA_PTT,SA_SENS,SA_ECHO,SA_STATUS=20,SA_PREF=30,SA_SECURITY_MONITOR=50 };
+enum { SA_NAME=1,SA_AVATAR,SA_BIO,SA_CUSTOM,SA_SWITCH,SA_LOCK,SA_LOCK_SET,SA_LOCK_REMOVE,SA_LOGOUT,SA_MIC_TEST,SA_AUDIO_TEST,SA_MIC_GAIN,SA_OUT_GAIN,SA_MIC_SOURCE,SA_NOISE,SA_PTT,SA_SENS,SA_ECHO,SA_STATUS=20,SA_PREF=30,SA_SECURITY_MONITOR=50,SA_VAULT_TOGGLE,SA_VAULT_UNLOCK };
 typedef struct {int id,x,y,w,h;} setting_hit;
 static setting_hit s_setting_hits[24];
 static int s_setting_n;
 static bool s_settings_content_focus;
 static int settings_nav_index(void){for(int i=0;i<SETTINGS_PAGE_COUNT;i++)if(s_settings_pages[i]==s_settings_page)return i;return 0;}
-static void settings_select_page(int page){s_settings_page=page;s_settings_focus=0;s_settings_content_focus=false;s_setting_n=0;}
+static void settings_select_page(int page){if(page==8)s_vault_mode=tokenstore_protection();s_settings_page=page;s_settings_focus=0;s_settings_content_focus=false;s_setting_n=0;}
 static void settings_action(int id,int x,int tap);
 
 #define MAX_FORUM 32
@@ -4952,6 +4953,55 @@ static void draw_profile_popout(void)
 }
 
 // Shared action dispatch for touch and directional controls.
+/* Switch only the wrapping of the storage root; account keys, notes and cache
+ * remain valid. A temporary session can unlock an existing protected store. */
+static void vault_settings_action(bool unlock_only){
+    int mode=tokenstore_protection();bool was_open=tokenstore_unlocked();
+    char old[256]={0},next[256]={0},confirm[256]={0};
+    if(mode==TOKENSTORE_ERROR){
+        set_toast(TR("Keyring unreadable; files preserved","Cofre ilegível; arquivos preservados"));goto done;
+    }
+    if(mode==TOKENSTORE_PASSWORD){
+        if(!ime_get_secret(TR("Current vault password","Senha atual do cofre"),old,sizeof old))goto done;
+        if(!was_open&&!tokenstore_open(old,true)){
+            set_toast(TR("Could not unlock vault","Não foi possível abrir o cofre"));goto done;
+        }
+        if(!unlock_only&&!tokenstore_change_protection(old,NULL)){
+            set_toast(TR("Could not disable password","Não foi possível desativar a senha"));goto refresh;
+        }
+    }else{
+        if(!was_open&&!tokenstore_open(NULL,true)){
+            set_toast(TR("Encrypted storage unavailable","Armazenamento criptografado indisponível"));goto done;
+        }
+        if(!unlock_only){
+            if(!ime_get_secret(TR("New vault password (12+ characters)","Nova senha do cofre (12+ caracteres)"),next,sizeof next))goto refresh;
+            if(strlen(next)<12){set_toast(TR("Use at least 12 characters","Use pelo menos 12 caracteres"));goto refresh;}
+            if(!ime_get_secret(TR("Confirm vault password","Confirme a senha do cofre"),confirm,sizeof confirm))goto refresh;
+            if(strcmp(next,confirm)){set_toast(TR("Passwords do not match","As senhas não coincidem"));goto refresh;}
+            if(!tokenstore_change_protection(NULL,next)){
+                set_toast(TR("Could not enable password","Não foi possível ativar a senha"));goto refresh;
+            }
+        }
+    }
+    set_toast(unlock_only?TR("Encrypted storage unlocked","Armazenamento criptografado aberto"):
+        mode==TOKENSTORE_PASSWORD?TR("Password off; sessions remain encrypted","Senha desligada; sessões criptografadas"):
+        TR("Personal vault password enabled","Senha do cofre pessoal ativada"));
+refresh:
+    if(!was_open&&tokenstore_unlocked()){
+        char uid[24],name[96],avatar[40];store_lock();
+        snprintf(uid,sizeof uid,"%s",store_me_id());snprintf(name,sizeof name,"%s",store_me_name());
+        snprintf(avatar,sizeof avatar,"%s",store_me_avatar());store_unlock();
+        if(uid[0]&&s_token[0]){
+            if(!accounts_add(s_token,name,uid,avatar)||!tokenstore_save(s_token))
+                set_toast(TR("Current session could not be saved","Não foi possível salvar a sessão atual"));
+            else sceIoRemove("ux0:data/cordless/token.txt");
+            imagecache_set_account(uid);
+        }
+    }
+done:
+    mbedtls_platform_zeroize(old,sizeof old);mbedtls_platform_zeroize(next,sizeof next);
+    mbedtls_platform_zeroize(confirm,sizeof confirm);s_vault_mode=tokenstore_protection();
+}
 static void settings_action(int id,int x,int tap){
     if(id==SA_NAME)settings_edit_name();
     else if(id==SA_AVATAR)settings_change_avatar();
@@ -4960,6 +5010,8 @@ static void settings_action(int id,int x,int tap){
     else if(id==SA_SWITCH)open_accounts();
     else if(id==SA_LOCK)settings_select_page(1);
     else if(id==SA_SECURITY_MONITOR){g_settings.perf_overlay^=1;settings_save();}
+    else if(id==SA_VAULT_TOGGLE)vault_settings_action(false);
+    else if(id==SA_VAULT_UNLOCK)vault_settings_action(true);
     else if(id==SA_LOCK_SET)password_edit(0);
     else if(id==SA_LOCK_REMOVE&&settings_locked())password_edit(1);
     else if(id==SA_LOGOUT){if(s_settings_page!=7)settings_select_page(7);else{s_logout_req=true;s_settings_open=false;}}
@@ -5089,22 +5141,33 @@ static void draw_settings(void){
         return;
     }
     if(s_settings_page==8){
+        int mode=s_vault_mode;
+        bool opened=tokenstore_unlocked();
+        ui_text_bold_clip(cx,78,FS_BODY,COL_TEXT_BRIGHT,TR("Personal vault (optional)","Cofre pessoal (opcional)"),cw);
+        const char *vault_status=mode==TOKENSTORE_ERROR?TR("Storage error - files preserved","Erro de armazenamento - arquivos preservados"):
+            mode==TOKENSTORE_PASSWORD?(opened?TR("Password enabled - unlocked","Senha ativada - aberto"):TR("Password enabled - locked","Senha ativada - fechado")):
+            opened?TR("Password off - encrypted sessions saved","Senha desligada - sessões salvas e criptografadas"):TR("Encrypted storage unavailable","Armazenamento criptografado indisponível");
+        ui_text_clip(cx,110,FS_SMALL,opened?COL_GREEN:COL_TEXT_MUTED,vault_status,cw);
+        int bw=(cw-10)/2;
+        if(mode!=TOKENSTORE_ERROR){
+            setting_button(SA_VAULT_TOGGLE,cx,140,opened?cw:bw,42,mode==TOKENSTORE_PASSWORD?TR("Disable vault password","Desativar senha do cofre"):TR("Enable vault password","Ativar senha do cofre"),COL_ELEVATED,COL_TEXT_BRIGHT);
+            if(!opened)setting_button(SA_VAULT_UNLOCK,cx+bw+10,140,bw,42,TR("Unlock / retry","Abrir / tentar novamente"),COL_BLURPLE,COL_WHITE);
+        }
+        ui_text_wrapped(cx,192,FS_SMALL,COL_TEXT_MUTED,mode==TOKENSTORE_AUTOMATIC?
+            TR("No startup password. Local key also lives on storage; use a password for stronger protection.","Sem senha ao iniciar. A chave fica no armazenamento; use senha para maior proteção."):
+            TR("Credentials, cache and personal notes remain encrypted. Disabling the password keeps your data.","Credenciais, cache e notas continuam criptografados. Desativar a senha mantém seus dados."),cw,FS_SMALL+4);
         char cache[128];snprintf(cache,sizeof cache,TR("Encrypted image cache: %u MiB (last scan)","Cache criptografado: %u MiB (última leitura)"),imagecache_disk_bytes()/1048576u);
-        ui_text_bold_clip(cx,82,FS_BODY,COL_TEXT_BRIGHT,TR("Local data protection","Proteção de dados locais"),cw);
-        ui_text_clip(cx,116,FS_SMALL,tokenstore_unlocked()?COL_GREEN:COL_TEXT_MUTED,tokenstore_unlocked()?TR("Vault unlocked - AES-256-GCM","Cofre aberto - AES-256-GCM"):TR("Temporary credential session","Sessão temporária de credenciais"),cw);
-        ui_text_clip(cx,150,FS_SMALL,COL_TEXT_MUTED,tokenstore_unlocked()?TR("Account-specific keys; encrypted notes and cache","Chaves por conta; notas e cache criptografados"):TR("No new disk image cache; notes need vault","Sem cache novo em disco; notas exigem cofre"),cw);
-        ui_text_clip(cx,184,FS_SMALL,COL_TEXT_MUTED,cache,cw);
-        ui_text_bold_clip(cx,225,FS_BODY,COL_TEXT_BRIGHT,TR("Connection and voice","Conexão e voz"),cw);
-        ui_text_clip(cx,258,FS_SMALL,COL_TEXT_MUTED,TR("TLS policy: 1.2+ / certificate and hostname required","Política TLS: 1.2+ / certificado e domínio obrigatórios"),cw);
+        ui_text_clip(cx,258,FS_SMALL,COL_TEXT_MUTED,cache,cw);
+        ui_text_clip(cx,290,FS_SMALL,COL_TEXT_MUTED,TR("TLS 1.2+ / certificate and hostname required","TLS 1.2+ / certificado e domínio obrigatórios"),cw);
         char status[128];snprintf(status,sizeof status,TR("Gateway: %s | Voice: %s","Gateway: %s | Voz: %s"),gateway_status(),voice_active()?voice_status():TR("Inactive","Inativa"));
-        ui_text_clip(cx,292,FS_SMALL,COL_TEXT_MUTED,status,cw);
-        ui_text_clip(cx,326,FS_SMALL,COL_TEXT_MUTED,voice_media_ready()?TR("Voice media keys ready","Chaves de mídia de voz prontas"):TR("Voice media keys not ready","Chaves de mídia de voz não prontas"),cw);
+        ui_text_clip(cx,322,FS_SMALL,COL_TEXT_MUTED,status,cw);
+        ui_text_clip(cx,354,FS_SMALL,COL_TEXT_MUTED,voice_media_ready()?TR("Voice media keys ready","Chaves de mídia de voz prontas"):TR("Voice media keys not ready","Chaves de mídia de voz não prontas"),cw);
 #if VD_UNSAFE_VPK
-        ui_text_clip(cx,365,FS_SMALL,COL_TEXT_MUTED,TR("VPK: elevated permissions","VPK: permissões elevadas"),cw);
+        ui_text_clip(cx,386,FS_SMALL,COL_TEXT_MUTED,TR("VPK: elevated permissions","VPK: permissões elevadas"),cw);
 #else
-        ui_text_clip(cx,365,FS_SMALL,COL_TEXT_MUTED,TR("VPK: restricted permission build","VPK: compilação com permissões restritas"),cw);
+        ui_text_clip(cx,386,FS_SMALL,COL_TEXT_MUTED,TR("VPK: restricted permission build","VPK: compilação com permissões restritas"),cw);
 #endif
-        setting_button(SA_SECURITY_MONITOR,cx,414,cw,48,g_settings.perf_overlay?TR("Security monitor: ON","Monitor de segurança: ligado"):TR("Security monitor: OFF","Monitor de segurança: desligado"),COL_ELEVATED,COL_TEXT_BRIGHT);
+        setting_button(SA_SECURITY_MONITOR,cx,426,cw,48,g_settings.perf_overlay?TR("Security monitor: ON","Monitor de segurança: ligado"):TR("Security monitor: OFF","Monitor de segurança: desligado"),COL_ELEVATED,COL_TEXT_BRIGHT);
         return;
     }
     if(s_settings_page==7){ui_text_wrapped(cx,92,FS_BODY,COL_TEXT,TR("Sign out of the current account?","Sair da conta atual?"),cw,FS_BODY+6);setting_button(SA_LOGOUT,cx,170,cw,56,TR("Log out","Sair da conta"),COL_RED,COL_WHITE);return;}
