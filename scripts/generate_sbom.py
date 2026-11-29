@@ -55,7 +55,7 @@ for name, libs, pcs in [
             if m: version=m.group(1).strip();break
         if version: break
     component(name,paths,version)
-commit=subprocess.check_output(["git","rev-parse","HEAD"],cwd=root,text=True).strip()
+commit=subprocess.check_output(["git","-c",f"safe.directory={root}","rev-parse","HEAD"],cwd=root,text=True).strip()
 bom={"bomFormat":"CycloneDX","specVersion":"1.5","version":1,
      "metadata":{"component":{"type":"application","name":"VitaDiscord","version":commit,"bom-ref":"vitadiscord"}},
      "components":components}
