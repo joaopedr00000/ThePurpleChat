@@ -1,0 +1,48 @@
+name: Security analysis
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: ['security/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: security-analysis-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  codeql-host:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - run: sudo apt-get update -qq && sudo apt-get install -y libmbedtls-dev
+      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934
+        with:
+          languages: c-cpp
+          build-mode: manual
+      - name: Compile host-compatible security modules
+        run: |
+          bash tests/host_vault.sh
+          cc -I src -c src/voice/dave_frame.c -o /tmp/dave_frame.o
+      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934
+        with:
+          category: /language:c-cpp/host-security
+  fuzz:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - run: sudo apt-get update -qq && sudo apt-get install -y clang libmbedtls-dev
+      - name: Fuzz DAVE frame parsing and authentication
+        run: |
+          clang -g -O1 -I src -fsanitize=fuzzer,address,undefined src/voice/dave_frame.c tests/fuzz_dave_frame.c -lmbedcrypto -o /tmp/fuzz
+          mkdir -p /tmp/dave-corpus
+          /tmp/fuzz /tmp/dave-corpus -max_len=4096 -max_total_time=45
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: failure()
+        with:
+          name: fuzz-crashes
+          path: crash-*
+          if-no-files-found: ignore
