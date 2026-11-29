@@ -7,6 +7,7 @@
 #include <psp2/io/stat.h>
 #include <psp2/kernel/rng.h>
 #include <mbedtls/gcm.h>
+#include <mbedtls/md.h>
 #include <mbedtls/pkcs5.h>
 #include <mbedtls/platform_util.h>
 
@@ -20,10 +21,14 @@
 #define ITERATIONS 600000u
 #define HDR 44u
 #define TAG 16u
-static const unsigned char magic[8]={'V','D','V','A','U','L','T',1};
+static const unsigned char magic[8]={'V','D','V','A','U','L','T',2};
 static const char *const slots[]={DIR "/vault.a",DIR "/vault.b"};
 typedef struct { uint32_t count; char active[128]; account_t accounts[ACCOUNTS_MAX]; } vault_state;
-#define RECORD (HDR+sizeof(vault_state)+TAG)
+typedef struct { unsigned char nonce[12],cipher[128],tag[16]; } sealed_token;
+typedef struct { char name[64],id[24],avatar[40]; sealed_token token; } sealed_account;
+typedef struct { uint32_t count; char active_id[24]; sealed_token active; sealed_account accounts[ACCOUNTS_MAX]; } sealed_state;
+#define OLD_RECORD (HDR+sizeof(vault_state)+TAG)
+#define RECORD (HDR+sizeof(sealed_state)+TAG)
 static vault_state state;
 static unsigned char master[32],salt[16];
 static uint64_t generation;
@@ -59,24 +64,80 @@ static bool derive(const char *password,const unsigned char *s,unsigned char *ke
     return mbedtls_pkcs5_pbkdf2_hmac_ext(MBEDTLS_MD_SHA256,(const unsigned char*)password,
         strlen(password),s,16,ITERATIONS,32,key)==0;
 }
-static bool decrypt(const unsigned char *b,const unsigned char *key,vault_state *out){
-    mbedtls_gcm_context ctx;mbedtls_gcm_init(&ctx);
-    bool ok=!memcmp(b,magic,8)&&read64(b+36)>0&&
-        mbedtls_gcm_setkey(&ctx,MBEDTLS_CIPHER_ID_AES,key,256)==0&&
-        mbedtls_gcm_auth_decrypt(&ctx,sizeof *out,b+24,12,b,HDR,b+HDR+sizeof *out,TAG,
-                                b+HDR,(unsigned char*)out)==0&&valid(out);
-    mbedtls_gcm_free(&ctx);if(!ok)wipe(out,sizeof *out);return ok;
+/* Per-account and per-purpose keys. The master remains the common trust root. */
+static bool scoped_key(const unsigned char root[32],const char *id,const char *purpose,unsigned char key[32]){
+    char label[96];int n=snprintf(label,sizeof label,"VitaDiscord/v2/%s/%s",purpose,id);
+    if(n<0||n>=(int)sizeof label)return false;
+    return mbedtls_md_hmac(mbedtls_md_info_from_type(MBEDTLS_MD_SHA256),root,32,
+                         (const unsigned char*)label,(size_t)n,key)==0;
+}
+bool tokenstore_account_key(const char *id,const char *purpose,unsigned char key[32]){
+    if(!key)return false;
+    if(!unlocked||!id||!id[0]||strlen(id)>=24||strspn(id,"0123456789")!=strlen(id)||
+       !purpose||!scoped_key(master,id,purpose,key)){wipe(key,32);return false;}
+    return true;
+}
+static bool token_crypt(const unsigned char root[32],const char *id,const char *purpose,
+                        char plain[128],sealed_token *box,bool seal){
+    unsigned char key[32];mbedtls_gcm_context ctx;mbedtls_gcm_init(&ctx);
+    bool ok=scoped_key(root,id,purpose,key)&&mbedtls_gcm_setkey(&ctx,MBEDTLS_CIPHER_ID_AES,key,256)==0;
+    if(ok&&seal)ok=sceKernelGetRandomNumber(box->nonce,12)>=0&&
+      mbedtls_gcm_crypt_and_tag(&ctx,MBEDTLS_GCM_ENCRYPT,128,box->nonce,12,
+        (const unsigned char*)id,strlen(id),(const unsigned char*)plain,box->cipher,16,box->tag)==0;
+    else if(ok)ok=mbedtls_gcm_auth_decrypt(&ctx,128,box->nonce,12,
+        (const unsigned char*)id,strlen(id),box->tag,16,box->cipher,(unsigned char*)plain)==0;
+    mbedtls_gcm_free(&ctx);wipe(key,sizeof key);return ok;
+}
+static bool encode(const vault_state *s,const unsigned char root[32],sealed_state *out){
+    memset(out,0,sizeof *out);out->count=s->count;
+    for(unsigned i=0;i<s->count;i++)if(s->active[0]&&!strcmp(s->active,s->accounts[i].token)){
+        memcpy(out->active_id,s->accounts[i].id,sizeof out->active_id);break;
+    }
+    char plain[128];memcpy(plain,s->active,sizeof plain);
+    bool ok=token_crypt(root,out->active_id,"active-session",plain,&out->active,true);
+    for(unsigned i=0;ok&&i<s->count;i++){
+        const account_t *a=&s->accounts[i];sealed_account *b=&out->accounts[i];
+        memcpy(b->id,a->id,sizeof b->id);memcpy(b->name,a->name,sizeof b->name);
+        memcpy(b->avatar,a->avatar,sizeof b->avatar);memcpy(plain,a->token,sizeof plain);
+        ok=token_crypt(root,b->id,"credential",plain,&b->token,true);
+    }
+    wipe(plain,sizeof plain);return ok;
+}
+static bool decode(sealed_state *s,const unsigned char root[32],vault_state *out){
+    memset(out,0,sizeof *out);
+    if(s->count>ACCOUNTS_MAX||!text_ok(s->active_id,sizeof s->active_id))return false;
+    out->count=s->count;
+    bool ok=token_crypt(root,s->active_id,"active-session",out->active,&s->active,false);
+    for(unsigned i=0;ok&&i<s->count;i++){
+        sealed_account *a=&s->accounts[i];account_t *b=&out->accounts[i];
+        if(!text_ok(a->id,sizeof a->id)){ok=false;break;}
+        memcpy(b->id,a->id,sizeof b->id);memcpy(b->name,a->name,sizeof b->name);
+        memcpy(b->avatar,a->avatar,sizeof b->avatar);
+        ok=token_crypt(root,b->id,"credential",b->token,&a->token,false);
+    }
+    return ok&&valid(out);
+}
+static bool decrypt(const unsigned char *b,size_t len,const unsigned char *key,vault_state *out){
+    mbedtls_gcm_context ctx;mbedtls_gcm_init(&ctx);sealed_state payload;
+    bool ok=!memcmp(b,magic,7)&&read64(b+36)>0&&
+        mbedtls_gcm_setkey(&ctx,MBEDTLS_CIPHER_ID_AES,key,256)==0;
+    if(ok&&b[7]==1&&len==OLD_RECORD)
+        ok=mbedtls_gcm_auth_decrypt(&ctx,sizeof *out,b+24,12,b,HDR,b+HDR+sizeof *out,TAG,b+HDR,(unsigned char*)out)==0&&valid(out);
+    else if(ok&&b[7]==2&&len==RECORD)
+        ok=mbedtls_gcm_auth_decrypt(&ctx,sizeof payload,b+24,12,b,HDR,b+HDR+sizeof payload,TAG,b+HDR,(unsigned char*)&payload)==0&&decode(&payload,key,out);
+    else ok=false;
+    mbedtls_gcm_free(&ctx);wipe(&payload,sizeof payload);if(!ok)wipe(out,sizeof *out);return ok;
 }
 static bool persist(const vault_state *next){
     if(!unlocked||generation==UINT64_MAX||!valid(next))return false;
-    unsigned char b[RECORD],check[RECORD];vault_state recovered;
+    unsigned char b[RECORD],check[RECORD];vault_state recovered;sealed_state payload;
     memset(b,0,sizeof b);memcpy(b,magic,8);memcpy(b+8,salt,16);
     put64(b+36,generation+1);
-    bool ok=sceKernelGetRandomNumber(b+24,12)>=0;
+    bool ok=sceKernelGetRandomNumber(b+24,12)>=0&&encode(next,master,&payload);
     mbedtls_gcm_context ctx;mbedtls_gcm_init(&ctx);
     if(ok)ok=mbedtls_gcm_setkey(&ctx,MBEDTLS_CIPHER_ID_AES,master,256)==0&&
-        mbedtls_gcm_crypt_and_tag(&ctx,MBEDTLS_GCM_ENCRYPT,sizeof *next,b+24,12,b,HDR,
-            (const unsigned char*)next,b+HDR,TAG,b+HDR+sizeof *next)==0;
+        mbedtls_gcm_crypt_and_tag(&ctx,MBEDTLS_GCM_ENCRYPT,sizeof payload,b+24,12,b,HDR,
+            (const unsigned char*)&payload,b+HDR,TAG,b+HDR+sizeof payload)==0;
     mbedtls_gcm_free(&ctx);
     int dest=active_slot==0?1:0;
     bool opened=false;
@@ -93,14 +154,14 @@ static bool persist(const vault_state *next){
         }
     }
     if(ok)ok=read_exact(slots[dest],check,sizeof check)&&!memcmp(b,check,sizeof b)&&
-        decrypt(check,master,&recovered)&&!memcmp(next,&recovered,sizeof recovered);
+        decrypt(check,sizeof check,master,&recovered)&&!memcmp(next,&recovered,sizeof recovered);
     if(ok){
         int old=active_slot;
         state=*next;generation++;active_slot=dest;
         /* The old slot is removed only after authenticated readback. */
         if(old>=0){sceIoRemove(slots[old]);sceIoSync("ux0:",0);}
     }else if(opened){sceIoRemove(slots[dest]);sceIoSync("ux0:",0);}
-    wipe(b,sizeof b);wipe(check,sizeof check);wipe(&recovered,sizeof recovered);
+    wipe(b,sizeof b);wipe(check,sizeof check);wipe(&recovered,sizeof recovered);wipe(&payload,sizeof payload);
     return ok;
 }
 void tokenstore_lock(void){
@@ -155,16 +216,18 @@ bool tokenstore_open(const char *password,bool create){
     tokenstore_lock();
     if(!password||!password[0])return false;
     if(tokenstore_exists()){
-        unsigned char b[RECORD],key[32];vault_state candidate;
+        unsigned char b[RECORD],key[32];vault_state candidate;bool upgrade=false;
         for(int i=0;i<2;i++){
-            if(read_exact(slots[i],b,sizeof b)&&!memcmp(b,magic,8)&&
-               derive(password,b+8,key)&&decrypt(b,key,&candidate)&&
+            size_t len=read_exact(slots[i],b,RECORD)?RECORD:read_exact(slots[i],b,OLD_RECORD)?OLD_RECORD:0;
+            if(len&&!memcmp(b,magic,7)&&
+               derive(password,b+8,key)&&decrypt(b,len,key,&candidate)&&
                read64(b+36)>generation){
                 state=candidate;memcpy(master,key,32);memcpy(salt,b+8,16);
-                generation=read64(b+36);active_slot=i;unlocked=true;
+                generation=read64(b+36);active_slot=i;unlocked=true;upgrade=b[7]==1;
             }
             wipe(b,sizeof b);wipe(key,sizeof key);wipe(&candidate,sizeof candidate);
         }
+        if(unlocked&&upgrade&&!persist(&state)){tokenstore_lock();return false;}
         return unlocked;
     }
     if(!create)return false;
