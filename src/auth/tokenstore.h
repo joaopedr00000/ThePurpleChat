@@ -18,6 +18,7 @@ void tokenstore_lock(void);
 bool tokenstore_account_key(const char *id,const char *purpose,unsigned char key[32]);
 
 bool tokenstore_save(const char *token);
+bool tokenstore_save_account(const char *token,const char *name,const char *id,const char *avatar);
 
 // Load the token into out (NUL-terminated). False if none stored.
 bool tokenstore_load(char *out, size_t out_cap);
