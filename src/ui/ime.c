@@ -47,10 +47,10 @@ bool ime_get_text(const char *title, const char *initial,
         if (r != 0) break;  // 1 = Enter/Send, -1 = Close
 
         if (pressed & SCE_CTRL_START) {
-            console_logf("[ime] START cancel (%d frames)", frames);
-            inlinekbd_close();
-            r = -1;
-            break;
+            console_logf("[ime] START cancel requested (%d frames)", frames);
+            inlinekbd_request_finish(0);
+            // Keep presenting/pumping until the native dialog has terminated.
+            // Returning here used to leave a live IME behind.
         }
     }
     console_dbgf("[ime] get_text done r=%d frames=%d", r, frames);
@@ -84,14 +84,31 @@ bool ime_get_secret(const char *title, char *out, size_t cap)
     p.textBoxMode=SCE_IME_DIALOG_TEXTBOX_MODE_PASSWORD;
     p.title=title16; p.initialText=initial; p.inputTextBuffer=input; p.maxTextLength=256;
     if (sceImeDialogInit(&p)<0) return false;
-    while (sceImeDialogGetStatus()!=SCE_COMMON_DIALOG_STATUS_FINISHED) {
+    bool aborted=false,finished=false;
+    SceCtrlData pad={0};sceCtrlPeekBufferPositive(0,&pad,1);
+    unsigned previous=pad.buttons;
+    int ticks=0;
+    for(;;){
+        int status=sceImeDialogGetStatus();
+        if(status==SCE_COMMON_DIALOG_STATUS_FINISHED){finished=true;break;}
+        if(status==SCE_COMMON_DIALOG_STATUS_NONE)break;
+        memset(&pad,0,sizeof pad);sceCtrlPeekBufferPositive(0,&pad,1);
+        if((pad.buttons&~previous)&SCE_CTRL_START)aborted=true;
+        previous=pad.buttons;
+        if(aborted&&ticks++%30==0)sceImeDialogAbort();
         vita2d_start_drawing(); vita2d_clear_screen(); vita2d_end_drawing();
-        vita2d_common_dialog_update(); vita2d_swap_buffers();
+        vita2d_common_dialog_update(); vita2d_wait_rendering_done();vita2d_swap_buffers();
         sceKernelDelayThread(8000);
     }
     SceImeDialogResult result={0};
-    bool ok=sceImeDialogGetResult(&result)>=0 && result.button==SCE_IME_DIALOG_BUTTON_ENTER;
-    sceImeDialogTerm();
+    bool ok=finished&&!aborted&&sceImeDialogGetResult(&result)>=0 && result.button==SCE_IME_DIALOG_BUTTON_ENTER;
+    while(sceImeDialogGetStatus()!=SCE_COMMON_DIALOG_STATUS_NONE){
+        vita2d_wait_rendering_done();
+        if(sceImeDialogTerm()>=0)break;
+        vita2d_start_drawing();vita2d_clear_screen();vita2d_end_drawing();
+        vita2d_common_dialog_update();vita2d_wait_rendering_done();vita2d_swap_buffers();
+        sceKernelDelayThread(8000);
+    }
     size_t n=0;
     if (ok) for (size_t i=0;i<256 && input[i];++i) {
         unsigned cp=input[i];
