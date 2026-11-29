@@ -12,6 +12,7 @@ int voice_ping_ms(void);
 void voice_incoming_update(const char *channel,int ringing);
 void voice_call_ring_update(const char *channel,int ringing,int ended);
 int voice_incoming(char *channel);
+int voice_outgoing_waiting(void);
 int voice_accept(const char *channel,const char *token,const char *ca);
 
 // Discord voice client: join handshake (main-gateway op4 -> VOICE_SERVER_UPDATE
