@@ -10,6 +10,8 @@ bool tokenstore_exists(void);
 bool tokenstore_open(const char *password, bool create);
 bool tokenstore_unlocked(void);
 void tokenstore_lock(void);
+// Derive an account/purpose-specific 256-bit key; caller must wipe it.
+bool tokenstore_account_key(const char *id,const char *purpose,unsigned char key[32]);
 
 bool tokenstore_save(const char *token);
 
