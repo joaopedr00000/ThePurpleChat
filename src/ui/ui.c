@@ -7,12 +7,17 @@
 #include <string.h>
 
 #include <vita2d.h>
+#include <ft2build.h>
+#include FT_FREETYPE_H
 
 static vita2d_texture *s_emoji_atlas;
 
 static char s_reg_path[256], s_semi_path[256];
 static vita2d_font *s_base_reg, *s_base_semi;
-static vita2d_pvf  *s_pad_pvf;
+static vita2d_pvf  *s_pad_pvf,*s_fallback_pvf;
+static FT_Library s_probe_lib;
+static FT_Face s_probe_face;
+static float s_fallback_height=16.0f;
 
 #define FONT_MAX_SLOTS 40
 static struct { int size; bool bold; vita2d_font *f; } s_fslots[FONT_MAX_SLOTS];
@@ -54,6 +59,9 @@ bool ui_init(const char *regular_ttf, const char *semibold_ttf,
         s_emoji_atlas = vita2d_load_PNG_file(emoji_atlas_png);
     // System font with the PS button glyphs.
     s_pad_pvf = vita2d_load_custom_pvf("sa0:data/font/pvf/psexchar.pvf");
+    s_fallback_pvf=vita2d_load_default_pvf();
+    if(s_fallback_pvf){int h=vita2d_pvf_text_height(s_fallback_pvf,1.0f,"A");if(h>0)s_fallback_height=(float)h;}
+    if(!FT_Init_FreeType(&s_probe_lib))FT_New_Face(s_probe_lib,s_reg_path,0,&s_probe_face);
     // Pre-create a handle per UI text size; rasterization happens in ui_prime_glyphs.
     for (unsigned i = 0; i < sizeof(s_ui_sizes) / sizeof(s_ui_sizes[0]); i++) {
         font_for(s_ui_sizes[i], false);
@@ -92,6 +100,9 @@ void ui_fini(void)
     if (s_base_reg) vita2d_free_font(s_base_reg);
     if (s_emoji_atlas) vita2d_free_texture(s_emoji_atlas);
     if (s_pad_pvf) vita2d_free_pvf(s_pad_pvf);
+    if(s_fallback_pvf)vita2d_free_pvf(s_fallback_pvf);s_fallback_pvf=NULL;
+    if(s_probe_face)FT_Done_Face(s_probe_face);s_probe_face=NULL;
+    if(s_probe_lib)FT_Done_FreeType(s_probe_lib);s_probe_lib=NULL;
     s_base_reg = s_base_semi = NULL; s_emoji_atlas = NULL; s_pad_pvf = NULL;
 }
 
@@ -302,8 +313,20 @@ static int draw_mixed(vita2d_font *f, int x, int y, int size, unsigned color,
             cx += adv;
             continue;
         }
-        int l = (int)(p - start);
-        if (rl + l < (int)sizeof(run) - 1) { memcpy(run + rl, start, l); rl += l; }
+        int l=(int)(p-start);
+        // Use firmware fonts when Inter lacks a glyph; measuring follows the
+        // same path as drawing, so CJK names and labels remain clipped correctly.
+        if(cp>=128&&s_probe_face&&!FT_Get_Char_Index(s_probe_face,cp)&&s_fallback_pvf){
+            if(rl){run[rl]=0;if(draw)vita2d_font_draw_text(f,cx,y,color,size,run);cx+=vita2d_font_text_width(f,size,run);rl=0;}
+            char ch[8]={0};if(l>0&&l<8)memcpy(ch,start,l);
+            float scale=(float)size*0.78f/s_fallback_height;
+            int w=vita2d_pvf_text_width(s_fallback_pvf,scale,ch);
+            if(w>0){if(draw)vita2d_pvf_draw_text(s_fallback_pvf,cx,y,color,scale,ch);cx+=w;}
+            else{if(draw)vita2d_font_draw_text(f,cx,y,color,size,"?");cx+=vita2d_font_text_width(f,size,"?");}
+            continue;
+        }
+        if(rl+l>=(int)sizeof(run)-1){run[rl]=0;if(draw)vita2d_font_draw_text(f,cx,y,color,size,run);cx+=vita2d_font_text_width(f,size,run);rl=0;}
+        if(l>0&&l<5){memcpy(run+rl,start,l);rl+=l;}
     }
     if (rl) { run[rl] = '\0';
               if (draw) vita2d_font_draw_text(f, cx, y, color, size, run);
