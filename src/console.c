@@ -11,7 +11,7 @@
 #include <psp2/io/fcntl.h>
 #include <psp2/io/stat.h>
 
-#define LOG_DIR "ux0:data/discord/logs/"
+#define LOG_DIR "ux0:data/tpc-demo/logs/"
 #define LOG_PATH LOG_DIR "log.txt"
 #define PREV_PATH LOG_DIR "log.prev.txt"
 #define EXPORT_PATH LOG_DIR "diagnostics.txt"

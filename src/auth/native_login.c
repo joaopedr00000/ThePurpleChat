@@ -91,7 +91,7 @@ nl_result nl_send_sms(nl_session *s,const char *ca){
 // Import only an explicitly supplied, previously authorized native session.
 // Never read a browser profile, cookies or password. Never log file contents.
 int nl_import(char *token,size_t cap){
-    char buf[4097];SceUID fd=sceIoOpen("ux0:data/discord/account/import.json",SCE_O_RDONLY,0);
+    char buf[4097];SceUID fd=sceIoOpen("ux0:data/tpc-demo/account/import.json",SCE_O_RDONLY,0);
     if(fd<0)return -1;
     int n=sceIoRead(fd,buf,sizeof buf);sceIoClose(fd);
     if(n<=0||n>4096){nl_wipe(buf,sizeof buf);return -2;}

@@ -37,16 +37,16 @@ int main(int argc,char**argv){
     unchanged("ux0:data/cordless/vault.a");
     unchanged("ux0:data/cordless/AutoUpdate/pending");
     unchanged("ux0:data/unrelated.txt");
-    assert(!access("ux0:data/discord/cache/images",F_OK));
-    assert(!access("ux0:data/discord/media/sounds",F_OK));
-    file("ux0:data/discord/account/vault.a");
+    assert(!access("ux0:data/tpc-demo/cache/images",F_OK));
+    assert(!access("ux0:data/tpc-demo/media/sounds",F_OK));
+    file("ux0:data/tpc-demo/account/vault.a");
     assert(storage_prepare());
-    unchanged("ux0:data/discord/account/vault.a");
+    unchanged("ux0:data/tpc-demo/account/vault.a");
     unchanged("ux0:data/cordless/vault.a");
-    assert(!rmdir("ux0:data/discord/cache/images"));
-    file("ux0:data/discord/cache/images");
+    assert(!rmdir("ux0:data/tpc-demo/cache/images"));
+    file("ux0:data/tpc-demo/cache/images");
     assert(!storage_prepare());
-    unchanged("ux0:data/discord/cache/images");
+    unchanged("ux0:data/tpc-demo/cache/images");
     unchanged("ux0:data/cordless/vault.a");
     puts("storage preservation and restart tests passed");
 }

@@ -41,7 +41,7 @@ static long long now_ms(void)
     return (long long)(t.tick / 1000);
 }
 
-#define CL_VERSION "1.0.1 Beta 1"  // shown in Settings > About
+#define CL_VERSION "1.0.1 Demo"  // shown in Settings > About
 
 #define RAIL_W     64
 #define SIDE_X     RAIL_W
@@ -106,7 +106,7 @@ typedef struct {unsigned magic;int nc,nf,no;char cats[FOLD_CAP][24],opened[MAX_G
 static folder_prefs fp;
 static char fp_uid[24];
 static unsigned s_cat_foldgen;
-static void folder_path(char *p,size_t n){snprintf(p,n,"ux0:data/discord/account/folders/%s.bin",fp_uid);}
+static void folder_path(char *p,size_t n){snprintf(p,n,"ux0:data/tpc-demo/account/folders/%s.bin",fp_uid);}
 static void folder_load(void){
     char uid[24];snprintf(uid,sizeof uid,"%s",store_me_id());
     if(!uid[0]||strspn(uid,"0123456789")!=strlen(uid)||!strcmp(uid,fp_uid))return;
@@ -770,7 +770,7 @@ static void mark_guild_read(void)
 }
 
 // last-open view; empty guild id = DM/home
-#define LASTVIEW_PATH "ux0:data/discord/settings/lastview.txt"
+#define LASTVIEW_PATH "ux0:data/tpc-demo/settings/lastview.txt"
 static void save_last_view(const char *gid, const char *cid)
 {
     if (!cid || !cid[0]) return;
@@ -1138,7 +1138,7 @@ static void attach_video(void){
     s_video_n=s_video_sel=s_video_scroll=s_video_scanned=0;
     snprintf(s_video_cid,sizeof s_video_cid,"%s",s_open_ch.id);
     imagecache_pause(true);
-    video_scan("ux0:video",0);video_scan("ux0:picture",0);video_scan("ux0:data/discord/media",0);
+    video_scan("ux0:app/" APP_TITLEID "/data/demo",0);
     video_mode_set(1);
 }
 void browser_video_modal_input(unsigned pressed,int tap_x,int tap_y,bool tap){
@@ -2217,7 +2217,7 @@ static void preview_open(void){char cid[24],mid[24];snprintf(cid,24,"%s",s_previ
 typedef struct {char id[24],name[80],server[96];int mentions;bool unread;} inbox_row;
 static inbox_row inbox_rows[512];static int inbox_n,inbox_sel;
 static unsigned long long inbox_refresh;
-static void favorites_path(char out[128]){snprintf(out,128,"ux0:data/discord/account/favorites/%s.bin",s_fav_user);}
+static void favorites_path(char out[128]){snprintf(out,128,"ux0:data/tpc-demo/account/favorites/%s.bin",s_fav_user);}
 static void favorites_load(void){
     const char *uid=store_me_id();if(!uid||!*uid||strspn(uid,"0123456789")!=strlen(uid)||!strcmp(uid,s_fav_user))return;
     snprintf(s_fav_user,sizeof s_fav_user,"%s",uid);s_fav_n=0;char path[128];favorites_path(path);
@@ -5264,7 +5264,7 @@ refresh:
         if(uid[0]&&s_token[0]){
             if(!tokenstore_save_account(s_token,name,uid,avatar))
                 set_toast(TR("Current session could not be saved","Não foi possível salvar a sessão atual"));
-            else sceIoRemove("ux0:data/discord/account/token.txt");
+            else sceIoRemove("ux0:data/tpc-demo/account/token.txt");
             imagecache_set_account(uid);
         }
     }
@@ -5343,7 +5343,7 @@ static void draw_settings(void){
     store_lock();snprintf(name,sizeof name,"%s",store_me_name());snprintf(username,sizeof username,"%s",store_me_username());snprintf(uid,sizeof uid,"%s",store_me_id());snprintf(avatar,sizeof avatar,"%s",store_me_avatar());store_unlock();
     if(uid[0]&&avatar[0])snprintf(u,sizeof u,"https://cdn.discordapp.com/avatars/%s/%s.png?size=128",uid,avatar);
     ui_text_bold_clip(18,18,FS_HEADER,COL_TEXT_BRIGHT,TR("Settings","Configurações"),SETTINGS_NAV_W-36);
-    ui_text_clip(18,51,FS_TINY,COL_TEXT_MUTED,TR("Discord for PS Vita","Discord para PS Vita"),SETTINGS_NAV_W-36);
+    ui_text_clip(18,51,FS_TINY,COL_TEXT_MUTED,TR("Offline demo / fictional data","Demo offline / dados fictícios"),SETTINGS_NAV_W-36);
     const char *lab[]={TR("Account","Conta"),TR("App lock","Bloqueio por senha"),TR("Voice & video","Voz e vídeo"),TR("Appearance","Aparência"),TR("Accessibility","Acessibilidade"),TR("System","Sistema"),TR("Language & time","Idioma e horário"),TR("Log out","Sair"),TR("Security & privacy","Segurança e privacidade"),TR("Diagnostics","Diagnóstico")};
     const phosphor_icon ico[]={PI_USER,PI_SHIELD,PI_MICROPHONE,PI_PAINT_BRUSH,PI_TEXT_AA,PI_MONITOR,PI_TRANSLATE,PI_SIGN_OUT,PI_SHIELD,PI_CODE};
     for(int i=0;i<SETTINGS_PAGE_COUNT;i++){int page=s_settings_pages[i],y=88+i*SETTINGS_NAV_STEP,active=page==s_settings_page||(page==0&&s_settings_page==1);
@@ -5451,7 +5451,7 @@ static void draw_settings(void){
         setting_button(SA_DIAG_EXPORT,cx,263,cw,48,TR("Export local diagnostic report","Exportar relatório local"),COL_BLURPLE,COL_WHITE);
         setting_button(SA_DIAG_CLEAR,cx,322,cw,48,TR("Clear local logs","Limpar registros locais"),COL_RED,COL_WHITE);
         int ds=console_request_status();ui_text_clip(cx,385,FS_SMALL,COL_TEXT_MUTED,ds==1?TR("Working...","Processando..."):ds==2?TR("Completed","Concluído"):ds<0?TR("Operation failed","Falha na operação"):TR("No pending operation","Nenhuma operação pendente"),cw);
-        ui_text_clip(cx,417,FS_TINY,COL_TEXT_MUTED,"ux0:data/discord/logs/diagnostics.txt",cw);
+        ui_text_clip(cx,417,FS_TINY,COL_TEXT_MUTED,"ux0:data/tpc-demo/logs/diagnostics.txt",cw);
         ui_text_wrapped(cx,447,FS_SMALL,COL_TEXT_MUTED,TR("Review the report before sharing. Nothing is sent automatically.","Revise o relatório antes de compartilhar. Nada é enviado automaticamente."),cw,FS_SMALL+4);return;
     }
     if(s_settings_page==7){ui_text_wrapped(cx,92,FS_BODY,COL_TEXT,TR("Sign out of the current account?","Sair da conta atual?"),cw,FS_BODY+6);setting_button(SA_LOGOUT,cx,170,cw,56,TR("Log out","Sair da conta"),COL_RED,COL_WHITE);return;}
@@ -6113,8 +6113,8 @@ static void open_personal_note(void){
     if(!tokenstore_account_key(uid,"personal-notes",key)){
         set_toast(TR("Unlock vault to use local notes","Abra o cofre para usar notas locais"));return;
     }
-    snprintf(path,sizeof path,"ux0:data/discord/account/notes/%s.vdp",uid);
-    snprintf(legacy,sizeof legacy,"ux0:data/discord/account/notes/%s.txt",uid);
+    snprintf(path,sizeof path,"ux0:data/tpc-demo/account/notes/%s.vdp",uid);
+    snprintf(legacy,sizeof legacy,"ux0:data/tpc-demo/account/notes/%s.txt",uid);
     int rc=privatefile_read(path,key,sizeof note-1,&buf,&n);
     if(rc<0){set_toast(TR("Encrypted note unreadable","Nota criptografada ilegível"));goto done;}
     if(rc==1){memcpy(note,buf,n);mbedtls_platform_zeroize(buf,n+1);free(buf);buf=NULL;}
@@ -6426,7 +6426,7 @@ static void draw_pad_options(void){
     }
     ui_text_clip(238,461,FS_SMALL,COL_TEXT_MUTED,TR("X: confirm | O: back","X: confirmar | O: voltar"),480);
 }
-void browser_draw(void)
+static void browser_draw_inner(void)
 {
     s_call_compact_rect[2]=0;
     if(voice_mic_test_active()&&(!s_settings_open||s_settings_page!=2))voice_mic_test_stop();
@@ -6488,3 +6488,5 @@ void browser_draw(void)
     draw_inline_composer();  // on top: the live message box under the keyboard
     if(audio_player_visible())audio_player_draw();
 }
+
+void browser_draw(void){browser_draw_inner();ui_text(4,2,FS_TINY,COL_TEXT_MUTED,"DEMO");}

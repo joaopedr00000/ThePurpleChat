@@ -14,8 +14,8 @@ project(discord C CXX)
 include("${VITASDK}/share/vita.cmake" REQUIRED)
 
 ## App identity ---------------------------------------------------------------
-set(VITA_APP_NAME  "Discord")
-set(VITA_TITLEID   "VDSC00001")
+set(VITA_APP_NAME  "Discord Demo")
+set(VITA_TITLEID   "TPCD00001")
 set(VITA_VERSION   "01.15" CACHE STRING "Monotonic VPK APP_VER (NN.NN)")
 
 set(CMAKE_C_STANDARD 11)
@@ -34,22 +34,21 @@ option(CORDLESS_INSECURE_TLS "Obsolete insecure TLS option (rejected)" OFF)
 ## Sources --------------------------------------------------------------------
 add_executable(${PROJECT_NAME}
   src/main.c
+  src/demo/demo_api.c
+  src/demo/demo_voice.c
+  src/demo/demo_transport.c
   src/storage.c
   src/update/updater.c
   src/update/notice.c
   src/update/notice_format.c
   src/console.c
   src/log_format.c
-  src/net_common.c
   src/tls/vita_mbedtls_port.c
-  src/tls/https_get.c
   src/tls/ca_bundle.c
-  src/tls/ws_client.c
   src/media/sounds.c
   src/media/mp4.c
   src/media/video_player.c
   src/media/audio_player.c
-  src/media/record.c
   src/util/b64.c
   src/util/clipboard.c
   src/auth/racrypto.c
@@ -57,11 +56,7 @@ add_executable(${PROJECT_NAME}
   src/auth/native_login.c
   src/auth/tokenstore.c
   src/auth/privatefile.c
-  src/api/discord.c
-  src/gateway/gateway.c
-  src/voice/voice.c
   src/voice/voice_crypto.c
-  src/voice/voice_audio.c
   src/voice/dave_frame.c
   src/voice/dave.cpp
   src/model/store.c
@@ -70,8 +65,6 @@ add_executable(${PROJECT_NAME}
   src/ui/qr.c
   src/ui/ime.c
   src/ui/inlinekbd.c
-  src/ui/photo.c
-  src/ui/camera.c
   src/ui/theme.c
   src/ui/phosphor.c
   src/ui/ui.c
@@ -111,7 +104,7 @@ execute_process(COMMAND git -c safe.directory=${CMAKE_SOURCE_DIR} rev-parse --sh
 if(NOT TPC_REVISION MATCHES "^[0-9a-f]+$")
   set(TPC_REVISION "unknown")
 endif()
-target_compile_definitions(${PROJECT_NAME} PRIVATE APP_TITLEID="${VITA_TITLEID}" APP_VERSION="${VITA_VERSION}" APP_RELEASE="1.0.1-beta.1" APP_REVISION="${TPC_REVISION}")
+target_compile_definitions(${PROJECT_NAME} PRIVATE APP_TITLEID="${VITA_TITLEID}" APP_VERSION="${VITA_VERSION}" APP_RELEASE="1.0.1-demo" APP_REVISION="${TPC_REVISION}")
 
 if(CORDLESS_AUTOEXIT)
   target_compile_definitions(${PROJECT_NAME} PRIVATE CORDLESS_AUTOEXIT=1)
@@ -233,6 +226,14 @@ vita_create_vpk(${PROJECT_NAME}.vpk ${VITA_TITLEID} ${PROJECT_NAME}.self
   VERSION ${VITA_VERSION}
   NAME    ${VITA_APP_NAME}
   ${SOUND_VPK_FILES}
+  FILE assets/demo/sample.jpg data/demo/sample.jpg
+  FILE assets/demo/sample.mp4 data/demo/sample.mp4
+  FILE assets/demo/sample.wav data/demo/sample.wav
+  FILE assets/demo/avatar1.jpg data/demo/avatar1.jpg
+  FILE assets/demo/avatar2.jpg data/demo/avatar2.jpg
+  FILE assets/demo/avatar3.jpg data/demo/avatar3.jpg
+  FILE assets/demo/avatar4.jpg data/demo/avatar4.jpg
+  FILE assets/demo/avatar5.jpg data/demo/avatar5.jpg
   # Custom LiveArea art (scripts/gen_livearea.py).
   FILE    sce_sys/icon0.png                     sce_sys/icon0.png
   FILE    sce_sys/pic0.png                      sce_sys/pic0.png

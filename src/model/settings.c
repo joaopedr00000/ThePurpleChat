@@ -13,7 +13,7 @@
 // Older VitaSDK headers omit this firmware export (SceAudioIn NID A0EB852F).
 extern int sceAudioInSelectInput(int mode);
 
-#define DATA_DIR      "ux0:data/discord/settings"
+#define DATA_DIR      "ux0:data/tpc-demo/settings"
 #define SETTINGS_PATH DATA_DIR "/settings.bin"
 #define SETTINGS_MAGIC 0x434C5331u  // 'CLS1'
 

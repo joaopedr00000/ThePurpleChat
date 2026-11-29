@@ -27,7 +27,7 @@
 #include <psp2/kernel/processmgr.h>
 #include <psp2/kernel/threadmgr.h>
 
-#define ROOT "ux0:data/discord/updates"
+#define ROOT "ux0:data/tpc-demo/updates"
 #define TX ROOT "/transaction"
 #define JOURNAL TX "/pending"
 #define FAILED ROOT "/update-failed.txt"

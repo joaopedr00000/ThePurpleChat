@@ -71,7 +71,7 @@ static void begin_qr_login(void);  // fwd
 
 static bool load_token_txt(char *out, size_t cap)
 {
-    SceUID fd = sceIoOpen("ux0:data/discord/account/token.txt", SCE_O_RDONLY, 0);
+    SceUID fd = sceIoOpen("ux0:data/tpc-demo/account/token.txt", SCE_O_RDONLY, 0);
     if (fd < 0) return false;
     char buf[256];
     int r = sceIoRead(fd, buf, sizeof(buf) - 1);
@@ -155,7 +155,7 @@ static void validate_token(void)
             tokenstore_open(NULL,true);
         bool saved=tokenstore_unlocked()&&tokenstore_save_account(g_token,
             g_me.global_name[0]?g_me.global_name:g_me.username,g_me.id,g_me.avatar);
-        if(saved){sceIoRemove("ux0:data/discord/account/token.txt");console_logf("[vault] session saved (encrypted)");}
+        if(saved){sceIoRemove("ux0:data/tpc-demo/account/token.txt");console_logf("[vault] session saved (encrypted)");}
         else console_logf("[vault] session not saved");
         snprintf(g_msg, sizeof(g_msg), "");
         if (!g_app_started) {
@@ -175,7 +175,7 @@ static void validate_token(void)
         console_logf("[app] token rejected (401) -- clearing saved login");
         tokenstore_clear();
         // drop the rejected token.txt too
-        sceIoRemove("ux0:data/discord/account/token.txt");
+        sceIoRemove("ux0:data/tpc-demo/account/token.txt");
         g_token[0] = '\0';
         snprintf(g_msg, sizeof(g_msg), TR("Saved login expired - add a fresh token.","Sessão expirada. Entre novamente."));
         begin_qr_login();
@@ -195,6 +195,9 @@ static void validate_token(void)
 
 static void begin_qr_login(void)
 {
+    /* Demo account reset: never request QR or credentials. */
+    snprintf(g_token,sizeof g_token,"demo-a");g_validate_tries=0;g_validate_next=0;g_validate_cancel=false;g_state=ST_VALIDATING;return;
+#if 0
     g_login_form=false;g_login_edit=0;nl_wipe(g_form_password,sizeof g_form_password);nl_wipe(g_form_login,sizeof g_form_login);
     console_dbgf("[app] starting QR login");
     g_state = ST_QR;
@@ -205,6 +208,7 @@ static void begin_qr_login(void)
     } else {
         snprintf(g_msg, sizeof(g_msg), TR("Connection problem - retrying...","Problema de conexão. Tentando novamente..."));
     }
+#endif
 }
 
 static void try_manual_token(void)
@@ -314,7 +318,7 @@ static void alternate_login(int kind)
     if(kind==2){
         int r=nl_import(g_token,sizeof g_token);
         if(!r){g_validate_tries=0;g_validate_next=0;g_state=ST_VALIDATING;}
-        else snprintf(g_msg,sizeof g_msg,r==-1?"JSON not found: ux0:data/discord/account/import.json":TR("Invalid session JSON.","JSON de sessão inválido."));
+        else snprintf(g_msg,sizeof g_msg,r==-1?"JSON not found: ux0:data/tpc-demo/account/import.json":TR("Invalid session JSON.","JSON de sessão inválido."));
         return;
     }
     g_login_form=true;g_form_focus=0;g_msg[0]=0;
@@ -543,7 +547,7 @@ static void pump_qr_login(void)
 int main(void)
 {
     bool storage_ok=storage_prepare();
-    if(storage_ok&&!update_recover_startup()){sceKernelExitProcess(0);return 0;}
+    /* Demo has no updater or remote notices. */
     // Pin the main/render thread to CPU core 0; workers run on other cores.
     sceKernelChangeThreadCpuAffinityMask(sceKernelGetThreadId(),
                                          SCE_KERNEL_CPU_MASK_USER_0);
@@ -558,7 +562,7 @@ int main(void)
         for(;;){
             vita2d_start_drawing();vita2d_clear_screen();
             vita2d_pgf_draw_text(g_font,32,100,1.0f,0xffffffff,"Storage setup failed / Falha no armazenamento.");
-            vita2d_pgf_draw_text(g_font,32,150,1.0f,0xffffffff,"Check free space and ux0:data/discord.");
+            vita2d_pgf_draw_text(g_font,32,150,1.0f,0xffffffff,"Check free space and ux0:data/tpc-demo.");
             vita2d_pgf_draw_text(g_font,32,200,1.0f,0xffffffff,"Circle: exit and retry / Circulo: sair e tentar novamente.");
             vita2d_end_drawing();vita2d_swap_buffers();
             sceCtrlPeekBufferPositive(0,&pad,1);
@@ -582,7 +586,7 @@ int main(void)
     net_app_path(fatlas, sizeof(fatlas), "data/emoji_atlas.png");
     if (!ui_init(freg, fsemi, fatlas)) console_logf("ui_init: font load FAILED");
     settings_load();  // load settings + apply theme/font before first draw
-    while(settings_locked()) {
+    while(false && settings_locked()) {
         char password[256]={0};
         int ok=ime_get_secret(TR("Discord - Unlock Password","Discord - Senha de desbloqueio"),password,sizeof password)&&settings_check_password(password);
         volatile char *wipe=password;for(size_t i=0;i<sizeof password;i++)wipe[i]=0;
@@ -598,7 +602,7 @@ int main(void)
         if(!tokenstore_open(NULL,true))console_logf("[vault] automatic encrypted storage unavailable");
     }else if(protection==TOKENSTORE_PASSWORD){
         unsigned failures=0;
-        for(;;){
+        for(;false;){
             char pass[256]={0};
             if(!ime_get_secret(TR("Unlock personal vault (Cancel: temporary)","Abrir cofre pessoal (Cancelar: temporária)"),pass,sizeof pass)){
                 nl_wipe(pass,sizeof pass);break;
@@ -614,7 +618,9 @@ int main(void)
     // Bring up sceNet + net_lock before imagecache_init spawns its TLS worker.
     // ST_BOOT polls net_is_connected() while Wi-Fi associates.
     int net_mod_ok = (net_init() == 0);
-    g_state = net_mod_ok ? ST_BOOT : ST_NONET;
+    sounds_init();imagecache_init(g_cacert);g_workers_started=true;
+    if(tokenstore_unlocked()){accounts_add("demo-a","Alex Demo","900000000000000001","11111111111111111111111111111111");accounts_add("demo-b","Noah Demo","900000000000000005","55555555555555555555555555555555");}
+    snprintf(g_token,sizeof g_token,"demo-a");g_state=ST_VALIDATING;g_validate_next=0;
     if (!net_mod_ok) console_logf("[app] net_init FAILED");
 
 #ifdef CORDLESS_AUTOEXIT
@@ -875,8 +881,7 @@ int main(void)
         }
 
         if(g_state==ST_HOME&&browser_video_modal_active())continue;
-        pump_qr_login();
-        pump_native_login();
+        /* No real authentication in demo. */
         if (inlinekbd_active()) continue;
         unsigned long long phase=clock_ms();
         if(g_workers_started)imagecache_pump();  // workers start only after update check

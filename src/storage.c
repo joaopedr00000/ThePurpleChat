@@ -2,7 +2,7 @@
 #include <stdint.h>
 #include <psp2/io/stat.h>
 
-#define ROOT "ux0:data/discord"
+#define ROOT "ux0:data/tpc-demo"
 #define NOENT 0x80010002u
 
 static int missing(int r){return (uint32_t)r==NOENT;}

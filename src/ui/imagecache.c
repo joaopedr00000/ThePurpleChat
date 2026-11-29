@@ -75,8 +75,8 @@ static int s_evicts;  // diagnostics: READY entries evicted
 
 
 // All persistent images use an account-specific key. Temporary sessions use RAM.
-#define IMGCACHE_DIR "ux0:data/discord/cache/images"
-#define LEGACY_CACHE "ux0:data/discord/cache/legacy-images"
+#define IMGCACHE_DIR "ux0:data/tpc-demo/cache/images"
+#define LEGACY_CACHE "ux0:data/tpc-demo/cache/legacy-images"
 static unsigned char s_disk_key[32];
 static bool s_disk_enabled;
 static unsigned s_disk_bytes;
@@ -439,7 +439,7 @@ void imagecache_init(const char *cacert_path)
 {
     memset(s_cache, 0, sizeof(s_cache));
     snprintf(s_cacert, sizeof(s_cacert), "%s", cacert_path);
-    sceIoMkdir("ux0:data/discord/cache", 0777);
+    sceIoMkdir("ux0:data/tpc-demo/cache", 0777);
     sceIoMkdir(IMGCACHE_DIR, 0777);
     s_mutex = sceKernelCreateMutex("img_cache", 0, 0, NULL);
     start_worker();

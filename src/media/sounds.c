@@ -39,7 +39,7 @@ static int sound_worker(SceSize args,void *arg){
             char path[128];snprintf(path,sizeof path,"app0:data/sounds/%s.pcm",names[event]);
             fd=sceIoOpen(path,SCE_O_RDONLY,0);
             if(fd<0){
-                snprintf(path,sizeof path,"ux0:data/discord/media/sounds/%s.pcm",names[event]);
+                snprintf(path,sizeof path,"ux0:data/tpc-demo/media/sounds/%s.pcm",names[event]);
                 fd=sceIoOpen(path,SCE_O_RDONLY,0);
             }
             if(fd<0){if(!(missing&(1u<<event)))console_logf("[sounds] missing %s",names[event]);missing|=1u<<event;event=-1;continue;}
