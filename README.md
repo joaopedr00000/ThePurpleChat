@@ -1,5 +1,11 @@
 # ThePurpleChat — O Chat Roxo
 
+## Original project and credits
+
+**ThePurpleChat is an independent fork of [Cordless](https://github.com/Brendonm17/Cordless), originally created by [Brendon Moncada (Brendonm17)](https://github.com/Brendonm17).** Full credit for the original PS Vita client and its foundation belongs to Brendon and the [Cordless contributors](https://github.com/Brendonm17/Cordless/graphs/contributors). This fork builds on their work; it is not a replacement for Cordless and does not imply endorsement by its original developer. Please support the original project and follow its development.
+
+We also acknowledge the upstream dependencies and adapted work, including LifeLua (photo/camera dialog layouts), mbedTLS, mlspp (Cisco), jsmn, stb_image, Nayuki (QR-Code-generator), Inter, Twemoji and the Mozilla CA bundle. The original MIT copyright and third-party licenses remain preserved. See the [original Cordless README](https://github.com/Brendonm17/Cordless/blob/main/README.md) for upstream acknowledgments.
+
 **An independent, experimental Discord-compatible homebrew client for PlayStation Vita.**
 
 Native C/C++ application designed for handheld hardware, with touch and physical controller navigation, messaging, multimedia, experimental voice communication, encrypted local storage and accessibility options. The project connects directly to the service over TLS; no companion or relay server is required for the client architecture.
@@ -175,6 +181,12 @@ Third-party components retain their licenses: mbedTLS, mlspp, Jansson, jsmn, stb
 ---
 
 ## Português (Brasil)
+
+### Projeto original e créditos
+
+**O ThePurpleChat é um fork independente do [Cordless](https://github.com/Brendonm17/Cordless), criado originalmente por [Brendon Moncada (Brendonm17)](https://github.com/Brendonm17).** Todo o crédito pela criação do cliente original para PS Vita e sua base pertence a Brendon e aos [colaboradores do Cordless](https://github.com/Brendonm17/Cordless/graphs/contributors). Este fork desenvolve funcionalidades a partir desse trabalho, sem pretender substituir o Cordless nem sugerir aprovação pelo autor original. Apoie também o projeto original e acompanhe seu desenvolvimento.
+
+Agradecemos ainda aos projetos e autores das dependências e trabalhos adaptados na base original, incluindo LifeLua, mbedTLS, mlspp (Cisco), jsmn, stb_image, Nayuki (QR-Code-generator), Inter, Twemoji e Mozilla CA. O copyright MIT original e as licenças de terceiros permanecem preservados.
 
 O **ThePurpleChat (O Chat Roxo)** é um cliente homebrew experimental e independente para PS Vita, baseado no Cordless de Brendon Moncada. Não é um aplicativo oficial do Discord ou da Sony.
 
