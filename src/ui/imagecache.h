@@ -21,6 +21,8 @@ vita2d_texture *imagecache_get_anim(const char *url, long long now_ms);
 // Upload a few decoded images to GPU textures. Call once per frame on the main
 // (render) thread.
 void imagecache_pump(void);
+// Pause new downloads and decoding while an exclusive media operation is active.
+void imagecache_pause(bool paused);
 
 // Render-loop dirty signals. frame_begin() resets; animating() reports whether
 // an animated frame was drawn; uploaded() returns and clears the upload flag.
