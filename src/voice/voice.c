@@ -63,6 +63,11 @@ static char          s_local_ip[64];
 static int           s_local_port;
 
 static SceUID s_thread = -1;
+static int s_ping_ms=-1;
+static struct {char id[24];int gain;} s_peer_gain[128];
+int voice_ping_ms(void){return __atomic_load_n(&s_ping_ms,__ATOMIC_RELAXED);}
+int voice_peer_volume(const char *id){int g=100;if(!id||!*id)return g;store_lock();for(int i=0;i<128;i++)if(!strcmp(s_peer_gain[i].id,id)){g=s_peer_gain[i].gain;break;}store_unlock();return g;}
+void voice_peer_set_volume(const char *id,int gain){if(!id||!*id)return;if(gain<0)gain=0;if(gain>200)gain=200;store_lock();int slot=-1;for(int i=0;i<128;i++){if(!strcmp(s_peer_gain[i].id,id)){slot=i;break;}if(slot<0&&!s_peer_gain[i].id[0])slot=i;}if(slot>=0){snprintf(s_peer_gain[slot].id,24,"%s",id);s_peer_gain[slot].gain=gain;}store_unlock();}
 static voice_peer s_peers[128];
 static char s_incoming[24];
 static int s_outgoing_wait,s_outgoing_ringing_seen;
@@ -128,6 +133,14 @@ static const char *dave_uid_for_ssrc(unsigned ssrc)
     return NULL;
 }
 #endif  // VOICE_DAVE_ENABLE
+
+int voice_ssrc_volume(unsigned ssrc){
+#if VOICE_DAVE_ENABLE
+    char uid[24]="";dave_lock();const char *p=dave_uid_for_ssrc(ssrc);if(p)snprintf(uid,sizeof uid,"%s",p);dave_unlock();return voice_peer_volume(uid);
+#else
+    (void)ssrc;return 100;
+#endif
+}
 
 int voice_peer_speaking(const char *id){
     if(!id||!id[0]||!s_active||!s_connected)return 0;
@@ -571,7 +584,7 @@ static int worker(SceSize argsz, void *argp)
                     dave_lock();dave_note_speaker(d);dave_unlock();
 #endif
                 } else if (op == 6) {  // Heartbeat ACK (v8)
-                    json_t *t=json_object_get(d,"t");if(json_is_integer(t)&&json_integer_value(t)==heartbeat_t){awaiting_ack=0;console_logf("[voice] heartbeat ACK seq=%d",seq_ack);}
+                    json_t *t=json_object_get(d,"t");if(json_is_integer(t)&&json_integer_value(t)==heartbeat_t){awaiting_ack=0;int64_t elapsed=now_ms()-heartbeat_t;if(elapsed>=0&&elapsed<60000)__atomic_store_n(&s_ping_ms,(int)elapsed,__ATOMIC_RELAXED);console_logf("[voice] heartbeat ACK seq=%d",seq_ack);}
                 }
                 json_decref(root);
             }
@@ -606,7 +619,7 @@ done:
     dave_session_free(s_dave); s_dave = NULL;
 #endif
     if (s_udp >= 0) { close(s_udp); s_udp = -1; }
-    s_connected=0;s_media_ready=0;
+    s_connected=0;s_media_ready=0;__atomic_store_n(&s_ping_ms,-1,__ATOMIC_RELAXED);
     store_lock();ringback_stop_locked();store_unlock();
     if(had_call)sounds_play(SOUND_LEAVE);
     if(s_active&&s_run){
@@ -664,6 +677,7 @@ static int voice_join_impl(const char *guild_id,const char *channel_id,const cha
     snprintf(s_cacert, sizeof(s_cacert), "%s", cacert_path ? cacert_path : "");
     s_have_server=s_have_state=s_media_ready=0;s_have_secret=0;s_connected=0;s_ring_private=ring;
     voice_audio_set_muted(1);voice_audio_set_deafened(0);s_mute_before_deaf=1;
+    __atomic_store_n(&s_ping_ms,-1,__ATOMIC_RELAXED);store_lock();memset(s_peer_gain,0,sizeof s_peer_gain);store_unlock();
     s_active = 1; s_run = 1; s_status = "Requesting";
     sounds_ring(0);
     store_lock();ringback_stop_locked();s_outgoing_wait=!!ring;
