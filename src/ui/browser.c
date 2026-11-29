@@ -62,7 +62,7 @@ static int  s_member_w;  // member panel width this frame (0 = hidden)
 static bool s_members_collapsed = true;
 static int  s_memtoggle_r[4];
 static bool s_channels_collapsed;
-static int  s_chtoggle_r[4];
+static int  s_chtoggle_r[4],s_dm_profile_r[4];
 static int  g_msg_x = SIDE_X + SIDE_W_LARGE;  // default until settings are loaded
 static int  s_member_scroll;
 static int  s_member_max;
@@ -287,6 +287,8 @@ static int  s_menu_rx, s_menu_ry, s_menu_rw, s_menu_rh, s_menu_rowh, s_menu_rows
 
 static bool s_compose_active;
 static int s_send_busy,s_send_done,s_send_result;
+static char s_draft[8001],s_draft_cid[24],s_draft_uid[24],s_draft_reply[24];
+static bool s_gain_dirty;
 static char s_compose_cid[24];
 static char s_compose_reply[24];  // reply target captured at open (empty = none)
 
@@ -350,7 +352,7 @@ static int s_my_status=1;
 static char s_me_custom[128];
 static int s_set_scroll,s_settings_page,s_settings_focus;
 static const int s_settings_pages[]={0,2,3,4,5,6,7};
-enum { SA_NAME=1,SA_AVATAR,SA_BIO,SA_CUSTOM,SA_SWITCH,SA_LOCK,SA_LOCK_SET,SA_LOCK_REMOVE,SA_LOGOUT,SA_MIC_TEST,SA_AUDIO_TEST,SA_MIC_GAIN,SA_OUT_GAIN,SA_STATUS=20,SA_PREF=30 };
+enum { SA_NAME=1,SA_AVATAR,SA_BIO,SA_CUSTOM,SA_SWITCH,SA_LOCK,SA_LOCK_SET,SA_LOCK_REMOVE,SA_LOGOUT,SA_MIC_TEST,SA_AUDIO_TEST,SA_MIC_GAIN,SA_OUT_GAIN,SA_MIC_SOURCE,SA_STATUS=20,SA_PREF=30 };
 typedef struct {int id,x,y,w,h;} setting_hit;
 static setting_hit s_setting_hits[24];
 static int s_setting_n;
@@ -885,7 +887,11 @@ static void compose_with(const char *initial)
     if (inlinekbd_open(initial ? initial : "")) s_compose_active = true;
     else set_toast(TR("Keyboard unavailable. Try again or check log.txt.","Teclado indisponível. Tente novamente."));
 }
-static void compose_message(void) { compose_with(""); }
+static void compose_message(void) {
+    bool same=s_have_open&&!strcmp(s_open_ch.id,s_draft_cid)&&!strcmp(store_me_id(),s_draft_uid)&&s_draft[0];
+    if(same)snprintf(s_reply_to,sizeof s_reply_to,"%s",s_draft_reply);
+    compose_with(same?s_draft:"");
+}
 
 // Keep REST calls off the render thread. The job owns a snapshot of the
 // message, reply target and session, so a subsequent edit cannot change it.
@@ -920,9 +926,11 @@ static int submit_message(const char *text)
 }
 void browser_ime_pump(void)
 {
+    if(s_gain_dirty){static unsigned long long last=0;unsigned long long t=now_ms();if(t-last>=500){settings_save();s_gain_dirty=false;last=t;}}
     if(__atomic_exchange_n(&s_send_done,0,__ATOMIC_ACQ_REL)){
         int rc=__atomic_load_n(&s_send_result,__ATOMIC_RELAXED);
-        if(rc<200||rc>=300)set_toast(TR("Message not sent. Check connection and retry.","Mensagem não enviada. Verifique a conexão."));
+        if(rc<200||rc>=300)set_toast(TR("Message not sent. Draft preserved.","Mensagem não enviada. Rascunho preservado."));
+        else s_draft[0]=s_draft_cid[0]=s_draft_uid[0]=s_draft_reply[0]=0;
     }
     if(s_friend_edit){
         int rc=inlinekbd_pump();
@@ -946,6 +954,7 @@ void browser_ime_pump(void)
     if(r==1){
         const char *text=inlinekbd_text();
         if(text&&*text){
+            snprintf(s_draft,sizeof s_draft,"%s",text);snprintf(s_draft_cid,sizeof s_draft_cid,"%s",s_compose_cid);snprintf(s_draft_uid,sizeof s_draft_uid,"%s",store_me_id());snprintf(s_draft_reply,sizeof s_draft_reply,"%s",s_compose_reply);
             if(submit_message(text))s_reply_to[0]=0;
             else set_toast(TR("Could not start send.","Não foi possível iniciar o envio."));
         }
@@ -1236,7 +1245,7 @@ static void set_toast(const char *msg)
 bool browser_wants_redraw(void)
 {
     char incoming[24];if(voice_incoming(incoming))return true;
-    if(__atomic_load_n(&s_send_done,__ATOMIC_ACQUIRE))return true;
+    if(s_gain_dirty||__atomic_load_n(&s_send_done,__ATOMIC_ACQUIRE))return true;
     if(s_friends_open||s_discover_open||s_settings_open||s_compose_active||voice_active()||voice_mic_test_active()||s_call_panel)return true;
     store_lock();bool loading=store_msg_loading();store_unlock();if(loading)return true;
     if (s_menu)           return true;
@@ -2215,7 +2224,7 @@ void browser_input(unsigned pressed, unsigned held, int ly)
             if((pressed&SCE_CTRL_DOWN)&&s_settings_focus+1<s_setting_n)s_settings_focus++;
             if((pressed&SCE_CTRL_CROSS)&&s_settings_focus<s_setting_n){setting_hit h=s_setting_hits[s_settings_focus];settings_action(h.id,h.x+h.w/2,1);}
             if((pressed&SCE_CTRL_LTRIGGER||pressed&SCE_CTRL_RTRIGGER)&&s_settings_focus<s_setting_n){
-                setting_hit h=s_setting_hits[s_settings_focus];if(h.id==SA_MIC_GAIN||h.id==SA_OUT_GAIN){int gain=h.id==SA_MIC_GAIN?g_settings.mic_gain:g_settings.output_gain;gain+=(pressed&SCE_CTRL_RTRIGGER)?5:-5;if(gain<0)gain=0;if(gain>200)gain=200;settings_action(h.id,h.x+gain*h.w/200,1);}
+                setting_hit h=s_setting_hits[s_settings_focus];if(h.id==SA_MIC_GAIN||h.id==SA_OUT_GAIN){int gain=h.id==SA_MIC_GAIN?g_settings.mic_gain:g_settings.output_gain;gain+=(pressed&SCE_CTRL_RTRIGGER)?5:-5;if(gain<0)gain=0;if(gain>200)gain=200;settings_action(h.id,h.x+(gain*(h.w-1)+100)/200,1);}
             }
         }else{
             int i=settings_nav_index();
@@ -2670,6 +2679,7 @@ void browser_touch(int x, int y, int dy, bool tap)
             else if(voice_join_private(s_open_ch.id,s_token,s_cacert)<0)set_toast(TR("Private call unavailable","Chamada privada indisponível"));
             return;
         }
+        if(y<TOPBAR_H&&s_dm_profile_r[2]&&x>=s_dm_profile_r[0]&&x<s_dm_profile_r[0]+s_dm_profile_r[2]&&s_have_open&&s_open_ch.type==CH_DM){open_profile(s_open_ch.recipient_id,s_open_ch.name,s_open_ch.avatar);return;}
         // Topbar back button (in a thread) / Pins button.
         if (y < TOPBAR_H && s_back_r[2] &&
             x >= s_back_r[0] && x < s_back_r[0] + s_back_r[2]) { thread_go_back(); return; }
@@ -3872,7 +3882,7 @@ static void draw_topbar(const channel *cc,int msg_w)
     ui_rect(g_msg_x,0,msg_w,TOPBAR_H,COL_TOPBAR);
     ui_rect(g_msg_x,TOPBAR_H,msg_w,1,COL_GUILDBAR);
     const channel *c=s_have_open?&s_open_ch:cc;
-    s_back_r[2]=s_chtoggle_r[2]=s_memtoggle_r[2]=0;
+    s_back_r[2]=s_chtoggle_r[2]=s_memtoggle_r[2]=s_dm_profile_r[2]=0;
     s_call_x0=s_call_x1=s_pin_btn_x0=s_pin_btn_x1=s_search_btn_x0=s_search_btn_x1=s_thr_btn_x0=s_thr_btn_x1=-1;
     const int slot=TOPBAR_SLOT,cy=TOPBAR_H/2;
     int lx=g_msg_x+4,rx=g_msg_x+msg_w-4;
@@ -3905,6 +3915,7 @@ static void draw_topbar(const channel *cc,int msg_w)
         else pi_draw(PI_HASH,lx+16,cy,21,COL_TEXT_MUTED);
         namex=lx+36;
     }
+    if(c->type==CH_DM&&c->recipient_id[0]&&rx>lx){s_dm_profile_r[0]=lx;s_dm_profile_r[1]=0;s_dm_profile_r[2]=rx-lx;s_dm_profile_r[3]=TOPBAR_H;}
     int room=rx-namex-8;if(room<=0)return;
     int nw=ui_text_bold_w(FS_HEADER,c->name);
     ui_text_bold_clip(namex,(TOPBAR_H-FS_HEADER)/2,FS_HEADER,COL_TEXT_BRIGHT,c->name,room);
@@ -4508,23 +4519,23 @@ static void draw_profile_popout(void)
     if (!s_prof_open) return;
     ui_rect(0, 0, SCREEN_W, SCREEN_H, RGBA8(0, 0, 0, 0xB0));  // dim
 
-    int cw = 360;
+    int cw = 620;
     // Dynamic height: header (144) + bio + roles + mutuals + footer.
     // Long bio is truncated with an ellipsis (no clipped rich-text primitive).
     static char biobuf[260];
-    const int BIO_MAXH = 90;
+    const int BIO_MAXH = 92;
     int rawlen = (int)strlen(s_prof_bio), shown = rawlen;
     for (;;) {
         memcpy(biobuf, s_prof_bio, shown);
         biobuf[shown] = '\0';
         if (shown < rawlen) { biobuf[shown] = '\0'; strcat(biobuf, "\xE2\x80\xA6"); }
-        if (shown <= 8 || ui_richtext_height(FS_SMALL, biobuf, cw - 40, 18) <= BIO_MAXH) break;
+        if (shown <= 8 || ui_richtext_height(FS_SMALL, biobuf, cw - 40, FS_SMALL+3) <= BIO_MAXH) break;
         shown -= 8;
     }
-    int bioH = s_prof_bio[0] ? ui_richtext_height(FS_SMALL, biobuf, cw - 40, 18) : 16;
+    int bioH = s_prof_bio[0] ? ui_richtext_height(FS_SMALL, biobuf, cw - 40, FS_SMALL+3) : 22;
     if (bioH > BIO_MAXH) bioH = BIO_MAXH;
     int rolesH = s_prof_nroles ? 16 + prof_role_chips(0, 0, cw - 40, false) + 6 : 0;
-    int mutH   = s_prof_nmut ? 16 + s_prof_nmut * 18 + 4 : 0;
+    int mutH   = s_prof_nmut ? 24 + ((s_prof_nmut+1)/2)*(FS_SMALL+4) : 0;
     const char *act = store_member_activity(s_prof_id);
     int headerH = 154 + (act && act[0] ? 16 : 0);  // matches the shared header
     int is_self = store_me_id() && s_prof_id[0] && strcmp(s_prof_id, store_me_id()) == 0;
@@ -4532,7 +4543,7 @@ static void draw_profile_popout(void)
     guild *ppg = s_prof_guild[0] ? store_find_guild(s_prof_guild) : NULL;
     int canmanage = ppg && (ppg->my_perms & PERM_MANAGE_ROLES) && !is_self && s_prof_id[0];
     int ch = headerH + bioH + 8 + rolesH + mutH + noteH + (canmanage ? 26 : 0)
-             + (is_self ? 0 : 32) + 34;
+             + (is_self ? 0 : 42) + 64;
     if (ch > 500) ch = 500;
     int cx = (SCREEN_W - cw) / 2, cy = (SCREEN_H - ch) / 2;
     unsigned accent = s_prof_accent ? s_prof_accent : COL_BLURPLE;
@@ -4549,8 +4560,9 @@ static void draw_profile_popout(void)
         s_prof_msg_btn[0] = bx; s_prof_msg_btn[1] = by; s_prof_msg_btn[2] = bw; s_prof_msg_btn[3] = bh;
         y += bh + 8;
     }
+    SceDateTime joined={0};unsigned long long sf=strtoull(s_prof_id,NULL,10);if(sf&&settings_local_unix((long long)((sf>>22)+1420070400000ULL)/1000,&joined)){char date[80];snprintf(date,sizeof date,TR("Discord member since: %02d/%02d/%04d","Membro do Discord desde: %02d/%02d/%04d"),joined.day,joined.month,joined.year);ui_text_clip(cx+20,y,FS_SMALL,COL_TEXT_MUTED,date,cw-40);y+=FS_SMALL+8;}
     if (s_prof_bio[0]) {
-        ui_richtext_draw(cx + 20, y, FS_SMALL, COL_TEXT, biobuf, cw - 40, 18);
+        ui_richtext_draw(cx + 20, y, FS_SMALL, COL_TEXT, biobuf, cw - 40, FS_SMALL+3);
         y += bioH + 8;
     } else if (s_prof_loading) {
         ui_text(cx + 20, y, FS_SMALL, COL_TEXT_MUTED, TR("Loading profile...","Carregando perfil...")); y += 24;
@@ -4566,7 +4578,7 @@ static void draw_profile_popout(void)
     if (canmanage) {
         int bw = 108, bx = cx + 20, by = y, bh = 20;
         ui_rounded_rect(bx, by, bw, bh, 6, COL_ELEVATED);
-        ui_text(bx + 8, by + 3, FS_TINY, COL_TEXT_BRIGHT, "\xE2\x9A\x99 Manage Roles");
+        ui_text(bx + 8, by + 3, FS_TINY, COL_TEXT_BRIGHT, TR("Manage Roles","Gerenciar cargos"));
         s_prof_rolesedit_r[0] = bx; s_prof_rolesedit_r[1] = by;
         s_prof_rolesedit_r[2] = bw; s_prof_rolesedit_r[3] = bh;
         y += bh + 6;
@@ -4575,10 +4587,7 @@ static void draw_profile_popout(void)
         char mh[40];
         snprintf(mh, sizeof(mh), TR("%d MUTUAL SERVER%s","%d SERVIDOR%s EM COMUM"), s_prof_nmut, s_prof_nmut > 1 ? "S" : "");
         ui_text_bold(cx + 20, y, FS_TINY, COL_TEXT_MUTED, mh); y += 16;
-        for (int i = 0; i < s_prof_nmut && y < cy + ch - 24; i++) {
-            ui_text_clip(cx + 20, y, FS_SMALL, COL_TEXT, s_prof_mutuals[i], cw - 40);
-            y += 18;
-        }
+        int top=y;for(int i=0;i<s_prof_nmut;i++){int yy=top+(i/2)*(FS_SMALL+4);if(yy+FS_SMALL>cy+ch-90)break;ui_text_clip(cx+20+(i%2)*(cw-40)/2,yy,FS_SMALL,COL_TEXT,s_prof_mutuals[i],(cw-48)/2);y=yy+FS_SMALL+4;}
     }
     // Personal note (tap to edit), not on your own profile.
     s_prof_note_r[2] = 0;
@@ -4638,7 +4647,8 @@ static void settings_action(int id,int x,int tap){
     else if(id==SA_LOGOUT){if(s_settings_page!=7)settings_select_page(7);else{s_logout_req=true;s_settings_open=false;}}
     else if(id==SA_MIC_TEST){if(voice_mic_test_active())voice_mic_test_stop();else if(voice_active())set_toast(TR("Leave call before test","Saia da chamada para testar"));else if(voice_mic_test_start()<0)set_toast(TR("Microphone test failed","Falha no teste do microfone"));}
     else if(id==SA_AUDIO_TEST){if(!voice_active()&&!voice_mic_test_active())voice_audio_cue(1);}
-    else if(id==SA_MIC_GAIN||id==SA_OUT_GAIN){for(int i=0;i<s_setting_n;i++)if(s_setting_hits[i].id==id){setting_hit h=s_setting_hits[i];int v=(x-h.x)*200/h.w;if(v<0)v=0;if(v>200)v=200;if(id==SA_MIC_GAIN)__atomic_store_n(&g_settings.mic_gain,v,__ATOMIC_RELAXED);else __atomic_store_n(&g_settings.output_gain,v,__ATOMIC_RELAXED);if(tap)settings_save();break;}}
+    else if(id==SA_MIC_GAIN||id==SA_OUT_GAIN){for(int i=0;i<s_setting_n;i++)if(s_setting_hits[i].id==id){setting_hit h=s_setting_hits[i];int v=((x-h.x)*200+(h.w-1)/2)/(h.w>1?h.w-1:1);if(v<0)v=0;if(v>200)v=200;if(id==SA_MIC_GAIN)__atomic_store_n(&g_settings.mic_gain,v,__ATOMIC_RELAXED);else __atomic_store_n(&g_settings.output_gain,v,__ATOMIC_RELAXED);if(tap){settings_save();s_gain_dirty=false;}else s_gain_dirty=true;break;}}
+    else if(id==SA_MIC_SOURCE){if(voice_active()||voice_mic_test_active()){set_toast(TR("Leave call or stop test first","Saia da chamada ou pare o teste primeiro"));return;}int old=g_settings.mic_source;g_settings.mic_source=old==1?2:1;if(settings_apply_mic_source()<0){g_settings.mic_source=old;set_toast(TR("Microphone route unavailable","Entrada de microfone indisponível"));}else settings_save();}
     else if(id>=SA_STATUS&&id<SA_STATUS+4){static const int code[]={1,2,3,0};static const char *st[]={"online","idle","dnd","invisible"};s_my_status=code[id-SA_STATUS];gateway_set_status(st[id-SA_STATUS]);}
     else if(id>=SA_PREF&&id<SA_PREF+9){switch(id-SA_PREF){
         case 0:g_settings.theme^=1;theme_set(g_settings.theme);break;
@@ -4736,7 +4746,7 @@ static void draw_settings(void){
         ui_rounded_rect(cx,244,cw,226,12,COL_ELEVATED);
         setting_slider(SA_MIC_GAIN,cx+20,262,cw-40,TR("Microphone volume","Volume do microfone"),g_settings.mic_gain);
         setting_slider(SA_OUT_GAIN,cx+20,368,cw-40,TR("Headphone volume","Volume do fone"),g_settings.output_gain);
-        ui_text_clip(cx,488,FS_SMALL,COL_TEXT_MUTED,voice_active()?voice_status():TR("No active call","Nenhuma chamada ativa"),cw);
+        setting_button(SA_MIC_SOURCE,cx,482,cw,44,g_settings.mic_source==2?TR("Microphone: wired headset","Microfone: fone com fio"):g_settings.mic_source==1?TR("Microphone: built-in","Microfone: interno do Vita"):TR("Microphone: automatic (tap to choose)","Microfone: automático (toque para escolher)"),COL_ELEVATED,COL_TEXT_BRIGHT);
         return;
     }
     if(s_settings_page==7){ui_text_wrapped(cx,92,FS_BODY,COL_TEXT,TR("Sign out of the current account?","Sair da conta atual?"),cw,FS_BODY+6);setting_button(SA_LOGOUT,cx,170,cw,56,TR("Log out","Sair da conta"),COL_RED,COL_WHITE);return;}
@@ -4809,8 +4819,8 @@ static void draw_pins(void)
             if (tm[0]) ui_text(cx + 16 + aw + 8, y + 2, FS_TINY, COL_TEXT_MUTED, tm);
             y += 18;
             const char *body = m->content[0] ? m->content
-                             : (m->has_image ? "[image]"
-                             : (m->has_file ? "[attachment]" : "[embed]"));
+                             : (m->has_image ? TR("[image]","[imagem]")
+                             : (m->has_file ? TR("[attachment]","[anexo]") : TR("[embed]","[incorporado]")));
             int hh = ui_richtext_height(FS_SMALL, body, cw - 32, 16);
             if (hh > 40) hh = 40;  // cap each preview
             ui_richtext_draw(cx + 16, y, FS_SMALL, COL_TEXT, body, cw - 32, 16);

@@ -17,6 +17,8 @@ typedef struct {
     uint64_t lock_salt;
     unsigned char lock_hash[32];
     int mute_message_sounds; // 0=play, 1=silent (calls unaffected)
+    int mic_source; // 0 automatic, 1 built-in, 2 wired headset
+    int audio_prefs_version;
 } app_settings;
 
 extern app_settings g_settings;
@@ -26,6 +28,7 @@ extern app_settings g_settings;
 void settings_load(void);
 // Persist g_settings to disk.
 void settings_save(void);
+int settings_apply_mic_source(void);
 int settings_locked(void);
 int settings_check_password(const char *password);
 void settings_set_password(const char *password);

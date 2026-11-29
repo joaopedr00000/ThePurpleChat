@@ -382,6 +382,7 @@ int voice_audio_start(int udp_fd, unsigned ssrc, const unsigned char secret_key[
         opus_encoder_ctl(s_enc, OPUS_SET_SIGNAL(OPUS_SIGNAL_VOICE));
         opus_encoder_ctl(s_enc, OPUS_SET_COMPLEXITY(3));
     } else console_logf("[voice] opus encoder create failed %d", eerr);
+    settings_apply_mic_source();
     s_mic = sceAudioInOpenPort(SCE_AUDIO_IN_PORT_TYPE_VOICE, VA_MIC_GRAIN, 16000,
                                SCE_AUDIO_IN_PARAM_FORMAT_S16_MONO);
     if (s_mic < 0) console_logf("[voice] mic open failed 0x%08x", (unsigned)s_mic);
@@ -425,6 +426,7 @@ int voice_mic_test_active(void){return __atomic_load_n(&s_test_run,__ATOMIC_ACQU
 int voice_mic_test_level(void){return __atomic_load_n(&s_test_level,__ATOMIC_RELAXED);}
 static int mic_test_worker(SceSize sz,void *arg){
     (void)sz;(void)arg;
+    settings_apply_mic_source();
     int mic=sceAudioInOpenPort(SCE_AUDIO_IN_PORT_TYPE_VOICE,256,16000,SCE_AUDIO_IN_PARAM_FORMAT_S16_MONO),out=-1;
     if(mic>=0)out=sceAudioOutOpenPort(SCE_AUDIO_OUT_PORT_TYPE_MAIN,768,48000,SCE_AUDIO_OUT_MODE_STEREO);
     if(mic>=0&&out>=0){

@@ -5,6 +5,9 @@
 #include "console.h"
 #include "ui/ui.h"
 #include "ui/theme.h"
+#include "model/settings.h"
+#include <psp2/ctrl.h>
+#include <limits.h>
 
 #include <stdlib.h>
 #include <string.h>
@@ -116,6 +119,7 @@ static int decode_audio(const mp4_video *mv, const unsigned char *data, int n, s
 typedef struct {
     short *pcm; int frames; int rate; int ch;
     volatile int *stop;
+    int paused, seek_frame;
 } audio_ctx;
 
 // Feed pre-decoded PCM to sceAudioOut; each Output call blocks one grain, so
@@ -129,7 +133,10 @@ static int audio_thread(SceSize argsz, void *argp)
     if (port < 0) return 0;
     short tail[AUD_GRAIN * 2];
     int pos = 0;
-    while (!*a->stop && pos < a->frames) {
+    while (!__atomic_load_n(a->stop,__ATOMIC_ACQUIRE)) {
+        int seek=__atomic_exchange_n(&a->seek_frame,-1,__ATOMIC_ACQ_REL);
+        if(seek>=0){pos=seek;if(pos>a->frames)pos=a->frames;}
+        if(__atomic_load_n(&a->paused,__ATOMIC_ACQUIRE)||pos>=a->frames){sceKernelDelayThread(10000);continue;}
         int rem = a->frames - pos;
         const short *chunk;
         if (rem >= AUD_GRAIN) { chunk = a->pcm + (size_t)pos * a->ch; pos += AUD_GRAIN; }
@@ -176,7 +183,7 @@ void video_play(const char *url, const char *cacert_path)
     for (int f = 0; f < 2; f++) {  // both display buffers
         vita2d_start_drawing();
         ui_rect(0, 0, SCREEN_W, SCREEN_H, RGBA8(0, 0, 0, 0xE6));
-        const char *lm = "Loading video\xE2\x80\xA6";
+        const char *lm = TR("Loading video...","Carregando vídeo...");
         int lw = ui_text_w(FS_BODY, lm);
         ui_text(SCREEN_W / 2 - lw / 2, SCREEN_H / 2 - 12, FS_BODY, COL_TEXT_BRIGHT, lm);
         vita2d_end_drawing();
@@ -196,6 +203,7 @@ void video_play(const char *url, const char *cacert_path)
         console_logf("[vid] demux fail"); free(data); return;
     }
     int W = mv.width, H = mv.height;
+    if(W<=0||H<=0||W>1920||H>1088||mv.nal_length_size<1||mv.nal_length_size>4){mp4_free(&mv);free(data);return;}
     console_dbgf("[vid] %dx%d samples=%d nal=%d", W, H, mv.num_samples, mv.nal_length_size);
 
     // 3. Decoder setup. The HW AVC decoder needs multiple-of-16 dimensions;
@@ -237,31 +245,65 @@ void video_play(const char *url, const char *cacert_path)
     // Scratch AU buffer: largest sample + SPS/PPS + start codes.
     unsigned maxs = 0;
     for (int i = 0; i < mv.num_samples; i++) if (mv.samples[i].size > maxs) maxs = mv.samples[i].size;
-    unsigned char *au = malloc(maxs + mv.sps_len + mv.pps_len + 64);
+    size_t au_cap=(size_t)maxs*5+mv.sps_len+mv.pps_len+64;
+    unsigned char *au = au_cap<=64u*1024*1024?malloc(au_cap):NULL;
     vita2d_texture *tex = vita2d_create_empty_texture(W, H);
     if (!au || !tex) { console_logf("[vid] scratch/tex alloc fail"); free(au); if (tex) vita2d_free_texture(tex); goto cleanup; }
 
     // 3b. Decode audio up front, then start a real-time playback thread.
     aframes = decode_audio(&mv, data, n, &apcm, &ach);
-    audio_ctx actx = { apcm, aframes, mv.audio_rate > 0 ? mv.audio_rate : 44100, ach, &astop };
+    audio_ctx actx = { apcm, aframes, mv.audio_rate > 0 ? mv.audio_rate : 44100, ach, &astop, 1, -1 };
     audio_ctx *actxp = &actx;
     if (aframes > 0) {
         athread = sceKernelCreateThread("cl_aud", audio_thread, 0x10000100, 0x4000, 0, 0, NULL);
-        if (athread >= 0) sceKernelStartThread(athread, sizeof(actxp), &actxp);
-        else { astop = 1; }
+        if (athread >= 0 && sceKernelStartThread(athread, sizeof(actxp), &actxp)<0){sceKernelDeleteThread(athread);athread=-1;}
+        else { __atomic_store_n(&astop,1,__ATOMIC_RELEASE); }
         console_dbgf("[vid] audio %dch %dHz frames=%d", ach, actx.rate, aframes);
     }
 
-    // 4. Play loop (once through). Tap closes.
-    long long start = (long long)(sceKernelGetProcessTimeWide() / 1000);
-    long long play_ms = 0;
-    int closed = 0;
-    for (int i = 0; i < mv.num_samples && !closed; i++) {
+    // Twitch-style transport: keep the last decoded frame during pause/seek.
+    // Time table uses cumulative ticks, avoiding rounding drift at 30/60 fps.
+    long long *pts=calloc((size_t)mv.num_samples+1,sizeof *pts);
+    if(!pts){vita2d_free_texture(tex);free(au);goto cleanup;}
+    unsigned long long ticks=0;for(int j=0;j<mv.num_samples;j++){ticks+=mv.samples[j].duration;pts[j+1]=mv.timescale&&ticks?ticks*1000ULL/mv.timescale:pts[j]+40;if(pts[j+1]<=pts[j])pts[j+1]=pts[j]+1;}
+    long long duration=pts[mv.num_samples],position=0,anchor=sceKernelGetProcessTimeWide()/1000ULL;
+    int closed=0,paused=0,i=0,seek_target=-1,have_frame=0,was_touch=tapped();
+    SceCtrlData pad={0};sceCtrlPeekBufferPositive(0,&pad,1);unsigned prev=pad.buttons;
+    __atomic_store_n(&actx.paused,0,__ATOMIC_RELEASE);
+    while(!closed){
+        SceCtrlData cur={0};sceCtrlPeekBufferPositive(0,&cur,1);unsigned press=cur.buttons&~prev;prev=cur.buttons;
+        if(press&SCE_CTRL_CIRCLE)break;
+        long long want=-1;
+        if(press&SCE_CTRL_LEFT)want=position-10000;
+        if(press&SCE_CTRL_RIGHT)want=position+10000;
+        if(press&SCE_CTRL_SQUARE)want=0;
+        int toggle=!!(press&SCE_CTRL_CROSS);
+        SceTouchData td={0};int touching=sceTouchPeek(SCE_TOUCH_PORT_FRONT,&td,1)>=0&&td.reportNum>0;
+        if(touching&&!was_touch){int x=td.report[0].x*SCREEN_W/1920,y=td.report[0].y*SCREEN_H/1088;
+            if(x>884&&y<62)break;
+            if(y>=444&&y<478&&x>=32&&x<=928)want=(long long)(x-32)*duration/896;
+            else if(y>=478){if(x<160)want=position-10000;else if(x<340)toggle=1;else if(x<520)want=position+10000;else if(x<700)want=0;else break;}
+            else toggle=1;
+        }was_touch=touching;
+        if(toggle){if(i>=mv.num_samples)want=0;paused=!paused;anchor=sceKernelGetProcessTimeWide()/1000ULL-position;__atomic_store_n(&actx.paused,paused,__ATOMIC_RELEASE);}
+        if(want!=-1){
+            if(want<0)want=0;if(want>=duration)want=duration>0?duration-1:0;
+            int lo=0,hi=mv.num_samples;while(lo+1<hi){int mid=lo+(hi-lo)/2;if(pts[mid]<=want)lo=mid;else hi=mid;}
+            seek_target=lo;int key=lo;while(key>0&&!mv.samples[key].keyframe)key--;
+            __atomic_store_n(&actx.paused,1,__ATOMIC_RELEASE);
+            sceAvcdecDeleteDecoder(&dec);dec_ok=0;dec.frameBuf.pBuf=fb;dec.frameBuf.size=di.frameMemSize;
+            if(sceAvcdecCreateDecoder(SCE_VIDEODEC_TYPE_HW_AVCDEC,&dec,&q)<0)break;
+            dec_ok=1;i=key;position=pts[lo];
+            long long af=position*actx.rate/1000;if(af>aframes)af=aframes;__atomic_store_n(&actx.seek_frame,(int)af,__ATOMIC_RELEASE);
+        }
+        long long now=sceKernelGetProcessTimeWide()/1000ULL;
+        if(i>=mv.num_samples){paused=1;position=duration;__atomic_store_n(&actx.paused,1,__ATOMIC_RELEASE);}
+        if(i<mv.num_samples&&(seek_target>=0||(!paused&&now-anchor>=pts[i]))){
         mp4_sample *s = &mv.samples[i];
-        if (s->offset + s->size > (unsigned)n) continue;
+        if (s->offset > (unsigned)n || s->size > (unsigned)n-s->offset){i++;continue;}
         // Build an Annex-B access unit (SPS/PPS before each keyframe).
         int p = 0;
-        if (s->keyframe) {
+        if (s->keyframe || i==0) {
             au[p++]=0;au[p++]=0;au[p++]=0;au[p++]=1; memcpy(au+p, mv.sps, mv.sps_len); p += mv.sps_len;
             au[p++]=0;au[p++]=0;au[p++]=0;au[p++]=1; memcpy(au+p, mv.pps, mv.pps_len); p += mv.pps_len;
         }
@@ -270,7 +312,7 @@ void video_play(const char *url, const char *cacert_path)
             unsigned nl = 0;
             for (int k = 0; k < mv.nal_length_size; k++) nl = (nl << 8) | sp[k];
             sp += mv.nal_length_size; rem -= mv.nal_length_size;
-            if (nl > (unsigned)rem) break;
+            if (!nl||nl > (unsigned)rem||(size_t)p+4+nl>au_cap) break;
             au[p++]=0;au[p++]=0;au[p++]=0;au[p++]=1;
             memcpy(au+p, sp, nl); p += nl; sp += nl; rem -= nl;
         }
@@ -300,33 +342,40 @@ void video_play(const char *url, const char *cacert_path)
             upload_frame(tex, ob, W, H, aW);  // src stride = aligned width
         }
 
-        // Present, scaled to fit the screen, and pace to the frame's duration.
-        float sx = 960.0f / W, sy = 544.0f / H, sc = sx < sy ? sx : sy;
-        int dw = (int)(W * sc), dh = (int)(H * sc);
-        vita2d_start_drawing();
-        vita2d_clear_screen();
-        ui_rect(0, 0, SCREEN_W, SCREEN_H, RGBA8(0, 0, 0, 0xE6));  // shadowbox-black letterbox
-        vita2d_draw_texture_scale(tex, (960 - dw) / 2, (544 - dh) / 2, sc, sc);
-        vita2d_end_drawing();
-        vita2d_swap_buffers();
-
-        play_ms += mv.timescale ? (long long)s->duration * 1000 / mv.timescale : 40;
-        long long now = (long long)(sceKernelGetProcessTimeWide() / 1000) - start;
-        long long wait = play_ms - now;
-        if (wait > 0 && wait < 2000) sceKernelDelayThread((int)wait * 1000);
-        if (tapped()) closed = 1;
+        if(dr>=0&&arr.numOfOutput>0)have_frame=1;
+        i++;
+        if(seek_target>=0&&i<=seek_target)continue;
+        if(seek_target>=0){seek_target=-1;anchor=sceKernelGetProcessTimeWide()/1000ULL-position;__atomic_store_n(&actx.paused,paused,__ATOMIC_RELEASE);}
+        else position=pts[i];
+        }
+        float sx=960.0f/W,sy=440.0f/H,sc=sx<sy?sx:sy;
+        int dw=(int)(W*sc),dh=(int)(H*sc);
+        vita2d_start_drawing();vita2d_clear_screen();ui_rect(0,0,SCREEN_W,SCREEN_H,RGBA8(0,0,0,255));
+        if(have_frame)vita2d_draw_texture_scale(tex,(960-dw)/2,(440-dh)/2,sc,sc);
+        ui_rounded_rect(890,10,56,40,8,COL_ELEVATED);ui_text(908,16,FS_BODY,COL_WHITE,"X");
+        ui_rect(0,440,960,104,COL_SIDEBAR);
+        ui_rounded_rect(32,455,896,8,4,COL_ELEVATED);int fill=duration?(int)(896*position/duration):0;if(fill>0)ui_rounded_rect(32,455,fill,8,4,COL_BLURPLE);vita2d_draw_fill_circle(32+fill,459,8,COL_WHITE);
+        char ts[64];snprintf(ts,sizeof ts,"%02lld:%02lld / %02lld:%02lld",position/60000,(position/1000)%60,duration/60000,(duration/1000)%60);
+        ui_text_clip(32,476,FS_TINY,COL_TEXT_MUTED,ts,280);
+        ui_text_clip(18,509,FS_SMALL,COL_WHITE,"-10s",130);
+        ui_text_clip(170,502,FS_BODY,COL_WHITE,paused?TR("Play","Reproduzir"):TR("Pause","Pausar"),158);
+        ui_text_clip(352,502,FS_BODY,COL_WHITE,"+10s",150);
+        ui_text_clip(530,502,FS_BODY,COL_WHITE,TR("Restart","Reiniciar"),155);
+        ui_text_clip(716,502,FS_BODY,COL_WHITE,TR("Close","Fechar"),200);
+        vita2d_end_drawing();vita2d_swap_buffers();
     }
+    free(pts);
     // Stop audio (signal + wake any blocked Output by waiting it out).
-    astop = 1;
+    __atomic_store_n(&astop,1,__ATOMIC_RELEASE);
     if (athread >= 0) { sceKernelWaitThreadEnd(athread, NULL, NULL); sceKernelDeleteThread(athread); athread = -1; }
     free(apcm); apcm = NULL;
 
     // Drain the closing tap.
     for (int i = 0; i < 150 && tapped(); i++) sceKernelDelayThread(8000);
-    vita2d_free_texture(tex); free(au);
+    vita2d_wait_rendering_done();vita2d_free_texture(tex); free(au);
 
 cleanup:
-    astop = 1;
+    __atomic_store_n(&astop,1,__ATOMIC_RELEASE);
     if (athread >= 0) { sceKernelWaitThreadEnd(athread, NULL, NULL); sceKernelDeleteThread(athread); }
     free(apcm);
     if (dec_ok) sceAvcdecDeleteDecoder(&dec);

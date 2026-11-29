@@ -9,6 +9,7 @@
 
 #include <psp2/io/fcntl.h>
 #include <psp2/io/stat.h>
+#include <psp2/audioin.h>
 
 #define DATA_DIR      "ux0:data/cordless"
 #define SETTINGS_PATH DATA_DIR "/settings.bin"
@@ -27,6 +28,7 @@ static void defaults(void)
     g_settings.open_last   = 0;  // Home
     g_settings.mic_gain = 100;
     g_settings.output_gain = 100;
+    g_settings.audio_prefs_version=1;
     g_settings.low_battery = 0;  // full frame rate by default; economy remains opt-in
 }
 
@@ -40,15 +42,23 @@ void settings_load(void)
         int m = sceIoRead(fd, &magic, sizeof magic);
         int r = sceIoRead(fd, &s, sizeof s);
         sceIoClose(fd);
-        if (m == (int)sizeof magic && magic == SETTINGS_MAGIC && (r == (int)sizeof s || r == (int)offsetof(app_settings,mute_message_sounds) || r == 8*(int)sizeof(int) || r == 7*(int)sizeof(int)))
+        if (m == (int)sizeof magic && magic == SETTINGS_MAGIC && (r == (int)sizeof s || r == (int)offsetof(app_settings,audio_prefs_version) || r == (int)offsetof(app_settings,mute_message_sounds) || r == 8*(int)sizeof(int) || r == 7*(int)sizeof(int)))
             g_settings = s;
     }
+    if(g_settings.audio_prefs_version!=1){g_settings.mic_source=0;g_settings.audio_prefs_version=1;}
+    if(g_settings.mic_source<0||g_settings.mic_source>2)g_settings.mic_source=0;
     g_settings.mute_message_sounds=!!g_settings.mute_message_sounds;
     if(g_settings.language<0 || g_settings.language>1)g_settings.language=0;
     if(g_settings.mic_gain<0||g_settings.mic_gain>200)g_settings.mic_gain=100;
     if(g_settings.output_gain<0||g_settings.output_gain>200)g_settings.output_gain=100;
     if(g_settings.font_size<0||g_settings.font_size>2)g_settings.font_size=2;
     theme_apply_all();
+}
+
+int settings_apply_mic_source(void){
+    int v=g_settings.mic_source;
+    if(!v)return 0;
+    return sceAudioInSelectInput(v==1?SCE_AUDIO_IN_INPUT_MODE_BUILTIN_MIC:SCE_AUDIO_IN_INPUT_MODE_HEADSET_MIC);
 }
 
 void settings_save(void)
