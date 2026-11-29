@@ -1,6 +1,7 @@
 #include "media/audio_player.h"
 #include "tls/https_get.h"
 #include "net_common.h"
+#include "console.h"
 #include "model/settings.h"
 #include "ui/ui.h"
 #include "ui/theme.h"
@@ -22,7 +23,7 @@
 #define SET(v,x) __atomic_store_n(&(v),(x),__ATOMIC_RELEASE)
 static struct {
     char url[600],name[96],ca[256];
-    int busy,stop,paused,status,pos,total,seek,volume;
+    int busy,stop,paused,status,pos,total,seek,volume,http,net_rc,port_rc;
 } p;
 static int visible;
 enum { LOADING=1, PLAYING, FINISHED, BAD_FORMAT, NET_ERROR, PORT_ERROR };
@@ -70,7 +71,7 @@ static int output(int port,int16_t *pcm,unsigned n){
     int vol=GET(p.volume);
     for(unsigned i=0;i<n;i++)pcm[i]=(int16_t)((int)pcm[i]*vol/100);
     for(unsigned i=n;i<GRAIN;i++)pcm[i]=0;
-    return sceAudioOutOutput(port,pcm)>=0;
+    int rc=sceAudioOutOutput(port,pcm);if(rc<0){SET(p.port_rc,rc);console_logf("[audio-player] output failed 0x%08x",(unsigned)rc);}return rc>=0;
 }
 static int play_wav(int port,const wav_info *w){
     unsigned total=(unsigned)(((uint64_t)w->frames*RATE)/w->rate);
@@ -129,16 +130,19 @@ done:free(pkt);free(pcm);return result;
 static int worker(SceSize size,void *arg){
     (void)size;(void)arg;unsigned char *data=NULL;int n=0;long http=0;int result=NET_ERROR;
     net_lock();int rc=GET(p.stop)?-1:https_get_mbedtls(p.url,p.ca,&data,&n,&http,MAX_AUDIO_BYTES);net_unlock();
+    SET(p.http,(int)http);SET(p.net_rc,rc);console_logf("[audio-player] download rc=%d HTTP=%ld bytes=%d",rc,http,n);
     if(rc||!data||n<1||GET(p.stop))goto done;
     wav_info wav;int iswav=wav_parse(data,(unsigned)n,&wav),isogg=n>=4&&!memcmp(data,"OggS",4);
-    if(!iswav&&!isogg){result=BAD_FORMAT;goto done;}
-    int port=sceAudioOutOpenPort(SCE_AUDIO_OUT_PORT_TYPE_BGM,GRAIN,RATE,SCE_AUDIO_OUT_MODE_MONO);
-    if(port<0){result=PORT_ERROR;goto done;}
+    if(!iswav&&!isogg){console_logf("[audio-player] unsupported container bytes=%d",n);result=BAD_FORMAT;goto done;}
+    console_logf("[audio-player] container=%s",iswav?"wav":"ogg");
+    int port=sceAudioOutOpenPort(SCE_AUDIO_OUT_PORT_TYPE_MAIN,GRAIN,RATE,SCE_AUDIO_OUT_MODE_MONO);
+    if(port<0){console_logf("[audio-player] MAIN open failed 0x%08x; trying BGM",(unsigned)port);port=sceAudioOutOpenPort(SCE_AUDIO_OUT_PORT_TYPE_BGM,GRAIN,RATE,SCE_AUDIO_OUT_MODE_MONO);}
+    SET(p.port_rc,port);if(port<0){console_logf("[audio-player] BGM open failed 0x%08x",(unsigned)port);result=PORT_ERROR;goto done;}
     int vol[2]={SCE_AUDIO_VOLUME_0DB,SCE_AUDIO_VOLUME_0DB};sceAudioOutSetVolume(port,SCE_AUDIO_VOLUME_FLAG_L_CH|SCE_AUDIO_VOLUME_FLAG_R_CH,vol);
     SET(p.status,PLAYING);
     result=iswav?play_wav(port,&wav):play_ogg(port,data,(unsigned)n);
     sceAudioOutReleasePort(port);
-done:free(data);SET(p.status,result);SET(p.busy,0);return sceKernelExitDeleteThread(0);
+done:free(data);console_logf("[audio-player] stopped state=%d pos_ms=%d",result,GET(p.pos));SET(p.status,result);SET(p.busy,0);return sceKernelExitDeleteThread(0);
 }
 int audio_player_open(const char *url,const char *name,const char *ca){
     if(!url||!ca||GET(p.busy)||voice_active())return 0;
@@ -146,7 +150,7 @@ int audio_player_open(const char *url,const char *name,const char *ca){
     if(strncmp(url,"https://cdn.discordapp.com/",27)&&strncmp(url,"https://media.discordapp.net/",29))return 0;
     if(strlen(url)>=sizeof p.url)return 0;
     snprintf(p.url,sizeof p.url,"%s",url);snprintf(p.name,sizeof p.name,"%s",name?name:"Audio");snprintf(p.ca,sizeof p.ca,"%s",ca);
-    SET(p.stop,0);SET(p.paused,0);SET(p.pos,0);SET(p.total,0);SET(p.seek,-1);SET(p.volume,100);SET(p.status,LOADING);SET(p.busy,1);
+    SET(p.stop,0);SET(p.paused,0);SET(p.pos,0);SET(p.total,0);SET(p.seek,-1);SET(p.volume,100);SET(p.http,0);SET(p.net_rc,0);SET(p.port_rc,0);SET(p.status,LOADING);SET(p.busy,1);
     SceUID t=sceKernelCreateThread("vd_audio_player",worker,0x50,0x10000,0,SCE_KERNEL_CPU_MASK_USER_1,NULL);
     if(t<0||sceKernelStartThread(t,0,NULL)<0){if(t>=0)sceKernelDeleteThread(t);SET(p.busy,0);return 0;}
     visible=1;return 1;
@@ -176,6 +180,7 @@ void audio_player_draw(void){
     ui_text_bold_clip(170,168,FS_HEADER,COL_TEXT_BRIGHT,p.name,620);
     const char *state=st==LOADING?TR("Downloading...","Baixando áudio..."):st==BAD_FORMAT?TR("Unsupported or invalid audio (WAV / Ogg Opus only)","Áudio inválido ou incompatível (WAV / Ogg Opus)"):st==NET_ERROR?TR("Download failed or file exceeds 8 MiB","Falha no download ou arquivo acima de 8 MiB"):st==PORT_ERROR?TR("Audio output unavailable","Saída de áudio indisponível"):st==FINISHED?TR("Finished","Concluído"):GET(p.paused)?TR("Paused","Pausado"):TR("Playing","Reproduzindo");
     ui_text_clip(170,207,FS_SMALL,COL_TEXT_MUTED,state,620);
+    if(st==NET_ERROR||st==PORT_ERROR){char err[80];if(st==NET_ERROR)snprintf(err,sizeof err,"HTTP %d / TLS rc %d",GET(p.http),GET(p.net_rc));else snprintf(err,sizeof err,"AudioOut 0x%08x",(unsigned)GET(p.port_rc));ui_text_clip(170,230,FS_TINY,COL_RED,err,620);}
     ui_rounded_rect(170,255,620,12,6,COL_ELEVATED);if(total>0&&pos>0){int f=(int)((int64_t)pos*620/total);if(f>620)f=620;ui_rounded_rect(170,255,f,12,6,COL_BLURPLE);}
     char t[64];snprintf(t,sizeof t,"%02d:%02d / %02d:%02d",pos/60000,pos/1000%60,total/60000,total/1000%60);ui_text(170,280,FS_SMALL,COL_TEXT_MUTED,t);
     const char *labels[]={ "-5s", (st==FINISHED||GET(p.paused))?TR("Play","Reproduzir"):TR("Pause","Pausar"), "+5s" };
