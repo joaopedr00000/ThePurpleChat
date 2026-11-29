@@ -19,6 +19,7 @@
 #include <psp2/audioout.h>
 #include <psp2/audioin.h>
 #include <psp2/kernel/threadmgr.h>
+#include <psp2/kernel/processmgr.h>
 
 // Voice audio pipeline (Vita-only: Opus + sceAudio + threads). Transport crypto
 // and RTP framing live in voice_crypto.c.
