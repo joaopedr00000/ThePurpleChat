@@ -2460,7 +2460,7 @@ void browser_touch(int x, int y, int dy, bool tap)
             if(tap&&y>=142&&y<186){if(voice_mic_test_active())voice_mic_test_stop();else if(voice_active())set_toast(TR("Leave call before test","Saia da chamada para testar"));else if(voice_mic_test_start()<0)set_toast(TR("Microphone test failed","Falha no teste do microfone"));return;}
             if(tap&&y>=202&&y<240){if(!voice_active()&&!voice_mic_test_active())voice_audio_cue(1);return;}
             if(y>=288&&y<326){int val=(x-cx)*200/cw;if(val<0)val=0;if(val>200)val=200;__atomic_store_n(&g_settings.mic_gain,val,__ATOMIC_RELAXED);if(tap)settings_save();return;}
-            if(y>=382&&y<420){int val=(x-cx)*100/cw;if(val<0)val=0;if(val>100)val=100;__atomic_store_n(&g_settings.output_gain,val,__ATOMIC_RELAXED);if(tap)settings_save();return;}
+            if(y>=382&&y<420){int val=(x-cx)*200/cw;if(val<0)val=0;if(val>200)val=200;__atomic_store_n(&g_settings.output_gain,val,__ATOMIC_RELAXED);if(tap)settings_save();return;}
             return;
         }
         if(x<SETTINGS_NAV_W){if(tap)for(int i=0;i<8;i++)if(y>=s_settings_nav_y[i]&&y<s_settings_nav_y[i]+36){s_settings_page=i;s_set_scroll=0;break;}return;}
@@ -4622,7 +4622,7 @@ static void draw_settings(void)
         char label[100];snprintf(label,sizeof label,"%s: %d%%",TR("Microphone volume","Volume do microfone"),g_settings.mic_gain);ui_text_bold(cx,252,FS_BODY,COL_TEXT_BRIGHT,label);
         ui_rounded_rect(cx,298,cw,12,6,COL_ELEVATED);if(g_settings.mic_gain)ui_rounded_rect(cx,298,cw*g_settings.mic_gain/200,12,6,COL_BLURPLE);
         snprintf(label,sizeof label,"%s: %d%%",TR("Headphone volume","Volume do fone"),g_settings.output_gain);ui_text_bold(cx,346,FS_BODY,COL_TEXT_BRIGHT,label);
-        ui_rounded_rect(cx,392,cw,12,6,COL_ELEVATED);if(g_settings.output_gain)ui_rounded_rect(cx,392,cw*g_settings.output_gain/100,12,6,COL_BLURPLE);
+        ui_rounded_rect(cx,392,cw,12,6,COL_ELEVATED);if(g_settings.output_gain)ui_rounded_rect(cx,392,cw*g_settings.output_gain/200,12,6,COL_BLURPLE);
         ui_text_clip(cx,438,FS_SMALL,COL_TEXT_MUTED,voice_active()?voice_status():TR("No active call","Nenhuma chamada ativa"),cw);
         return;
     }

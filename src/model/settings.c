@@ -44,7 +44,7 @@ void settings_load(void)
     }
     if(g_settings.language<0 || g_settings.language>1)g_settings.language=0;
     if(g_settings.mic_gain<0||g_settings.mic_gain>200)g_settings.mic_gain=100;
-    if(g_settings.output_gain<0||g_settings.output_gain>100)g_settings.output_gain=100;
+    if(g_settings.output_gain<0||g_settings.output_gain>200)g_settings.output_gain=100;
     if(g_settings.font_size<0||g_settings.font_size>2)g_settings.font_size=2;
     theme_apply_all();
 }

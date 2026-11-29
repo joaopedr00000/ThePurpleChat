@@ -39,6 +39,8 @@ int voice_audio_selftest(void) { return voice_crypto_selftest(); }
 
 static volatile int  s_run;
 static int16_t gain_sample(int sample,int gain){int v=sample*gain/100;return (int16_t)(v>32767?32767:v< -32768?-32768:v);}
+// Soft-knee limiter for boosted output; keep normal volume unchanged.
+static int16_t output_sample(int sample,int gain){int v=sample*gain/100;if(gain>100){int sign=v<0?-1:1;int a=v*sign;if(a>24000){int excess=a-24000;a=24000+excess*8767/(excess+8767);}v=a*sign;}return gain_sample(v,100);}
 static int           s_udp = -1;  // borrowed from voice.c
 static int           s_aport = -1;  // sceAudioOut port
 static int           s_mode_id;
@@ -234,7 +236,7 @@ static int rx_worker(SceSize sz, void *p)
         __atomic_store_n(&s_decoded,decoded,__ATOMIC_RELAXED);
         int gain=__atomic_load_n(&g_settings.output_gain,__ATOMIC_RELAXED);
         int divisor=active>1?active:1;
-        for(int i=0;i<VA_FRAME_SAMPLES*2;i++)mix[i]=gain_sample(sum[i]/divisor+mix[i],gain);
+        for(int i=0;i<VA_FRAME_SAMPLES*2;i++)mix[i]=output_sample(sum[i]/divisor+mix[i],gain);
         if (s_aport >= 0) {if(sceAudioOutOutput(s_aport,mix)<0){outfail++;sceKernelDelayThread(20000);}else s_played++;} // ~20ms
         else sceKernelDelayThread(20 * 1000);
         if(++ticks%250==0)console_logf("[voice-rx] UDP=%u outer_fail=%u no_key=%u inner_fail=%u opus=%u out_fail=%u late=%u plc=%u bad=%u overflow=%u",packets,outer,no_key,inner,decoded,outfail,late,plc,bad,overflow);
@@ -438,7 +440,7 @@ static int mic_test_worker(SceSize sz,void *arg){
             if(sceAudioInInput(mic,in)<0)break;
             int peak=0,ig=__atomic_load_n(&g_settings.mic_gain,__ATOMIC_RELAXED),og=__atomic_load_n(&g_settings.output_gain,__ATOMIC_RELAXED);
             for(int i=0;i<256;i++){int v=gain_sample(in[i],ig),a=v<0?-v:v;if(a>peak)peak=a;
-                int16_t sample=gain_sample(v,og);for(int j=0;j<6;j++)pcm[i*6+j]=sample;}
+                int16_t sample=output_sample(v,og);for(int j=0;j<6;j++)pcm[i*6+j]=sample;}
             __atomic_store_n(&s_test_level,peak*100/32768,__ATOMIC_RELAXED);
             if(sceAudioOutOutput(out,pcm)<0)break;
         }
