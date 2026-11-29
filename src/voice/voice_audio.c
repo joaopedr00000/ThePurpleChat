@@ -12,6 +12,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <errno.h>
+#include <psp2/net/net.h>
 
 #include <opus/opus.h>
 #include <psp2/audioout.h>
@@ -105,9 +106,8 @@ static int rx_worker(SceSize sz, void *p)
         // Local join cue: two short gentle tones, independent of Discord voice.
         if(ticks<8){unsigned period=ticks<4?80:60;for(unsigned i=0;i<VA_FRAME_SAMPLES;i++){int phase=(i+ticks*VA_FRAME_SAMPLES)%period;int v=(phase<(int)period/2?phase:(int)period-phase)*160-1600;mix[i*2]=mix[i*2+1]=(int16_t)v;}}
         for (int guard = 0; guard < 64 && s_run; guard++) {  // drain this tick's packets
-            net_lock();
-            int n = (int)recv(s_udp, pkt, sizeof pkt, 0);  // O_NONBLOCK: returns fast
-            net_unlock();
+            // Dedicated UDP socket; do not queue real-time audio behind HTTPS.
+            int n = (int)recv(s_udp,pkt,sizeof pkt,0);
             if (n <= 0) break;
             packets++;
             if (n < 12) continue;
@@ -195,7 +195,7 @@ static void tx_send(const uint8_t *payload, int len, uint16_t *seq, uint32_t *ts
 #endif
     voice_rtp_build(hdr, *seq, *ts, s_ssrc);
     int pn = voice_packet_seal(s_mode_id, s_key, hdr, 12, *ctr, payload, (size_t)len, pkt, sizeof pkt);
-    if (pn > 0) { net_lock(); send(s_udp, pkt, (size_t)pn, 0); net_unlock(); }
+    if (pn > 0) send(s_udp,pkt,(size_t)pn,0);
     *seq = (uint16_t)(*seq + 1); *ts += VA_FRAME_SAMPLES; (*ctr)++;  // ctr (nonce) never reused
 }
 
@@ -266,8 +266,16 @@ int voice_audio_start(int udp_fd, unsigned ssrc, const unsigned char secret_key[
 #endif
 
     // Non-blocking so RX recv never holds net_lock across a wait.
-    int fl = fcntl(s_udp, F_GETFL, 0);
-    int nb=fl>=0?fcntl(s_udp,F_SETFL,fl|O_NONBLOCK):-1;
+    // Vita sockets use SO_NBIO rather than the POSIX file-descriptor fcntl.
+    int one=1;
+#if defined(SO_NONBLOCK)
+    int nb=setsockopt(s_udp,SOL_SOCKET,SO_NONBLOCK,&one,sizeof one);
+#elif defined(SO_NBIO)
+    int nb=setsockopt(s_udp,SOL_SOCKET,SO_NBIO,&one,sizeof one);
+#else
+    int nb=setsockopt(s_udp,SOL_SOCKET,SCE_NET_SO_NBIO,&one,sizeof one);
+#endif
+    if(nb<0){int fl=fcntl(s_udp,F_GETFL,0);if(fl>=0)nb=fcntl(s_udp,F_SETFL,fl|O_NONBLOCK);}
     console_logf("[voice] UDP nonblocking result=%d",nb);
     if(nb<0)return -1;
 
