@@ -124,6 +124,8 @@ if(VOICE_DAVE_ENABLE)
 endif()
 
 ## Link libraries.
+# Reserve room for SCE module metadata inserted by vita-elf-create.
+target_link_options(${PROJECT_NAME} PRIVATE "-Wl,--defsym=__sce_headroom=0x4000")
 target_link_libraries(${PROJECT_NAME}
   # JSON
   jansson
