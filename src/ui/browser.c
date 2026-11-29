@@ -889,6 +889,7 @@ static void thread_go_back(void)
 
 void browser_init(const char *token, const char *cacert_path)
 {
+    audio_player_close();
     g_msg_x = SIDE_X + (s_channels_collapsed ? 0 : SIDE_W);
     store_lock();s_fetch_pending=false;store_set_open_channel("");store_clear_messages();store_set_msg_loading(false);
     for(int i=0;i<RECENT_CACHE_SLOTS;i++){free(s_recent[i].msgs);memset(&s_recent[i],0,sizeof s_recent[i]);}
@@ -2286,8 +2287,9 @@ static void open_forward(const char *src_cid, const char *src_mid);
 // action-menu items in display order; draw_action_menu builds s_menu_acts[]
 // and menu_do dispatches on it
 enum { ACT_REACT, ACT_REPLY, ACT_THREAD, ACT_FORWARD, ACT_PIN, ACT_COPY, ACT_COPYLINK,
-       ACT_PUBLISH, ACT_EDIT, ACT_DELETE };
-static int s_menu_acts[10];
+       ACT_PUBLISH, ACT_EDIT, ACT_DELETE, ACT_AUDIO };
+static int s_menu_acts[11];
+static int menu_audio_attachment(char *url,char *name){int found=0,n=0;store_lock();message *ms=store_messages(&n);for(int i=0;i<n;i++)if(!strcmp(ms[i].id,s_act_msg)&&ms[i].has_audio){if(url)snprintf(url,600,"%s",ms[i].video_url);if(name)snprintf(name,96,"%s",ms[i].file_name);found=1;break;}store_unlock();return found;}
 static void menu_do(int sel)
 {
     // target the channel being viewed (thread/forum post != sidebar selection)
@@ -2295,6 +2297,7 @@ static void menu_do(int sel)
     if (!cid || !cid[0] || !s_act_msg[0]) { s_menu = 0; return; }
     if (sel < 0 || sel >= s_menu_rows) { s_menu = 0; return; }
     switch (s_menu_acts[sel]) {
+    case ACT_AUDIO:{char url[600],name[96];s_menu=0;if(menu_audio_attachment(url,name)&&!audio_player_open(url,name,s_cacert))set_toast(TR("Audio unavailable","Áudio indisponível"));return;}
     case ACT_REACT: s_emoji_compose=false; s_menu = 2; s_menu_sel = 0; return;  // emoji picker
     case ACT_REPLY:
         snprintf(s_reply_to, sizeof(s_reply_to), "%s", s_act_msg);
@@ -4611,8 +4614,9 @@ static void draw_action_menu(void)
 {
     if (!s_menu) return;
     if (s_menu == 1) {
-        const char *items[10]; int n = 0;
+        const char *items[11]; int n = 0;
         #define ADD_ACT(lbl, code) do { items[n] = (lbl); s_menu_acts[n] = (code); n++; } while (0)
+        if(menu_audio_attachment(NULL,NULL))ADD_ACT(TR("Play audio","Reproduzir áudio"), ACT_AUDIO);
         ADD_ACT(TR("Add Reaction","Adicionar reação"), ACT_REACT);
         ADD_ACT(TR("Reply","Responder"), ACT_REPLY);
         ADD_ACT(TR("Create Thread","Criar tópico"), ACT_THREAD);
