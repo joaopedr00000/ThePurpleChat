@@ -644,6 +644,8 @@ int main(void)
     uint64_t prev_idle[4]={0},prev_cpu_time=0;
     unsigned long long perf_start=clock_ms(),perf_pump=0,perf_draw=0,perf_swap=0;
     for (;;) {
+        // Reclaim retired textures only after the preceding GPU scene completed.
+        browser_gpu_maintenance();
         unsigned long long loop_now=clock_ms();
         if(loop_now-perf_start>=5000){
             if(g_state==ST_HOME&&store_ready())console_dbgf("[perf] frames=%u idle=%u elapsed_ms=%llu fps_x10=%llu image_ms=%llu draw_ms=%llu swap_ms=%llu economy=%d",
@@ -905,9 +907,9 @@ int main(void)
                         rev != s_last_rev || (frame - s_last_draw_f) >= 9;
             if (!need) {
                 // Live front-touch read (peek goes stale while skipping); paces us too.
-                SceTouchData tdw;
-                sceTouchRead(SCE_TOUCH_PORT_FRONT, &tdw, 1);
-                if (tdw.reportNum == 0) { perf_idle++;browser_ime_pump(); continue; }
+                SceTouchData tdw={0};
+                int touch_read=sceTouchRead(SCE_TOUCH_PORT_FRONT, &tdw, 1);
+                if (touch_read>0 && tdw.reportNum == 0) { perf_idle++;browser_ime_pump(); continue; }
             }
             s_last_rev = rev; s_last_draw_f = frame;
         }
