@@ -182,16 +182,18 @@ static int do_request(const char *method, const char *url, const char *cacert_pa
                       const char *const *headers, const unsigned char *body, int body_len,
                       unsigned char **out, int *out_len, long *http_code,
                       int max_bytes, int depth, int follow, int only_200,
-                      char *cookie_jar, size_t cookie_cap,https_update_progress progress)
+                      char *cookie_jar, size_t cookie_cap,https_update_progress progress,
+                      https_body_reader reader,https_body_progress sent_cb,void *reader_ctx)
 {
     if (depth > 5 || max_bytes <= 0 || max_bytes > 0x3FFFFFFF) return -1;
     if (!url || strpbrk(url, "\r\n\t ")) return -1;
+    if(reader&&(follow||body||body_len<=0||strcmp(method,"POST")))return -1;
     if(progress&&!progress(0,0))return -1;
 
     // This client speaks TLS only: upgrade http:// to https://.
     char upgraded[4096];
     if (strncasecmp(url, "http://", 7) == 0) {
-        if(progress || body || cookie_jar) return -1;
+        if(progress || body || reader || cookie_jar) return -1;
         if (headers) for (int i = 0; headers[i]; ++i)
             if (!strncasecmp(headers[i], "Authorization:", 14) || !strncasecmp(headers[i], "Cookie:", 7)) return -1;
         snprintf(upgraded, sizeof(upgraded), "https://%s", url + 7);
@@ -265,10 +267,21 @@ static int do_request(const char *method, const char *url, const char *cacert_pa
     }
     if (!has_ua && append_header(req, sizeof req, &rl, "User-Agent: VitaDiscord\r\n")) goto done;
     if (!has_accept && append_header(req, sizeof req, &rl, "Accept: text/html,application/json,*/*\r\n")) goto done;
-    if (body && body_len > 0 && append_header(req, sizeof req, &rl, "Content-Length: %d\r\n", body_len)) goto done;
+    if ((body||reader) && body_len > 0 && append_header(req, sizeof req, &rl, "Content-Length: %d\r\n", body_len)) goto done;
     if (append_header(req, sizeof req, &rl, "Accept-Encoding: identity\r\nConnection: close\r\n\r\n")) goto done;
     if (ssl_write_all(&ssl, (const unsigned char *)req, rl) != 0) goto done;
     if (body && body_len > 0 && ssl_write_all(&ssl, body, body_len) != 0) goto done;
+    if(reader){
+        unsigned char *chunk=malloc(16384);if(!chunk)goto done;
+        int sent=0;unsigned long long upload_end=deadline_ms()+180000;
+        while(sent<body_len&&deadline_ms()<upload_end){
+            int want=body_len-sent;if(want>16384)want=16384;
+            int got=reader(reader_ctx,chunk,want);
+            if(got<=0||got>want||ssl_write_all(&ssl,chunk,got)!=0)break;
+            sent+=got;if(sent_cb)sent_cb(reader_ctx,sent,body_len);
+        }
+        free(chunk);if(sent!=body_len)goto done;
+    }
 
     // Stop at the HTTP message boundary rather than waiting for TCP EOF.
     int cap = 16384, n = 0, hdr_len = 0, chunked = 0, complete = 0;
@@ -331,7 +344,7 @@ static int do_request(const char *method, const char *url, const char *cacert_pa
         free(resp);
         if (loc[0]) ret = do_request("GET", loc, cacert_path, headers, NULL, 0,
                                      out, out_len, http_code, max_bytes, depth+1, follow, only_200,
-                                     cookie_jar, cookie_cap,progress);
+                                     cookie_jar, cookie_cap,progress,NULL,NULL,NULL);
         goto done;
     }
 
@@ -366,13 +379,13 @@ int https_get_mbedtls(const char *url, const char *cacert_path, unsigned char **
     static const char *img_hdrs[] = { "User-Agent: Cordless", "Accept: image/*,*/*", NULL };
     return do_request("GET", url, cacert_path, img_hdrs, NULL, 0,
                       out, out_len, http_code, max_bytes, 0, 1 /*follow*/, 1 /*only_200*/,
-                      NULL, 0,NULL);
+                      NULL, 0,NULL,NULL,NULL,NULL);
 }
 int https_get_update(const char *url,const char *ca,unsigned char **out,int *len,int max_bytes,https_update_progress progress){
     long code=0;*out=NULL;*len=0;
     static const char *hdr[]={"User-Agent: VitaDiscord-Updater","Accept: application/json, application/octet-stream, */*",NULL};
     if(!progress)return -1;
-    return do_request("GET",url,ca,hdr,NULL,0,out,len,&code,max_bytes,0,1,1,NULL,0,progress);
+    return do_request("GET",url,ca,hdr,NULL,0,out,len,&code,max_bytes,0,1,1,NULL,0,progress,NULL,NULL,NULL);
 }
 
 int https_request(const char *method, const char *url, const char *cacert_path,
@@ -393,8 +406,15 @@ int https_request_cookies(const char *method, const char *url, const char *cacer
     unsigned char *o = NULL; int ol = 0;
     int r = do_request(method, url, cacert_path, headers, body, body_len,
                        &o, &ol, http_code, max_bytes, 0, 0 /*no follow*/, 0 /*any status*/,
-                       cookie_jar, cookie_cap,NULL);
+                       cookie_jar, cookie_cap,NULL,NULL,NULL,NULL);
     if (out) *out = o; else free(o);
     if (out_len) *out_len = ol;
     return r;
+}
+
+int https_request_stream(const char *method,const char *url,const char *ca,const char *const *headers,int body_len,https_body_reader reader,https_body_progress progress,void *ctx,long *http_code,int max_bytes){
+    unsigned char *o=NULL;int n=0;if(http_code)*http_code=-1;
+    if(!reader)return -1;
+    int rc=do_request(method,url,ca,headers,NULL,body_len,&o,&n,http_code,max_bytes,0,0,0,NULL,0,NULL,reader,progress,ctx);
+    free(o);return rc;
 }
