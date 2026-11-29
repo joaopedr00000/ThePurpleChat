@@ -146,9 +146,13 @@ static void validate_token(void)
 
     if (code == 200) {
         g_validate_tries = 0;
-        tokenstore_save(g_token);
-        accounts_add(g_token, g_me.global_name[0] ? g_me.global_name : g_me.username,
-                     g_me.id, g_me.avatar);
+        if (tokenstore_unlocked()) {
+            bool saved=tokenstore_save(g_token);
+            bool roster=accounts_add(g_token, g_me.global_name[0] ? g_me.global_name : g_me.username,
+                                     g_me.id, g_me.avatar);
+            if(!saved||!roster)console_logf("[vault] credential save failed");
+            else sceIoRemove("ux0:data/cordless/token.txt");
+        }
         snprintf(g_msg, sizeof(g_msg), "");
         if (!g_app_started) {
             store_set_me(g_me.username, g_me.global_name, g_me.id, g_me.avatar);
@@ -355,10 +359,6 @@ static void boot_after_network(void)
     if (tokenstore_load(g_token, sizeof(g_token))) {
         console_dbgf("[app] stored token found; validating");
         g_state = ST_VALIDATING;
-    } else if (load_token_txt(g_token, sizeof(g_token))) {
-        // plaintext token; saved to session.bin once validated
-        console_dbgf("[app] token.txt found; validating");
-        g_state = ST_VALIDATING;
     } else {
         begin_qr_login();
     }
@@ -562,6 +562,26 @@ int main(void)
         sceKernelDelayThread(1000000);
     }
 
+    /* Explicit opt-in to persistent storage. Cancel always leaves the vault
+       locked and starts a temporary session without touching old credentials. */
+    {
+        unsigned failures=0;
+        for (;;) {
+            bool existing=tokenstore_exists();
+            char pass[256]={0},confirm[256]={0};
+            const char *title=existing?TR("Unlock vault (Cancel: temporary)","Abrir cofre (Cancelar: temporaria)"):
+                TR("Create vault / migrate (Cancel: temporary)","Criar cofre / migrar (Cancelar: temporaria)");
+            if(!ime_get_secret(title,pass,sizeof pass)){nl_wipe(pass,sizeof pass);break;}
+            bool confirmed=existing || (strlen(pass)>=12 &&
+                ime_get_secret(TR("Confirm local password","Confirme a senha local"),confirm,sizeof confirm) &&
+                !strcmp(pass,confirm));
+            bool opened=confirmed&&tokenstore_open(pass,!existing);
+            nl_wipe(pass,sizeof pass);nl_wipe(confirm,sizeof confirm);
+            if(opened)break;
+            if(++failures>5)failures=5;
+            sceKernelDelayThread(1000000u*failures);
+        }
+    }
     console_dbgf(TR("Discord booting...","Iniciando Discord..."));
     // Bring up sceNet + net_lock before imagecache_init spawns its TLS worker.
     // ST_BOOT polls net_is_connected() while Wi-Fi associates.
@@ -596,6 +616,7 @@ int main(void)
         vita2d_start_drawing(); vita2d_clear_screen(); console_draw();
         vita2d_end_drawing(); vita2d_swap_buffers();
     }
+    tokenstore_lock(); nl_wipe(g_token,sizeof g_token); nl_wipe(s_qr_accts,sizeof s_qr_accts);
     vita2d_fini(); net_finish(); sceKernelExitProcess(0);
 #endif
 
