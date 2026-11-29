@@ -265,6 +265,10 @@ void        store_set_note(const char *user_id, const char *note);
 const char *store_get_note(const char *user_id);
 // Mark a channel read / unread (updates unread + mentions).
 void store_mark_read(const char *id);
+void store_ack_read(const char *id,const char *mid);
+void store_seed_dm_unread(channel *c,int count,bool exact);
+int store_dm_badge(const channel *c,bool *partial);
+int store_friend_badge(const char *uid,bool *partial);
 void store_bump_unread(const char *id, const char *last_message_id, bool mention);
 
 #endif  // CORDLESS_MODEL_STORE_H
