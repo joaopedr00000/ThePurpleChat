@@ -664,6 +664,21 @@ int main(void)
         sceCtrlPeekBufferPositive(0, &pad, 1);
         unsigned pressed = pad.buttons & ~prev.buttons;
         prev = pad;
+        // Exclusive video upload: bypass normal input, chat rendering, media
+        // pumping and navigation. The network gateway/voice workers stay alive.
+        static bool video_touch_down=true;
+        if(g_state==ST_HOME&&browser_video_modal_active()){
+            tw_down=false;voice_audio_ptt_set(false);
+            SceTouchData vd={0};bool down=sceTouchPeek(SCE_TOUCH_PORT_FRONT,&vd,1)>=0&&vd.reportNum>0;
+            bool tap=down&&!video_touch_down;video_touch_down=down;
+            browser_video_modal_input(pressed,tap?vd.report[0].x/2:0,tap?vd.report[0].y/2:0,tap);
+            if(browser_video_modal_active()){
+                vita2d_start_drawing();vita2d_clear_screen();browser_video_modal_draw();
+                vita2d_end_drawing();vita2d_swap_buffers();
+            }
+            continue;
+        }
+        video_touch_down=true;
         voice_audio_ptt_set(g_state==ST_HOME && !inlinekbd_active() && voice_active() && (pad.buttons&SCE_CTRL_SELECT));
 
         // Give the system keyboard exclusive ownership of rendering and input.
@@ -781,6 +796,7 @@ int main(void)
                 }
                 tw_down = down;
             }
+                if(browser_video_modal_active()){tw_down=false;break;}
                 // Gateway 4004 (token invalidated): stop gateway, clear saved login, back to QR.
                 if (gateway_auth_failed()) {
                     console_logf("[app] gateway auth failed; clearing saved login");
@@ -831,6 +847,7 @@ int main(void)
             default: break;
         }
 
+        if(g_state==ST_HOME&&browser_video_modal_active())continue;
         pump_qr_login();
         pump_native_login();
         if (inlinekbd_active()) continue;
