@@ -1292,6 +1292,16 @@ int discord_create_forum_post(const char *forum_id, const char *title,
     return (int)code;
 }
 
+int discord_create_poll(const char *cid,const char *question,const char answers[][56],int count,int hours,int multi,const char *token,const char *ca){
+    if(!cid||!*cid||!question||!*question||count<2||count>5||hours<1||hours>168)return -1;
+    json_t *arr=json_array();if(!arr)return -1;
+    for(int i=0;i<count;i++){json_t *a=json_pack("{s:{s:s}}","poll_media","text",answers[i]);if(!a||json_array_append_new(arr,a)<0){json_decref(arr);return -1;}}
+    json_t *body=json_pack("{s:{s:{s:s},s:o,s:i,s:b,s:i}}","poll","question","text",question,"answers",arr,"duration",hours,"allow_multiselect",!!multi,"layout_type",1);
+    if(!body)return -1;
+    char *bs=json_dumps(body,JSON_COMPACT);json_decref(body);if(!bs)return -1;
+    char url[128];snprintf(url,sizeof url,DISCORD_API_BASE "/channels/%s/messages",cid);
+    int rc=api_perform("POST",url,bs,token,ca);free(bs);return rc;
+}
 // Vote for one poll answer; answer_id < 0 clears the vote.
 // Returns the HTTP status.
 int discord_poll_vote(const char *channel_id, const char *message_id, int answer_id,

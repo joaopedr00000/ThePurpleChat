@@ -452,8 +452,9 @@ static void send_select_protocol(ws_client *ws, const char *mode)
 static int worker(SceSize argsz, void *argp)
 {
     (void)argsz; (void)argp;
-    int had_call=0;
-
+    int had_call=0,retries=0,recover=0;
+retry:
+    recover=0;
     // wait for the main gateway to deliver the voice server assignment
     int64_t start = now_ms();
     while(s_run&&(!__atomic_load_n(&s_have_server,__ATOMIC_ACQUIRE)||!__atomic_load_n(&s_have_state,__ATOMIC_ACQUIRE))){
@@ -494,11 +495,12 @@ static int worker(SceSize argsz, void *argp)
 
     int64_t handshake_start=now_ms();
     while (s_run) {
+        if(!net_is_connected()){recover=1;s_status="Wi-Fi lost";break;}
         if(!s_connected&&now_ms()-handshake_start>30000){s_status="Voice handshake timeout";break;}
         if(s_connected&&!s_media_ready&&now_ms()-handshake_start>45000){s_status="Voice encryption timeout";break;}
         int is_bin = 0;
         int n = vws_read(ws, &buf, &cap, 500, &is_bin);
-        if (n < 0) { if (s_run) console_logf("[voice] ws closed by server (pre-connect=%d)", !s_connected); break; }
+        if (n < 0) { if(!net_is_connected())recover=1; if (s_run) console_logf("[voice] ws closed by server (pre-connect=%d)", !s_connected); break; }
         if (n > 0 && is_bin) {  // binary frame (DAVE only)
             if(n>=3)seq_ack=((unsigned char)buf[0]<<8)|(unsigned char)buf[1];
 #if VOICE_DAVE_ENABLE
@@ -590,10 +592,10 @@ static int worker(SceSize argsz, void *argp)
             }
         }
         if (hb > 0 && now_ms() - last_hb >= hb) {
-            if(awaiting_ack){console_logf("[voice] heartbeat ACK timeout seq=%d",seq_ack);s_status="Voice heartbeat timeout";break;}
+            if(awaiting_ack){recover=1;console_logf("[voice] heartbeat ACK timeout seq=%d",seq_ack);s_status="Voice heartbeat timeout";break;}
             heartbeat_t=now_ms();
             json_t *p=json_pack("{s:i,s:{s:I,s:i}}","op",3,"d","t",(json_int_t)heartbeat_t,"seq_ack",seq_ack);
-            if(!p||vws_send(ws,p)!=0){if(p)json_decref(p);s_status="Voice heartbeat send failed";break;}
+            if(!p||vws_send(ws,p)!=0){recover=1;if(p)json_decref(p);s_status="Voice heartbeat send failed";break;}
             json_decref(p);awaiting_ack=1;last_hb=heartbeat_t;
             console_logf("[voice] heartbeat sent seq=%d",seq_ack);
         }
@@ -621,6 +623,11 @@ done:
     if (s_udp >= 0) { close(s_udp); s_udp = -1; }
     s_connected=0;s_media_ready=0;__atomic_store_n(&s_ping_ms,-1,__ATOMIC_RELAXED);
     store_lock();ringback_stop_locked();store_unlock();
+    if(s_run&&s_active&&had_call&&(recover||!net_is_connected())&&retries<3){
+        retries++;s_status="Reconnecting (muted)";voice_audio_set_muted(1);voice_audio_set_deafened(0);s_mute_before_deaf=1;
+        int64_t deadline=now_ms()+60000;while(s_run&&now_ms()<deadline&&(!net_is_connected()||strcmp(gateway_status(),"Connected")))sceKernelDelayThread(250000);
+        if(s_run&&net_is_connected()&&!strcmp(gateway_status(),"Connected")){s_have_server=s_have_state=s_have_secret=s_media_ready=0;s_ring_private=0;gateway_voice_update(s_guild,s_chan);goto retry;}
+    }
     if(had_call)sounds_play(SOUND_LEAVE);
     if(s_active&&s_run){
         if(!strcmp(s_status,"Connecting")||!strcmp(s_status,"Transport ready")||!strcmp(s_status,"Starting audio"))s_status="Disconnected";

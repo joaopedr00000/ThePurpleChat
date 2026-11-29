@@ -357,7 +357,7 @@ static volatile bool s_prof_loading;
 
 static bool     s_settings_open;
 static bool s_call_panel;
-static int s_call_sel;
+static int s_call_sel,s_call_hang_armed;
 static int s_call_hit_n;
 static char s_call_hit[12][24];
 static void call_gain_step(int delta){if(s_call_sel<0||s_call_sel>=s_call_hit_n||!s_call_hit[s_call_sel][0])return;const char *id=s_call_hit[s_call_sel];voice_peer_set_volume(id,voice_peer_volume(id)+delta);}
@@ -992,7 +992,8 @@ void browser_ime_pump(void)
 
 static volatile int s_uploading;  // an upload is in flight
 static int          s_attach_open;  // attachment source sheet
-static int          s_attach_r[3][4];  // [0]=library [1]=camera hit rects
+static int          s_attach_r[4][4];
+static int s_attach_sel;  // [0]=library [1]=camera hit rects
 // an upload carries either a file path (photo library) or an in-memory
 // bytes/len buffer (camera JPEG)
 struct upload { char cid[24]; char path[1024],filename[64],token[128],ca[256]; unsigned char *bytes; int len; };
@@ -1056,6 +1057,27 @@ static void attach_recording(void){
     struct upload *u=calloc(1,sizeof *u);if(!u){free(buf);return;}
     snprintf(u->cid,sizeof u->cid,"%s",cid);snprintf(u->filename,sizeof u->filename,"voice.wav");u->bytes=buf;u->len=len;start_upload(u);
 }
+
+typedef struct {char cid[24],token[128],ca[256],question[201],answers[5][56];int count,hours,multi;} poll_job;
+static int s_poll_busy,s_poll_result;
+static int poll_send_worker(SceSize n,void *arg){
+    (void)n;poll_job j;memcpy(&j,arg,sizeof j);
+    int rc=discord_create_poll(j.cid,j.question,j.answers,j.count,j.hours,j.multi,j.token,j.ca);
+    memset(j.token,0,sizeof j.token);__atomic_store_n(&s_poll_result,rc?rc:-1,__ATOMIC_RELEASE);__atomic_store_n(&s_poll_busy,0,__ATOMIC_RELEASE);return sceKernelExitDeleteThread(0);
+}
+static void attach_poll(void){
+    if(!s_have_open||__atomic_load_n(&s_poll_busy,__ATOMIC_ACQUIRE))return;
+    poll_job j={0};snprintf(j.cid,sizeof j.cid,"%s",s_open_ch.id);snprintf(j.token,sizeof j.token,"%s",s_token);snprintf(j.ca,sizeof j.ca,"%s",s_cacert);
+    if(!ime_get_text(TR("Poll question","Pergunta da enquete"),"",j.question,sizeof j.question)||!j.question[0])return;
+    for(int i=0;i<5;i++){char label[96];snprintf(label,sizeof label,i<2?TR("Option %d","Opção %d"):TR("Option %d (empty to finish)","Opção %d (vazia para concluir)"),i+1);if(!ime_get_text(label,"",j.answers[i],sizeof j.answers[i]))return;if(!j.answers[i][0]){if(i<2)return;break;}j.count++;}
+    char hours[8];if(!ime_get_text(TR("Duration in hours (1-168)","Duração em horas (1-168)"),"24",hours,sizeof hours))return;j.hours=atoi(hours);if(j.hours<1||j.hours>168){set_toast(TR("Invalid duration","Duração inválida"));return;}
+    char multi[4];if(!ime_get_text(TR("Multiple answers? 0=no, 1=yes","Múltiplas respostas? 0=não, 1=sim"),"0",multi,sizeof multi))return;j.multi=!strcmp(multi,"1");
+    SceUID th=sceKernelCreateThread("cl_poll_create",poll_send_worker,0x60,0x40000,0,SCE_KERNEL_CPU_MASK_USER_1,NULL);
+    if(th<0){set_toast(TR("Could not start poll","Não foi possível criar enquete"));return;}
+    __atomic_store_n(&s_poll_busy,1,__ATOMIC_RELEASE);
+    if(sceKernelStartThread(th,sizeof j,&j)<0){sceKernelDeleteThread(th);__atomic_store_n(&s_poll_busy,0,__ATOMIC_RELEASE);set_toast(TR("Could not start poll","Não foi possível criar enquete"));}
+}
+static void attachment_pick(int i){s_attach_open=0;if(i==0)attach_photo();else if(i==1)attach_camera();else if(i==2)attach_recording();else if(i==3)attach_poll();}
 
 struct act { int kind; char cid[24], mid[24], text[1200], emoji[64]; int arg; };
 static int act_thread(SceSize sz, void *p)
@@ -2116,7 +2138,7 @@ static void nd_profile(int i){
 }
 static void notification_input(unsigned p){
     if(p&(SCE_CTRL_RTRIGGER|SCE_CTRL_CIRCLE)){s_inbox_mode=0;return;}
-    if(p&SCE_CTRL_SELECT){s_inbox_mode=0;open_friends();return;}
+    if(p&(SCE_CTRL_START|SCE_CTRL_SELECT)){s_inbox_mode=0;open_friends();return;}
     inbox_scan();nd_scan();
     if(p&SCE_CTRL_TRIANGLE){s_inbox_filter=!s_inbox_filter;inbox_refresh=0;inbox_sel=s_inbox_scroll=0;inbox_scan();}
     if(p&SCE_CTRL_DOWN){if(nd_focus){if(nd_sel+1<nd_n)nd_sel++;}else if(inbox_sel+1<inbox_n)inbox_sel++;else nd_focus=1;}
@@ -2380,12 +2402,28 @@ void browser_input(unsigned pressed, unsigned held, int ly)
     if(audio_player_visible()){char cid[24];if(voice_incoming(cid)||voice_active())audio_player_close();else{audio_player_input(pressed);return;}}
     char incoming[24];if(voice_incoming(incoming)){if(pressed&SCE_CTRL_CROSS){if(voice_accept(incoming,s_token,s_cacert)==0)s_call_panel=true;else set_toast(TR("Use voice experimental build","Use a versão experimental de voz"));}else if(pressed&SCE_CTRL_CIRCLE)voice_incoming_update(incoming,0);return;}
     if(voice_active()&&g_settings.push_to_talk)pressed&=~SCE_CTRL_SELECT;
-    if(s_call_panel){if((pressed&SCE_CTRL_LEFT)&&s_call_sel>0)s_call_sel--;if((pressed&SCE_CTRL_RIGHT)&&s_call_sel+1<s_call_hit_n)s_call_sel++;if((pressed&SCE_CTRL_UP)&&s_call_sel>=4)s_call_sel-=4;if((pressed&SCE_CTRL_DOWN)&&s_call_sel+4<s_call_hit_n)s_call_sel+=4;if(pressed&SCE_CTRL_LTRIGGER)call_gain_step(-5);if(pressed&SCE_CTRL_RTRIGGER)call_gain_step(5);if(pressed&SCE_CTRL_CIRCLE)s_call_panel=false;else if(pressed&SCE_CTRL_TRIANGLE)voice_set_deafened(!voice_deafened());else if((pressed&SCE_CTRL_SQUARE)&&voice_audio_mic_available()&&(!voice_audio_muted()||voice_media_ready()))voice_set_muted(!voice_audio_muted());return;}
+    if(s_call_panel){
+        if(pressed&SCE_CTRL_CIRCLE){s_call_hang_armed=0;s_call_panel=false;return;}
+        if(pressed&SCE_CTRL_START){if(s_call_hang_armed){s_call_hang_armed=0;voice_leave();s_call_panel=false;}else s_call_hang_armed=1;return;}
+        if(pressed)s_call_hang_armed=0;
+        if((pressed&SCE_CTRL_LEFT)&&s_call_sel>0)s_call_sel--;
+        else if((pressed&SCE_CTRL_RIGHT)&&s_call_sel+1<s_call_hit_n)s_call_sel++;
+        else if((pressed&SCE_CTRL_UP)&&s_call_sel>=4)s_call_sel-=4;
+        else if((pressed&SCE_CTRL_DOWN)&&s_call_sel+4<s_call_hit_n)s_call_sel+=4;
+        if(pressed&SCE_CTRL_LTRIGGER)call_gain_step(-5);
+        else if(pressed&SCE_CTRL_RTRIGGER)call_gain_step(5);
+        if((pressed&SCE_CTRL_CROSS)&&s_call_sel<s_call_hit_n&&s_call_hit[s_call_sel][0])voice_peer_set_volume(s_call_hit[s_call_sel],100);
+        else if(pressed&SCE_CTRL_TRIANGLE)voice_set_deafened(!voice_deafened());
+        else if((pressed&SCE_CTRL_SQUARE)&&voice_audio_mic_available()&&(!voice_audio_muted()||voice_media_ready()))voice_set_muted(!voice_audio_muted());
+        return;
+    }
+    int poll_result=__atomic_exchange_n(&s_poll_result,0,__ATOMIC_ACQ_REL);if(poll_result){char m[96];snprintf(m,sizeof m,"%s (HTTP %d)",poll_result>=200&&poll_result<300?TR("Poll created","Enquete criada"):TR("Poll failed","Falha na enquete"),poll_result);set_toast(m);}
     int completed=__atomic_exchange_n(&s_act_done,0,__ATOMIC_ACQ_REL);
     if(completed){int rc=__atomic_load_n(&s_act_result,__ATOMIC_RELAXED);char msg[96];snprintf(msg,sizeof msg,"%s: %s (HTTP %d)",completed==1?TR("Reaction","Reação"):TR("Forward","Encaminhar"),rc>=200&&rc<300?"OK":TR("failed","falhou"),rc);set_toast(msg);}
     if(s_inbox_mode==1){notification_input(pressed);return;}
     if(s_inbox_mode==2){inbox_input(pressed);return;}
     // compose is modal: ignore app buttons while the inline keyboard is up
+    if(s_attach_open){if(pressed&SCE_CTRL_CIRCLE)s_attach_open=0;else if(pressed&SCE_CTRL_UP)s_attach_sel=(s_attach_sel+3)%4;else if(pressed&SCE_CTRL_DOWN)s_attach_sel=(s_attach_sel+1)%4;else if(pressed&SCE_CTRL_CROSS)attachment_pick(s_attach_sel);return;}
     if(s_addserver_open){if(pressed&SCE_CTRL_CIRCLE)s_addserver_open=0;return;}
     if (s_compose_active) {
         if (pressed & SCE_CTRL_START) inlinekbd_request_finish(0);
@@ -2532,14 +2570,14 @@ void browser_input(unsigned pressed, unsigned held, int ly)
         s_act_own=hb->own;s_menu=1;s_menu_sel=0;s_menu_x=SCREEN_W/2;s_menu_y=SCREEN_H/3;return;
     }
     // L toggles the channel list, R toggles the member list
-    if (pressed & SCE_CTRL_LTRIGGER) s_channels_collapsed = !s_channels_collapsed;
+    if ((pressed & SCE_CTRL_LTRIGGER)&&!(held&SCE_CTRL_TRIANGLE)) s_channels_collapsed = !s_channels_collapsed;
     if (pressed & SCE_CTRL_RTRIGGER) {inbox_open(1);return;}
 
     if (pressed & SCE_CTRL_UP)   { if (s_chan_sel > 0) s_chan_sel--; }
     if (pressed & SCE_CTRL_DOWN) { if (s_chan_sel < s_sel_count - 1) s_chan_sel++; }
 
     if (pressed & SCE_CTRL_CROSS) open_channel(selected_channel());
-    if (pressed & SCE_CTRL_TRIANGLE) compose_message();
+    if (pressed & SCE_CTRL_TRIANGLE) {if(held&SCE_CTRL_LTRIGGER){s_attach_open=1;s_attach_sel=0;}else compose_message();}
 
     // left stick scrolls messages
     if (ly > 40 || ly < -40) { s_msg_scroll += ly / 12; s_want_unread = false; s_pin_anchor[0] = '\0'; }
@@ -2774,7 +2812,8 @@ void browser_touch(int x, int y, int dy, bool tap)
             #define IN_AR(r) (x>=(r)[0] && x<(r)[0]+(r)[2] && y>=(r)[1] && y<(r)[1]+(r)[3])
             if (IN_AR(s_attach_r[0]))      { s_attach_open = 0; attach_photo();  }
             else if (IN_AR(s_attach_r[1])) { s_attach_open = 0; attach_camera(); }
-            else if (IN_AR(s_attach_r[2])) { s_attach_open = 0; attach_recording(); }
+            else if (IN_AR(s_attach_r[2])) { attachment_pick(2); }
+            else if (IN_AR(s_attach_r[3])) { attachment_pick(3); }
             else                             s_attach_open = 0;
             #undef IN_AR
         }
@@ -2946,7 +2985,7 @@ void browser_touch(int x, int y, int dy, bool tap)
         }
         if(y>=COMPOSE_TOP&&x>=g_msg_x&&x<msg_right0&&s_have_open){
             int left=g_msg_x+6,right=msg_right0-6;
-            if(x<left+COMPOSE_SLOT){if(!s_uploading)s_attach_open=1;return;}
+            if(x<left+COMPOSE_SLOT){if(!s_uploading){s_attach_open=1;s_attach_sel=0;}return;}
             if(x>=right-COMPOSE_SLOT){s_emoji_compose=true;s_menu=3;s_menu_sel=0;s_emoji_scroll=0;return;}
             if(x>=right-2*COMPOSE_SLOT){if(!s_uploading)attach_photo();return;}
             if(x>=right-3*COMPOSE_SLOT){open_mention_picker();return;}
@@ -5345,13 +5384,13 @@ static void draw_attach_sheet(void)
 {
     if (!s_attach_open) return;
     ui_rect(0, 0, SCREEN_W, SCREEN_H, RGBA8(0, 0, 0, 0xB0));
-    int cw = 380, ch = 202, cx = (SCREEN_W - cw) / 2, cy = (SCREEN_H - ch) / 2;
+    int cw = 440, ch = 250, cx = (SCREEN_W - cw) / 2, cy = (SCREEN_H - ch) / 2;
     ui_rounded_rect(cx, cy, cw, ch, 12, COL_SIDEBAR);
     ui_text_bold(cx + 16, cy + 12, FS_BODY, COL_TEXT_BRIGHT, TR("Add attachment","Adicionar anexo"));
-    const char *labels[3]={TR("Photo library","Galeria de fotos"),TR("Camera","Câmera"),TR("Record audio","Gravar áudio")};
-    for (int i = 0; i < 3; i++) {
+    const char *labels[4]={TR("Photo library","Galeria de fotos"),TR("Camera","Câmera"),TR("Record audio","Gravar áudio"),TR("Create poll","Criar enquete")};
+    for (int i = 0; i < 4; i++) {
         int bx = cx + 16, by = cy + 44 + i * 48, bw = cw - 32, bh = 40;
-        ui_rounded_rect(bx, by, bw, bh, 8, COL_ELEVATED);
+        ui_rounded_rect(bx, by, bw, bh, 8, i==s_attach_sel?COL_SELECTED:COL_ELEVATED);
         ui_text(bx + 14, by + 11, FS_BODY, COL_TEXT_BRIGHT, labels[i]);
         s_attach_r[i][0] = bx; s_attach_r[i][1] = by; s_attach_r[i][2] = bw; s_attach_r[i][3] = bh;
     }
@@ -5765,7 +5804,8 @@ static void draw_call_panel(void){
         ui_text_clip(x+12,y+64,FS_BODY,COL_TEXT_BRIGHT,name,192);
         if(!self){int g=voice_peer_volume(peers[i].id);char v[16];snprintf(v,sizeof v,"%d%%",g);ui_rounded_rect(x+12,y+89,144,9,4,COL_SIDEBAR);if(g)ui_rounded_rect(x+12,y+89,144*g/200,9,4,COL_BLURPLE);ui_text_clip(x+160,y+85,FS_TINY,COL_TEXT_BRIGHT,v,48);}else if(g_settings.push_to_talk)ui_text_clip(x+12,y+88,FS_TINY,COL_TEXT_MUTED,TR("Hold SELECT to talk","Segure SELECT para falar"),192);
     }
-    ui_text_clip(410,SCREEN_H-44,FS_TINY,COL_TEXT_MUTED,TR("L/R: participant volume","L/R: volume individual"),345);
+    ui_text_clip(24,462,FS_TINY,COL_TEXT_MUTED,TR("D-pad: select | L/R: volume | X: reset | O: minimize | SELECT: PTT","Direcional: selecionar | L/R: volume | X: restaurar | O: minimizar | SELECT: PTT"),912);
+    ui_text_clip(410,SCREEN_H-44,FS_TINY,COL_TEXT_MUTED,TR("Square: mic | Triangle: deafen","Quadrado: mic | Triângulo: áudio"),345);
     if(!n)ui_text(24,108,FS_BODY,COL_TEXT_MUTED,TR("Waiting for voice states","Aguardando participantes"));
     ui_rounded_rect(20,SCREEN_H-60,156,48,8,voice_audio_muted()?COL_RED:COL_ELEVATED);
     pi_draw(voice_audio_muted()?PI_MICROPHONE_SLASH:PI_MICROPHONE,42,SCREEN_H-36,26,voice_audio_muted()?COL_WHITE:COL_TEXT_BRIGHT);
@@ -5773,7 +5813,7 @@ static void draw_call_panel(void){
     ui_rounded_rect(190,SCREEN_H-60,194,48,8,voice_deafened()?COL_RED:COL_ELEVATED);
     pi_draw(voice_deafened()?PI_HEADPHONES_SLASH:PI_HEADPHONES,213,SCREEN_H-36,26,voice_deafened()?COL_WHITE:COL_TEXT_BRIGHT);
     ui_text_clip(234,SCREEN_H-46,FS_SMALL,voice_deafened()?COL_WHITE:COL_TEXT_BRIGHT,voice_deafened()?TR("Undeafen","Ativar áudio"):TR("Deafen","Silenciar tudo"),142);
-    ui_rounded_rect(SCREEN_W-176,SCREEN_H-60,156,48,8,COL_RED);ui_text_bold(SCREEN_W-164,SCREEN_H-46,FS_BODY,COL_WHITE,TR("Leave","Desligar"));
+    ui_rounded_rect(SCREEN_W-176,SCREEN_H-60,156,48,8,COL_RED);ui_text_bold_clip(SCREEN_W-164,SCREEN_H-46,FS_SMALL,COL_WHITE,s_call_hang_armed?TR("START again","START de novo"):TR("START: Leave","START: desligar"),136);
 }
 static void draw_incoming_call(const char *cid){
     char name[96];store_lock();channel *c=store_find_channel(cid);snprintf(name,sizeof name,"%s",c?c->name:cid);store_unlock();
@@ -5789,7 +5829,7 @@ void browser_draw(void)
 {
     if(voice_mic_test_active()&&(!s_settings_open||s_settings_page!=2))voice_mic_test_stop();
     char incoming[24];if(voice_incoming(incoming)){audio_player_close();if(voice_mic_test_active())voice_mic_test_stop();draw_incoming_call(incoming);return;}
-    if(!voice_active())s_call_panel=false;
+    if(!voice_active()){s_call_panel=false;s_call_hang_armed=0;}
     if(s_call_panel){draw_call_panel();return;}
     imagecache_frame_begin();  // reset the "a GIF drew this frame" dirty signal
     ui_prime_glyphs();  // one-time; inside the draw frame (safe on Vita3K)

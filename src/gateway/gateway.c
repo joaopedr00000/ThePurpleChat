@@ -1641,6 +1641,8 @@ static int run_connection(bool resuming)
                                           rtype == 2);
                         store_unlock();
                         store_touch();
+                    } else if(t&&!strcmp(t,"USER_NOTE_UPDATE")){
+                        const char *uid=json_string_value(json_object_get(d,"id"));const char *note=json_string_value(json_object_get(d,"note"));if(uid){store_lock();store_set_note(uid,note?note:"");store_unlock();store_touch();}
                     } else if (t && strcmp(t, "RELATIONSHIP_REMOVE") == 0) {
                         store_lock();
                         store_set_blocked(json_string_value(json_object_get(d, "id")), false);

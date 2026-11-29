@@ -82,6 +82,7 @@ int discord_get_user_profile(const char *user_id, const char *guild_id,
 int discord_set_bio(const char *bio, const char *token, const char *cacert_path);
 int discord_set_global_name(const char *name, const char *token, const char *cacert_path);
 int discord_set_avatar(const char *file_path, const char *token, const char *cacert_path);
+int discord_create_poll(const char *channel_id,const char *question,const char answers[][56],int count,int hours,int multi,const char *token,const char *ca);
 int discord_poll_vote(const char *channel_id, const char *message_id, int answer_id,
                       const char *token, const char *cacert_path);
 int discord_create_forum_post(const char *forum_id, const char *title,
