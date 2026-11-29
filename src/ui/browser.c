@@ -1018,7 +1018,7 @@ void browser_ime_pump(void)
     s_compose_reply[0]=0;
 }
 
-static volatile int s_uploading;  // an upload is in flight
+static int s_uploading;  // an upload is in flight
 static int          s_attach_open;  // attachment source sheet
 #define ATTACH_COUNT 5
 static int          s_attach_r[ATTACH_COUNT][4];
@@ -1040,23 +1040,23 @@ static int upload_thread(SceSize sz, void *p)
     }
     console_dbgf("[ui] upload -> %d", code);
     memset(u->token,0,sizeof u->token);free(u);
-    s_uploading = 0;
+    __atomic_store_n(&s_uploading,0,__ATOMIC_RELEASE);
     return sceKernelExitDeleteThread(0);
 }
 static void start_upload(struct upload *u)
 {
     snprintf(u->token,sizeof u->token,"%s",s_token);snprintf(u->ca,sizeof u->ca,"%s",s_cacert);
-    s_uploading = 1;
+    __atomic_store_n(&s_uploading,1,__ATOMIC_RELEASE);
     SceUID th = sceKernelCreateThread("cl_upload", upload_thread, 0x60, 0x40000, 0, SCE_KERNEL_CPU_MASK_USER_1, NULL);
     if(th>=0&&sceKernelStartThread(th,sizeof u,&u)>=0)return;
-    if(th>=0)sceKernelDeleteThread(th);free(u->bytes);memset(u->token,0,sizeof u->token);free(u);s_uploading=0;
+    if(th>=0)sceKernelDeleteThread(th);free(u->bytes);memset(u->token,0,sizeof u->token);free(u);__atomic_store_n(&s_uploading,0,__ATOMIC_RELEASE);
 }
 // runs on the render thread: the system dialog drives its own loop, then the
 // upload is handed to a worker
 static void attach_photo(void)
 {
     const char *cid = s_have_open ? s_open_ch.id : NULL;
-    if (!cid || !cid[0] || s_uploading) return;
+    if (!cid || !cid[0] || __atomic_load_n(&s_uploading,__ATOMIC_ACQUIRE)) return;
     char path[1024];
     if (!photo_pick(path, sizeof(path))) return;  // cancelled / unavailable
     struct upload *u = calloc(1, sizeof(*u));
@@ -1209,7 +1209,7 @@ void browser_video_modal_draw(void){
 static void attach_camera(void)
 {
     const char *cid = s_have_open ? s_open_ch.id : NULL;
-    if (!cid || !cid[0] || s_uploading) return;
+    if (!cid || !cid[0] || __atomic_load_n(&s_uploading,__ATOMIC_ACQUIRE)) return;
     unsigned char *buf = NULL; int len = 0;
     if (!camera_capture(&buf, &len)) return;  // cancelled / unavailable
     struct upload *u = calloc(1, sizeof(*u));
@@ -1220,7 +1220,7 @@ static void attach_camera(void)
 }
 
 static void attach_recording(void){
-    if(!s_have_open||s_uploading)return;
+    if(!s_have_open||__atomic_load_n(&s_uploading,__ATOMIC_ACQUIRE))return;
     if(voice_active()||voice_mic_test_active()){set_toast(TR("Leave the call or stop the microphone test first","Saia da chamada ou pare o teste do microfone primeiro"));return;}
     char cid[24];snprintf(cid,sizeof cid,"%s",s_open_ch.id);unsigned char *buf=NULL;int len=0;
     if(!record_voice_attachment(&buf,&len))return;
@@ -3284,9 +3284,9 @@ void browser_touch(int x, int y, int dy, bool tap)
         }
         if(y>=COMPOSE_TOP&&x>=g_msg_x&&x<msg_right0&&s_have_open){
             int left=g_msg_x+6,right=msg_right0-6;
-            if(x<left+COMPOSE_SLOT){if(!s_uploading){s_attach_open=1;s_attach_sel=0;}return;}
+            if(x<left+COMPOSE_SLOT){if(!__atomic_load_n(&s_uploading,__ATOMIC_ACQUIRE)){s_attach_open=1;s_attach_sel=0;}return;}
             if(x>=right-COMPOSE_SLOT){s_emoji_compose=true;s_menu=3;s_menu_sel=0;s_emoji_scroll=0;return;}
-            if(x>=right-2*COMPOSE_SLOT){if(!s_uploading)attach_photo();return;}
+            if(x>=right-2*COMPOSE_SLOT){if(!__atomic_load_n(&s_uploading,__ATOMIC_ACQUIRE))attach_photo();return;}
             if(x>=right-3*COMPOSE_SLOT){open_mention_picker();return;}
             compose_message();return;
         }
