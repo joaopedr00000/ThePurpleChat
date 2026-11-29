@@ -427,7 +427,13 @@ void discord_json_to_message(json_t *m, message *out)
                 vid = e && (!strcasecmp(e, ".mp4") || !strcasecmp(e, ".webm") ||
                             !strcasecmp(e, ".mov") || !strcasecmp(e, ".m4v"));
             }
-            if (vid && (url || purl)) {
+            const char *ext=fn?strrchr(fn,'.'):NULL;
+            bool audio=(ct&&(!strncmp(ct,"audio/ogg",9)||!strncmp(ct,"audio/opus",10)||!strncmp(ct,"audio/wav",9)||!strncmp(ct,"audio/x-wav",11)))||(ext&&(!strcasecmp(ext,".wav")||!strcasecmp(ext,".ogg")||!strcasecmp(ext,".opus")));
+            const char *direct=url?url:purl;
+            if(audio&&direct&&strlen(direct)<sizeof out->video_url){
+                out->has_file=true;out->has_audio=true;snprintf(out->video_url,sizeof out->video_url,"%s",direct);
+                snprintf(out->file_name,sizeof out->file_name,"%s",fn?fn:"Audio");out->file_size=(long long)json_integer_value(json_object_get(a0,"size"));
+            } else if (vid && (url || purl)) {
                 out->has_video = true;
                 snprintf(out->video_url, sizeof(out->video_url), "%s", url ? url : purl);
                 out->img_w = (int)json_integer_value(json_object_get(a0, "width"));
