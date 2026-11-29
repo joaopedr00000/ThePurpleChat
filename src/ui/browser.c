@@ -53,7 +53,7 @@ static long long now_ms(void)
 #define NAV_H      58
 #define HOME_QUICK_H 130
 #define LIST_TOP(home) (TOPBAR_H+8+((home)?HOME_QUICK_H:0))
-#define SETTINGS_NAV_W 260
+#define SETTINGS_NAV_W 280
 #define VOICE_BAR_H 52
 
 static int sidebar_bottom(void)
@@ -2350,7 +2350,7 @@ static void notification_touch(int x,int y,int dy,bool tap){
     if(y<48&&x>SCREEN_W-48){s_inbox_mode=0;return;}
     if(y>=50&&y<88){s_inbox_filter=x>=ND_X+ND_W/2;inbox_sel=s_inbox_scroll=0;inbox_refresh=0;inbox_scan();return;}
     if(y>=ND_TOP&&y<ND_TOP+3*ND_ROW){int i=s_inbox_scroll+(y-ND_TOP)/ND_ROW;inbox_go(i);return;}
-    if(y>=236&&y<NF_TOP){if(x>SCREEN_W-92){s_inbox_mode=0;open_friends();}else nd_focus=1;return;}
+    if(y>=236&&y<NF_TOP){if(x>=SCREEN_W-114){s_inbox_mode=0;open_friends();}else nd_focus=1;return;}
     for(int i=0;i<nd_n;i++)if(nd_h[i]&&y>=nd_y[i]&&y<nd_y[i]+nd_h[i]){
         nd_focus=1;nd_sel=i;
         if(!strcmp(nd_exp,nd_f[i].m.id)&&y>=nd_y[i]+94)nd_profile(i);else nd_expand(i);return;
@@ -2373,8 +2373,8 @@ static void draw_notification_panel(void){
         if(r->mentions){char b[16];snprintf(b,sizeof b,"%d",r->mentions);ui_text_bold(x+ND_W-44,y+10,FS_SMALL,COL_RED,b);}
     }
     ui_rect(x,235,ND_W,1,COL_DIVIDER);char title[64];snprintf(title,sizeof title,TR("Friends - %d online","Amigos - %d online"),nd_online);
-    ui_text_bold_clip(x+12,248,FS_SMALL,COL_TEXT_BRIGHT,title,ND_W-106);
-    ui_rounded_rect(SCREEN_W-88,242,78,32,7,COL_ELEVATED);ui_text_clip(SCREEN_W-80,249,FS_TINY,COL_TEXT_BRIGHT,TR("Manage","Gerenciar"),70);
+    ui_text_bold_clip(x+12,248,FS_SMALL,COL_TEXT_BRIGHT,title,ND_W-130);
+    ui_rounded_rect(SCREEN_W-114,242,104,32,7,COL_ELEVATED);ui_text_clip(SCREEN_W-106,249,FS_TINY,COL_TEXT_BRIGHT,TR("Manage","Gerenciar"),88);
     memset(nd_h,0,sizeof nd_h);int y=NF_TOP;
     for(int i=nd_scroll;i<nd_n;i++){nd_friend *f=&nd_f[i];int h=nd_height(i);if(y+h>NF_BOT)break;nd_y[i]=y;nd_h[i]=h;
         unsigned bg=nd_focus&&i==nd_sel?COL_SELECTED:COL_ELEVATED;
@@ -3444,7 +3444,7 @@ void browser_touch(int x, int y, int dy, bool tap)
     int msg_right = SCREEN_W - s_member_w;
     if (x >= g_msg_x && x < msg_right && s_forum_view) {
         s_forum_scroll -= dy;  // forum post list
-        int fmax = s_forum_n * 54 - (SCREEN_H - TOPBAR_H - 60);
+        int fmax = s_forum_n * 72 - (SCREEN_H - TOPBAR_H - 56);
         if (s_forum_scroll > fmax) s_forum_scroll = fmax;
         if (s_forum_scroll < 0) s_forum_scroll = 0;
     } else if (x >= g_msg_x && x < msg_right) {
@@ -4570,19 +4570,24 @@ static void draw_forum(int msg_w)
         ui_text(g_msg_x + 16, pane_top + 22, FS_SMALL, COL_TEXT_MUTED, TR("No active posts.","Sem publicações ativas."));
         return;
     }
-    int cardh = 54;
-    int y = pane_top + 22 - s_forum_scroll;
+    int cardh = 72;
+    int list_top = pane_top + 32;
+    int y = list_top - s_forum_scroll;
+    vita2d_enable_clipping();
+    vita2d_set_clip_rectangle(g_msg_x,list_top,g_msg_x+msg_w,pane_bot);
     for (int i = 0; i < s_forum_n; i++) {
-        s_forum_hit_y0[i] = y; s_forum_hit_y1[i] = y + cardh - 8;
-        if (y + cardh > pane_top && y < pane_bot) {
+        s_forum_hit_y0[i] = y < list_top ? list_top : y;
+        s_forum_hit_y1[i] = y + cardh - 8 > pane_bot ? pane_bot : y + cardh - 8;
+        if (y + cardh > list_top && y < pane_bot) {
             ui_rounded_rect(g_msg_x + 12, y, msg_w - 24, cardh - 8, 8, COL_SIDEBAR);
             ui_text_bold_clip(g_msg_x + 24, y + 8, FS_BODY, COL_TEXT_BRIGHT,
                               s_forum[i].name, msg_w - 48);
-            ui_text(g_msg_x + 24, y + 28, FS_TINY, COL_TEXT_MUTED,
+            ui_text(g_msg_x + 24, y + 38, FS_TINY, COL_TEXT_MUTED,
                     TR("Post \xE2\x80\xA2 tap to open","Publicação - toque para abrir"));
         }
         y += cardh;
     }
+    vita2d_disable_clipping();
 }
 
 static void draw_messages(void)
@@ -5348,8 +5353,8 @@ static void draw_settings(void){
     store_lock();snprintf(name,sizeof name,"%s",store_me_name());snprintf(username,sizeof username,"%s",store_me_username());snprintf(uid,sizeof uid,"%s",store_me_id());snprintf(avatar,sizeof avatar,"%s",store_me_avatar());store_unlock();
     if(uid[0]&&avatar[0])snprintf(u,sizeof u,"https://cdn.discordapp.com/avatars/%s/%s.png?size=128",uid,avatar);
     ui_text_bold_clip(18,18,FS_HEADER,COL_TEXT_BRIGHT,TR("Settings","Configurações"),SETTINGS_NAV_W-36);
-    ui_text_clip(18,51,FS_TINY,COL_TEXT_MUTED,TR("Offline demo / fictional data","Demo offline / dados fictícios"),SETTINGS_NAV_W-36);
-    const char *lab[]={TR("Account","Conta"),TR("App lock","Bloqueio por senha"),TR("Voice & video","Voz e vídeo"),TR("Appearance","Aparência"),TR("Accessibility","Acessibilidade"),TR("System","Sistema"),TR("Language & time","Idioma e horário"),TR("Log out","Sair"),TR("Security & privacy","Segurança e privacidade"),TR("Diagnostics","Diagnóstico")};
+    ui_text_clip(18,51,FS_TINY,COL_TEXT_MUTED,TR("Offline demo","Demo offline"),SETTINGS_NAV_W-36);
+    const char *lab[]={TR("Account","Conta"),TR("App lock","Bloqueio por senha"),TR("Voice & video","Voz e vídeo"),TR("Appearance","Aparência"),TR("Accessibility","Acessibilidade"),TR("System","Sistema"),TR("Language & time","Idioma e horário"),TR("Log out","Sair"),TR("Security & privacy","Segurança e priv."),TR("Diagnostics","Diagnóstico")};
     const phosphor_icon ico[]={PI_USER,PI_SHIELD,PI_MICROPHONE,PI_PAINT_BRUSH,PI_TEXT_AA,PI_MONITOR,PI_TRANSLATE,PI_SIGN_OUT,PI_SHIELD,PI_CODE};
     for(int i=0;i<SETTINGS_PAGE_COUNT;i++){int page=s_settings_pages[i],y=88+i*SETTINGS_NAV_STEP,active=page==s_settings_page||(page==0&&s_settings_page==1);
         if(active){ui_rounded_rect(8,y,SETTINGS_NAV_W-16,48,9,COL_SELECTED);ui_rect(8,y+8,3,32,COL_BLURPLE);}
@@ -5382,7 +5387,7 @@ static void draw_settings(void){
         setting_button(SA_CUSTOM,cx,364,cw,48,s_me_custom[0]?s_me_custom:TR("Custom status","Status personalizado"),COL_ELEVATED,COL_TEXT_BRIGHT);
         int bw=(cw-16)/3;
         setting_button(SA_SWITCH,cx,432,bw,52,TR("Switch account","Trocar conta"),COL_ELEVATED,COL_TEXT_BRIGHT);
-        setting_button(SA_LOCK,cx+bw+8,432,bw,52,TR("Unlock password","Senha de desbloqueio"),COL_ELEVATED,COL_TEXT_BRIGHT);
+        setting_button(SA_LOCK,cx+bw+8,432,bw,52,TR("App lock","Senha local"),COL_ELEVATED,COL_TEXT_BRIGHT);
         setting_button(SA_LOGOUT,cx+2*(bw+8),432,cw-2*(bw+8),52,TR("Log out","Sair da conta"),COL_RED,COL_WHITE);
         return;
     }
@@ -6378,24 +6383,24 @@ static void draw_call_panel(void){
         int rr=large?58:25;if(w<160)rr=42;
         call_avatar_tile(&tiles[i],left+w/2,top+(large?94:32),rr,w-8,1);
         if(s_call_hit[i][0]){
-            int *g=s_call_gains[i];g[0]=left+12;g[1]=top+(large?232:94);g[2]=w-60;g[3]=8;
+            int *g=s_call_gains[i];g[0]=left+12;g[1]=top+(large?232:94);g[2]=w-84;g[3]=8;
             int gain=voice_peer_volume(tiles[i].id);ui_rounded_rect(g[0],g[1],g[2],8,4,COL_ELEVATED);
             if(gain)ui_rounded_rect(g[0],g[1],g[2]*gain/200,8,4,COL_BLURPLE);
-            char v[16];snprintf(v,sizeof v,"%d%%",gain);ui_text_clip(g[0]+g[2]+4,g[1]-5,FS_TINY,COL_TEXT_BRIGHT,v,44);
+            char v[16];snprintf(v,sizeof v,"%d%%",gain);ui_text_clip(g[0]+g[2]+4,g[1]-5,FS_TINY,COL_TEXT_BRIGHT,v,64);
         }
     }
     if(!n)call_center_text(SCREEN_W/2,196,FS_BODY,COL_TEXT_MUTED,TR("Waiting for voice states","Aguardando participantes"),SCREEN_W-48);
     ui_text_clip(24,456,FS_TINY,COL_TEXT_MUTED,TR("D-pad: select | X: confirm | O: back | L/R: volume | START: controls","Direcional: selecionar | X: confirmar | O: voltar | L/R: volume | START: controles"),912);
-    ui_text_clip(410,SCREEN_H-44,FS_TINY,COL_TEXT_MUTED,g_settings.push_to_talk?TR("SELECT: PTT | Square: mic","SELECT: PTT | Quadrado: mic"):TR("Square: mic | Triangle: deafen","Quadrado: mic | Triângulo: áudio"),345);
+    ui_text_clip(410,SCREEN_H-44,FS_TINY,COL_TEXT_MUTED,g_settings.push_to_talk?TR("SELECT: PTT | Square: mic","SELECT: PTT | Quadrado: mic"):TR("Square: mic | Triangle: deafen","Quadrado: mic | Triângulo: áudio"),330);
     ui_rounded_rect(20,SCREEN_H-60,156,48,10,voice_audio_muted()?COL_RED:COL_ELEVATED);
     pi_draw(voice_audio_muted()?PI_MICROPHONE_SLASH:PI_MICROPHONE,42,SCREEN_H-36,26,COL_WHITE);
     ui_text_clip(62,SCREEN_H-46,FS_SMALL,COL_WHITE,voice_audio_muted()?TR("Unmute","Ativar mic"):TR("Mute","Silenciar"),106);
     ui_rounded_rect(190,SCREEN_H-60,194,48,10,voice_deafened()?COL_RED:COL_ELEVATED);
     pi_draw(voice_deafened()?PI_HEADPHONES_SLASH:PI_HEADPHONES,213,SCREEN_H-36,26,COL_WHITE);
     ui_text_clip(234,SCREEN_H-46,FS_SMALL,COL_WHITE,voice_deafened()?TR("Undeafen","Ativar áudio"):TR("Deafen","Silenciar tudo"),142);
-    ui_rounded_rect(SCREEN_W-176,SCREEN_H-60,156,48,10,COL_RED);
-    ui_text_bold_clip(SCREEN_W-164,SCREEN_H-46,FS_SMALL,COL_WHITE,s_call_hang_armed?TR("Confirm leave","Confirmar saída"):TR("Leave call","Sair da chamada"),136);
-    int rects[3][4]={{20,SCREEN_H-60,156,48},{190,SCREEN_H-60,194,48},{SCREEN_W-176,SCREEN_H-60,156,48}};memcpy(s_call_control_rect,rects,sizeof rects);
+    ui_rounded_rect(SCREEN_W-198,SCREEN_H-60,178,48,10,COL_RED);
+    ui_text_bold_clip(SCREEN_W-186,SCREEN_H-46,FS_SMALL,COL_WHITE,s_call_hang_armed?TR("Confirm leave","Confirmar saída"):TR("Leave call","Encerrar"),154);
+    int rects[3][4]={{20,SCREEN_H-60,156,48},{190,SCREEN_H-60,194,48},{SCREEN_W-198,SCREEN_H-60,178,48}};memcpy(s_call_control_rect,rects,sizeof rects);
     if(s_call_controls)focus_outline(s_call_control_rect[s_call_control]);
     draw_toast();
 }
