@@ -14,6 +14,8 @@ typedef struct {
     int     guild_count;
     channel dms[MAX_DMS];
     int     dm_count;
+    unsigned short dm_unread[MAX_DMS]; // bounded; no extra per-guild allocations
+    bool dm_unread_partial[MAX_DMS];
     bool    ready;
     store_notice notice;
 
@@ -160,13 +162,14 @@ const char *store_guild_order_id(int i)
     return (i >= 0 && i < S->guild_order_n) ? S->guild_order[i] : NULL;
 }
 
-void store_clear_dms(void) { S->dm_count = 0; }
+void store_clear_dms(void) { S->dm_count = 0; memset(S->dm_unread,0,sizeof S->dm_unread);memset(S->dm_unread_partial,0,sizeof S->dm_unread_partial); }
 
 void store_add_dm(const char *id, const char *name, int type,
                   const char *avatar, const char *recipient_id,
                   const char *last_message_id)
 {
     if (S->dm_count >= MAX_DMS) return;
+    S->dm_unread[S->dm_count]=0;S->dm_unread_partial[S->dm_count]=false;
     channel *c = &S->dms[S->dm_count++];
     memset(c, 0, sizeof(*c));
     snprintf(c->id, sizeof(c->id), "%s", id ? id : "");
@@ -675,20 +678,75 @@ void store_remove_guild(const char *id)
         }
 }
 
+/* Call with store_lock held. Unknown historical totals are lower bounds,
+ * not manufactured exact counts. No additional network or image requests. */
+static int dm_slot(const channel *c){
+    for(int i=0;i<S->dm_count;i++)if(c==&S->dms[i])return i;
+    return -1;
+}
+void store_seed_dm_unread(channel *c,int count,bool exact){
+    int i=dm_slot(c);if(i<0)return;
+    if(count<0)count=0;
+    if(!c->unread&&count==0){S->dm_unread[i]=0;S->dm_unread_partial[i]=false;return;}
+    if(!count)count=1;
+    S->dm_unread[i]=(unsigned short)(count>100?100:count);
+    S->dm_unread_partial[i]=!exact||count>99;
+    c->unread=true;
+}
+int store_dm_badge(const channel *c,bool *partial){
+    if(partial)*partial=false;
+    int i=dm_slot(c);if(i<0||!c->unread)return 0;
+    int n=S->dm_unread[i];
+    if(partial)*partial=S->dm_unread_partial[i]||!n;
+    return n?n:1;
+}
+int store_friend_badge(const char *uid,bool *partial){
+    if(partial)*partial=false;
+    if(!uid||!*uid)return 0;
+    for(int i=0;i<S->dm_count;i++)if(S->dms[i].type==CH_DM&&!strcmp(S->dms[i].recipient_id,uid))
+        return store_dm_badge(&S->dms[i],partial);
+    return 0;
+}
+static bool store_id_newer(const char *a,const char *b){
+    if(!a||!*a)return false;if(!b||!*b)return true;
+    size_t x=strlen(a),y=strlen(b);return x!=y?x>y:strcmp(a,b)>0;
+}
+void store_ack_read(const char *id,const char *mid){
+    channel *c=store_find_channel(id);if(!c||!mid||!*mid)return;
+    if(store_id_newer(c->last_read_id,mid))return;
+    if(!store_id_newer(c->last_message_id,mid)){
+        store_mark_read(id);
+        if(store_id_newer(mid,c->last_read_id))snprintf(c->last_read_id,sizeof c->last_read_id,"%s",mid);
+    }else if(store_id_newer(mid,c->last_read_id)){
+        snprintf(c->last_read_id,sizeof c->last_read_id,"%s",mid);
+        /* A partial acknowledgement does not reveal remaining message count. */
+        if(c->unread)store_seed_dm_unread(c,1,false);
+        store_touch();
+    }
+}
 void store_mark_read(const char *id)
 {
     channel *c = store_find_channel(id);
     if (c) { c->unread = false; c->mentions = 0;
+             int i=dm_slot(c);if(i>=0){S->dm_unread[i]=0;S->dm_unread_partial[i]=false;}
              // mark read up to the newest message
-             snprintf(c->last_read_id, sizeof(c->last_read_id), "%s", c->last_message_id); }
+             snprintf(c->last_read_id, sizeof(c->last_read_id), "%s", c->last_message_id);
+             store_touch(); }
 }
 
 void store_bump_unread(const char *id, const char *last_message_id, bool mention)
 {
     channel *c = store_find_channel(id);
     if (!c) return;
+    int i=dm_slot(c);
+    if(i>=0){
+        if(!store_id_newer(last_message_id,c->last_message_id)||!store_id_newer(last_message_id,c->last_read_id))return;
+        if(c->unread&&!S->dm_unread[i]){S->dm_unread[i]=1;S->dm_unread_partial[i]=true;}
+        if(S->dm_unread[i]<100)S->dm_unread[i]++;
+    }
     c->unread = true;
-    if (mention) c->mentions++;
+    if (mention&&c->mentions<9999) c->mentions++;
     if (last_message_id)
         snprintf(c->last_message_id, sizeof(c->last_message_id), "%s", last_message_id);
+    store_touch();
 }
