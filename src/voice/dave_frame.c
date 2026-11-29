@@ -40,14 +40,11 @@ static int uleb128_decode(const uint8_t *p, const uint8_t *limit, uint32_t *out)
 }
 
 // Build the 96-bit GCM nonce: 8 zero bytes then the 32-bit truncated nonce
-// big-endian in the 4 least-significant bytes.
+// little-endian in the final four bytes, matching libdave.
 static void full_nonce(uint32_t trunc, uint8_t iv[12])
 {
     memset(iv, 0, 12);
-    iv[8]  = (uint8_t)(trunc >> 24);
-    iv[9]  = (uint8_t)(trunc >> 16);
-    iv[10] = (uint8_t)(trunc >> 8);
-    iv[11] = (uint8_t)(trunc);
+    for (unsigned i=0;i<4;i++)iv[8+i]=(uint8_t)(trunc>>(8*i));
 }
 
 int dave_frame_encrypt(const uint8_t key[16], uint32_t nonce,

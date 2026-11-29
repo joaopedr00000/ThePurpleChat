@@ -26,6 +26,7 @@
 #include <set>
 #include <string>
 #include <vector>
+#include <utility>
 
 extern "C" void console_logf(const char *fmt, ...);
 extern "C" void console_dbgf(const char *fmt, ...);
@@ -101,6 +102,9 @@ selftest_frame()
     return 1;
   }
 
+  // Independent AES-GCM known-answer vector, little-endian wire nonce.
+  static const uint8_t expected[]={0x1c,0xce,0x4c,0xc1,0x6c,0x32,0x38,0x94,0x38,0x99,0x12,0xef,0x49,0x3f,0xf1,0x37,0x8f,0x5e,0x74,0xe9,0xe0,0x7e,0xaf,0x1e,0xea,0xe5,0xcf,0x39,0xdf,0x46,0x0f,0x09,0x5f,0xd6,0x67,0x30,0xd9,0x7b,0x08,0xdf,0x30,0x17,0x3e};
+  if((size_t)wlen<sizeof expected||std::memcmp(wrapped,expected,sizeof expected)!=0)return 16;
   uint32_t nonce = 0;
   if (dave_frame_peek_nonce(wrapped, (size_t)wlen, &nonce) != 0 ||
       nonce != 0x11223344u) {
@@ -202,6 +206,10 @@ struct dave_session
   std::optional<mlspp::ExternalSender> ext_sender;
   std::optional<mlspp::KeyPackage> my_kp;
   std::optional<mlspp::State> state;
+  bool established=false;
+  std::optional<mlspp::State> pending_state;
+  std::vector<std::pair<bytes,mlspp::State>> outbound;
+  std::vector<std::pair<bytes,mlspp::MLSMessage>> proposals;
 
   dave_session(const std::string& uid, uint64_t gid)
     : user_id(uid)
@@ -266,14 +274,14 @@ dave_session_free(dave_session* s)
 extern "C" int
 dave_established(dave_session* s)
 {
-  return (s && s->state) ? 1 : 0;
+  return (s && s->state && s->established) ? 1 : 0;
 }
 
 extern "C" void
 dave_reset(dave_session* s)
 {
   if (s) {
-    s->state.reset();
+    s->state.reset();s->pending_state.reset();s->outbound.clear();s->proposals.clear();s->established=false;
     s->my_kp.reset();
   }
 }
@@ -286,6 +294,7 @@ dave_on_external_sender(dave_session* s, const uint8_t* pkg, size_t len)
   }
   try {
     s->ext_sender = mlspp::tls::get<mlspp::ExternalSender>(to_bytes(pkg, len));
+    if(!s->established&&!s->state)return dave_prepare_epoch(s,1);
     return 0;
   } catch (const std::exception& e) {
     console_logf("[dave] external_sender parse: %s", e.what());
@@ -341,8 +350,8 @@ dave_prepare_epoch(dave_session* s, uint64_t epoch)
                     s->sig_priv,
                     leaf,
                     s->group_extensions());
-    s->state = std::move(st);
-    console_dbgf("[dave] created MLS group (epoch 1)");
+    s->state = std::move(st);s->established=false;s->pending_state.reset();s->outbound.clear();s->proposals.clear();
+    console_logf("[dave] pending MLS group created");
     return 0;
   } catch (const std::exception& e) {
     console_logf("[dave] create group: %s", e.what());
@@ -370,8 +379,8 @@ dave_on_welcome(dave_session* s, const uint8_t* data, size_t len,
                     welcome,
                     std::nullopt,  // ratchet tree is inline in the Welcome
                     {});  // no PSKs
-    s->state = std::move(st);
-    console_dbgf("[dave] joined MLS group via welcome, epoch=%llu",
+    s->state = std::move(st);s->established=true;s->pending_state.reset();s->outbound.clear();s->proposals.clear();
+    console_logf("[dave] joined MLS group via welcome, epoch=%llu",
                  (unsigned long long)s->state->epoch());
     return 0;
   } catch (const std::exception& e) {
@@ -390,11 +399,12 @@ dave_on_commit(dave_session* s, const uint8_t* data, size_t len)
   }
   try {
     auto msg = mlspp::tls::get<mlspp::MLSMessage>(to_bytes(data, len));
-    auto next = s->state->handle(msg);
-    if (!next) {
-      return -1;  // our own commit echoed back, or not applicable
-    }
-    s->state = std::move(*next);
+    auto raw=to_bytes(data,len);
+    for(auto &candidate:s->outbound){if(candidate.first==raw){s->state=std::move(candidate.second);s->established=true;s->pending_state.reset();s->outbound.clear();s->proposals.clear();return 0;}}
+    if(!s->established)return -1;
+    auto next = (s->pending_state?*s->pending_state:*s->state).handle(msg);
+    if (!next) return -1;
+    s->state = std::move(*next);s->established=true;s->pending_state.reset();s->outbound.clear();s->proposals.clear();
     console_dbgf("[dave] processed commit, epoch=%llu",
                  (unsigned long long)s->state->epoch());
     return 0;
@@ -420,28 +430,33 @@ dave_on_proposals(dave_session* s, const uint8_t* data, size_t len,
   try {
     // Proposals from the external sender: a TLS list of MLSMessage. Cache each
     // via handle(), then produce a Commit (all v1.0 members are committers).
-    auto msgs =
-      mlspp::tls::get<std::vector<mlspp::MLSMessage>>(to_bytes(data, len));
-    for (auto& m : msgs) {
-      s->state->handle(m);  // caches the proposal (returns nullopt)
-    }
+    if(len<2||data[0]>1)return -1;
+    mlspp::tls::istream stream(to_bytes(data,len));bool revoke=false;stream>>revoke;
+    auto queued=s->proposals;
+    auto next_state=*s->state;
+    if(revoke){std::vector<bytes> refs;stream>>refs;for(const auto& ref:refs){bool found=false;for(auto it=queued.begin();it!=queued.end();++it)if(it->first==ref){queued.erase(it);found=true;break;}if(!found)return -1;}}
+    else {std::vector<mlspp::MLSMessage> msgs;stream>>msgs;for(auto& m:msgs){auto validated=next_state.unwrap(m);auto ref=s->suite.ref(validated.authenticated_content());bool found=false;for(const auto& q:queued)if(q.first==ref)found=true;if(!found)queued.emplace_back(ref,m);}}
+    for(auto& q:queued)next_state.handle(q.second);
+    if(queued.empty()){s->proposals.clear();s->pending_state.reset();*out_len=*wout_len=0;return 0;}
     // inline_tree=true so the emitted Welcome carries the ratchet tree; the join
     // path (dave_on_welcome) reads it with tree=nullopt, so both must agree.
     mlspp::CommitOpts opts;
     opts.inline_tree = true;
     auto [commit, welcome, next] =
-      s->state->commit(mlspp::hpke::random_bytes(32), opts, {});
+      next_state.commit(mlspp::hpke::random_bytes(32), opts, {});
     // Marshal and bounds-check both Commit and Welcome before advancing the epoch,
     // so a too-small buffer leaves MLS state untouched.
     auto mc = mlspp::tls::marshal(commit);
-    auto mw = mlspp::tls::marshal(welcome);
+    auto mw = welcome.secrets.empty()?bytes{}:mlspp::tls::marshal(welcome);
     if (mc.size() > cap || mw.size() > wcap) {
       return -1;
     }
-    s->state = std::move(next);
+    s->pending_state=std::move(next_state);s->proposals=std::move(queued);
+    if(s->outbound.size()>=8)s->outbound.erase(s->outbound.begin());
+    s->outbound.emplace_back(mc,std::move(next));
     std::memcpy(out, mc.data(), mc.size());
     *out_len = mc.size();
-    std::memcpy(wout, mw.data(), mw.size());
+    if(mw.size())std::memcpy(wout, mw.data(), mw.size());
     *wout_len = mw.size();
     return 0;
   } catch (const std::exception& e) {
@@ -456,7 +471,7 @@ extern "C" int
 dave_sender_key(dave_session* s, const char* sender_user_id, uint8_t generation,
                 uint8_t out_key[16])
 {
-  if (!s || !s->state || !sender_user_id) {
+  if (!s || !s->state || !s->established || !sender_user_id) {
     return -1;
   }
   try {

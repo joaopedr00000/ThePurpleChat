@@ -154,7 +154,7 @@ static int vws_read(ws_client *ws, char **buf, size_t *cap, int timeout_ms, int 
 static void voice_send_speaking(int on)
 {
     if (!s_vws) return;
-    json_t *d = json_pack("{s:i, s:i, s:i}", "speaking", on ? 1 : 0,
+    json_t *d = json_pack("{s:i, s:i, s:I}", "speaking", on ? 1 : 0,
                           "delay", 0, "ssrc", (json_int_t)s_ssrc);
     json_t *p = json_pack("{s:i, s:o}", "op", 5, "d", d);
     vws_send(s_vws, p);
@@ -235,6 +235,7 @@ static void dave_handle_binary(ws_client *ws, const uint8_t *msg, size_t n)
     case DAVE_OP_EXTERNAL_SENDER:
         if (dave_on_external_sender(s_dave, pl, pn) != 0)
             console_logf("[dave] external_sender install failed");
+        else console_logf("[dave] external sender installed");
         break;
     case DAVE_OP_PROPOSALS: {
         // op28 payload is [Commit][Welcome] concatenated
@@ -242,7 +243,7 @@ static void dave_handle_binary(ws_client *ws, const uint8_t *msg, size_t n)
         size_t cl = 0, wl = 0;
         if (cbuf && wbuf &&
             dave_on_proposals(s_dave, pl, pn, NULL, 0, cbuf, &cl, 32768, wbuf, &wl, 32768) == 0) {
-            uint8_t *both = malloc(cl + wl);
+            uint8_t *both = cl ? malloc(cl + wl) : NULL;
             if (both) {
                 memcpy(both, cbuf, cl);
                 memcpy(both + cl, wbuf, wl);
@@ -263,11 +264,13 @@ static void dave_handle_binary(ws_client *ws, const uint8_t *msg, size_t n)
         int rc=op==DAVE_OP_WELCOME?dave_on_welcome(s_dave,pl+2,pn-2,NULL,0):dave_on_commit(s_dave,pl+2,pn-2);
         console_logf("[dave] transition %u apply=%d",tid,rc);
         if(rc==0&&dave_established(s_dave)){
-            if(tid==0){s_dave_pending_tid=-1;s_media_ready=1;}
+            if(tid==0){s_dave_pending_tid=-1;s_media_ready=1;console_logf("[dave] initial media keys ready");}
             else{s_dave_pending_tid=(int)tid;json_t *r=json_pack("{s:i,s:{s:i}}","op",DAVE_OP_READY_FOR_TRANSITION,"d","transition_id",tid);vws_send(ws,r);json_decref(r);}
         }else{
             json_t *r=json_pack("{s:i,s:{s:i}}","op",DAVE_OP_INVALID_COMMIT_WELCOME,"d","transition_id",tid);vws_send(ws,r);json_decref(r);
             s_status="DAVE transition failed";
+            dave_reset(s_dave);uint8_t kp[8192];size_t kl=0;
+            if(dave_make_key_package(s_dave,kp,&kl,sizeof kp)==0)dave_send_binary(ws,DAVE_OP_KEY_PACKAGE,kp,kl);
         }
         break;}
 
@@ -421,7 +424,7 @@ static int worker(SceSize argsz, void *argp)
     send_identify(ws);
 
     char *buf = NULL; size_t cap = 0;
-    int hb = 0; int64_t last_hb = now_ms(); unsigned nonce = 1;
+    int hb=0, seq_ack=-1, awaiting_ack=0; int64_t last_hb=now_ms(), heartbeat_t=0;
     int audio_started = 0; unsigned char audio_key[32] = {0};
 
     int64_t handshake_start=now_ms();
@@ -432,6 +435,7 @@ static int worker(SceSize argsz, void *argp)
         int n = vws_read(ws, &buf, &cap, 500, &is_bin);
         if (n < 0) { if (s_run) console_logf("[voice] ws closed by server (pre-connect=%d)", !s_connected); break; }
         if (n > 0 && is_bin) {  // binary frame (DAVE only)
+            if(n>=3)seq_ack=((unsigned char)buf[0]<<8)|(unsigned char)buf[1];
 #if VOICE_DAVE_ENABLE
             dave_lock();
             dave_handle_binary(ws, (const uint8_t *)buf, (size_t)n);
@@ -443,6 +447,7 @@ static int worker(SceSize argsz, void *argp)
             if (root) {
                 int op = (int)json_integer_value(json_object_get(root, "op"));
                 json_t *d = json_object_get(root, "d");
+                json_t *seq=json_object_get(root,"seq");if(json_is_integer(seq))seq_ack=(int)json_integer_value(seq);
                 int dave_consumed = 0;
 #if VOICE_DAVE_ENABLE
                 if (op >= DAVE_OP_PREPARE_TRANSITION) {
@@ -456,8 +461,8 @@ static int worker(SceSize argsz, void *argp)
                 } else if (op == 8) {  // Hello
                     hb = (int)json_number_value(json_object_get(d, "heartbeat_interval"));
                     if (hb < 1000) hb = 13750;
-                    last_hb = now_ms();
-                    console_dbgf("[voice] HELLO hb=%d", hb);
+                    last_hb = now_ms()-hb;awaiting_ack=0;
+                    console_logf("[voice] HELLO hb=%d", hb);
                 } else if (op == 2) {  // Ready
                     s_ssrc = (unsigned)json_integer_value(json_object_get(d, "ssrc"));
                     const char *ip = json_string_value(json_object_get(d, "ip"));
@@ -513,16 +518,19 @@ static int worker(SceSize argsz, void *argp)
 #if VOICE_DAVE_ENABLE
                     dave_lock();dave_note_speaker(d);dave_unlock();
 #endif
-                } else if (op == 6) {  // Heartbeat ACK: ignore
+                } else if (op == 6) {  // Heartbeat ACK (v8)
+                    json_t *t=json_object_get(d,"t");if(json_is_integer(t)&&json_integer_value(t)==heartbeat_t){awaiting_ack=0;console_logf("[voice] heartbeat ACK seq=%d",seq_ack);}
                 }
                 json_decref(root);
             }
         }
         if (hb > 0 && now_ms() - last_hb >= hb) {
-            json_t *p = json_pack("{s:i, s:i}", "op", 3, "d", (json_int_t)nonce++);
-            vws_send(ws, p);
-            json_decref(p);
-            last_hb = now_ms();
+            if(awaiting_ack){console_logf("[voice] heartbeat ACK timeout seq=%d",seq_ack);s_status="Voice heartbeat timeout";break;}
+            heartbeat_t=now_ms();
+            json_t *p=json_pack("{s:i,s:{s:I,s:i}}","op",3,"d","t",(json_int_t)heartbeat_t,"seq_ack",seq_ack);
+            if(!p||vws_send(ws,p)!=0){if(p)json_decref(p);s_status="Voice heartbeat send failed";break;}
+            json_decref(p);awaiting_ack=1;last_hb=heartbeat_t;
+            console_logf("[voice] heartbeat sent seq=%d",seq_ack);
         }
     }
 
