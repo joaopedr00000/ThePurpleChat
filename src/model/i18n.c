@@ -24,4 +24,16 @@ static const struct {const char *name;const char *labels[48];} catalog[VD_LANG_C
 {"Chinese Traditional (繁體中文)",{"追蹤","探索","搜尋","直播","離線","選單","帳戶","語言","觸控","聊天","輸入","登入後才能傳送","開啟","關閉","重新整理","關閉","播放","畫質","載入中","返回","退出","設定","清除縮圖","關於","登入","登出","分頁","傳送訊息","顯示資訊","隱藏資訊","好友","最愛","通知","未讀","提及","個人資料","外觀","無障礙","系統","語音與視訊","暫停","重新播放","麥克風","取消","上線","閒置","隱身","新增好友"}},
 };
 const char *vd_lang_name(int i){return catalog[i>=0&&i<VD_LANG_COUNT?i:0].name;}
-const char *vd_translate(int lang,const char *en,const char *pt){if(lang==0)return pt;if(lang==1||lang<0||lang>=VD_LANG_COUNT)return en;for(unsigned i=0;i<sizeof keys/sizeof keys[0];i++)if(!strcmp(keys[i],en))return catalog[lang].labels[i];return en;}
+#include "model/i18n_extra.h"
+const char *vd_translate(int lang,const char *en,const char *pt){
+    if(lang==0)return pt;
+    if(lang==1||lang<0||lang>=VD_LANG_COUNT)return en;
+    for(unsigned i=0;i<sizeof keys/sizeof keys[0];i++)
+        if(!strcmp(keys[i],en))return catalog[lang].labels[i];
+    for(unsigned i=0;i<sizeof extra_catalog/sizeof extra_catalog[0];i++)
+        if(!strcmp(extra_catalog[i].key,en)){
+            const char *s=extra_catalog[i].labels[lang];
+            return s?s:en;
+        }
+    return en;
+}
