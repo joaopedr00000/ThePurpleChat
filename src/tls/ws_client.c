@@ -67,9 +67,11 @@ static int bio_recv(void *ctx, unsigned char *b, size_t n)
 static int parse_url(const char *url, char *host, size_t hcap, char *port,
                      size_t pcap, char *path, size_t pathcap)
 {
+    if (!url || strpbrk(url, "\r\n\t ")) return -1;
     const char *h = url;
     if (strncasecmp(url, "wss://", 6) == 0) { h = url + 6; }
     else if (strncasecmp(url, "https://", 8) == 0) { h = url + 8; }
+    else return -1;
     const char *slash = strchr(h, '/');
     const char *colon = memchr(h, ':', slash ? (size_t)(slash - h) : strlen(h));
     size_t hlen = colon ? (size_t)(colon - h) : (slash ? (size_t)(slash - h) : strlen(h));
@@ -82,7 +84,7 @@ static int parse_url(const char *url, char *host, size_t hcap, char *port,
     } else {
         snprintf(port, pcap, "443");
     }
-    snprintf(path, pathcap, "%s", slash ? slash : "/");
+    if (snprintf(path, pathcap, "%s", slash ? slash : "/") >= (int)pathcap) return -1;
     return 0;
 }
 
@@ -317,7 +319,7 @@ static int consume_frame(ws_client *w, int *done)
         if (rn > 127) rn = 127;
         if (rn > 0) memcpy(reason, pl + 2, rn);
         reason[rn > 0 ? rn : 0] = '\0';
-        console_logf("[ws] close code=%d %s", code, rn > 0 ? reason : "");
+        console_logf("[ws] close code=%d", code);
         w->last_close_code = code;
         ret = -1;
     } else if (opcode == 0x9) {  // ping -> pong
@@ -330,6 +332,8 @@ static int consume_frame(ws_client *w, int *done)
         if (fin) { *done = 1; w->msg_started = 0; }
     }
 
+    else return -1; /* unknown opcode */
+
     // drop the consumed frame
     size_t consumed = off + paylen;
     memmove(w->rx, w->rx + consumed, w->rx_len - consumed);
@@ -340,6 +344,7 @@ static int consume_frame(ws_client *w, int *done)
 // Append compressed bytes to the zlib-stream accumulator.
 static int zbuf_append(ws_client *w, const unsigned char *p, size_t n)
 {
+    if (w->zbuf_len > WS_MAX_FRAME || n > WS_MAX_FRAME - w->zbuf_len) return -1;
     if (w->zbuf_len + n > w->zbuf_cap) {
         size_t nc = w->zbuf_cap ? w->zbuf_cap : 16384;
         while (nc < w->zbuf_len + n) nc *= 2;
@@ -360,6 +365,7 @@ static int ws_inflate(ws_client *w)
     w->zs.avail_in = (uInt)w->zbuf_len;
     size_t have = 0;
     for (;;) {
+        if (have > WS_MAX_FRAME - 65536u) return -1;
         if (have + 65536 > w->infl_cap) {
             size_t nc = w->infl_cap ? w->infl_cap * 2 : 262144;
             while (nc < have + 65536) nc *= 2;
