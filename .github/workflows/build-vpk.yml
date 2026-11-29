@@ -1,6 +1,8 @@
 name: Build VitaDiscord VPK
 on:
   push:
+    branches: [main, 'security/**']
+  pull_request:
     branches: [main]
   workflow_dispatch:
 permissions:
@@ -14,7 +16,7 @@ jobs:
       matrix:
         variant: [standard, voice-experimental]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
       - name: Prepare notification audio
         run: |
           command -v ffmpeg >/dev/null || (sudo apt-get update -qq && sudo apt-get install -y ffmpeg)
@@ -75,13 +77,13 @@ jobs:
           python3 scripts/verify_modern_assets.py build/vitadiscord.vpk
           cp build/vitadiscord.vpk "VitaDiscord-${VARIANT}.vpk"
           sha256sum "VitaDiscord-${VARIANT}.vpk" > "VitaDiscord-${VARIANT}.sha256"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: failure()
         with:
           name: relocations-${{ matrix.variant }}
           path: build/relocations.txt
           if-no-files-found: ignore
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: VitaDiscord-${{ matrix.variant }}
           path: |
