@@ -270,6 +270,7 @@ static char s_reply_to[24];  // pending reply target (empty = none)
 static int  s_menu_rx, s_menu_ry, s_menu_rw, s_menu_rh, s_menu_rowh, s_menu_rows;
 
 static bool s_compose_active;
+static int s_send_busy,s_send_done,s_send_result;
 static char s_compose_cid[24];
 static char s_compose_reply[24];  // reply target captured at open (empty = none)
 
@@ -836,6 +837,7 @@ void browser_init(const char *token, const char *cacert_path)
     for(int i=0;i<RECENT_CACHE_SLOTS;i++){free(s_recent[i].msgs);memset(&s_recent[i],0,sizeof s_recent[i]);}
     s_have_open=false;s_open_gid[0]=0;s_discover_open=false;
     snprintf(s_token,sizeof s_token,"%s",token);snprintf(s_cacert,sizeof s_cacert,"%s",cacert_path);store_unlock();
+    s_compose_active=false;s_compose_reply[0]=0;
     s_restored = false;  // re-run the last-view restore for this login
 }
 
@@ -845,6 +847,7 @@ static void compose_with(const char *initial)
     const char *cid = s_have_open ? s_open_ch.id : NULL;
     if (!cid || !cid[0]) return;
     if (s_compose_active) return;  // already typing
+    if(__atomic_load_n(&s_send_busy,__ATOMIC_ACQUIRE)){set_toast(TR("Sending previous message...","Enviando a mensagem anterior..."));return;}
 
     snprintf(s_compose_cid, sizeof(s_compose_cid), "%s", cid);
     snprintf(s_compose_reply, sizeof(s_compose_reply), "%s", s_reply_to);
@@ -853,31 +856,58 @@ static void compose_with(const char *initial)
 }
 static void compose_message(void) { compose_with(""); }
 
-// pump the inline composer once per frame after swap, outside the GXM scene;
-// called from main.c; sending is a blocking REST call
+// Keep REST calls off the render thread. The job owns a snapshot of the
+// message, reply target and session, so a subsequent edit cannot change it.
+typedef struct {char cid[24],reply[24],token[128],ca[256],text[8001];} send_job;
+static int send_message_worker(SceSize sz,void *arg)
+{
+    (void)sz;
+    send_job *j=*(send_job**)arg;
+    int rc=j->reply[0]?discord_send_reply(j->cid,j->text,j->reply,j->token,j->ca):discord_send_message(j->cid,j->text,j->token,j->ca);
+    console_dbgf("[ui] send -> %d",rc);
+    volatile char *wipe=j->token;for(unsigned i=0;i<sizeof j->token;i++)wipe[i]=0;
+    free(j);
+    __atomic_store_n(&s_send_result,rc,__ATOMIC_RELAXED);
+    __atomic_store_n(&s_send_done,1,__ATOMIC_RELEASE);
+    __atomic_store_n(&s_send_busy,0,__ATOMIC_RELEASE);
+    return sceKernelExitDeleteThread(0);
+}
+static int submit_message(const char *text)
+{
+    send_job *j=calloc(1,sizeof *j);
+    if(!j)return 0;
+    snprintf(j->cid,sizeof j->cid,"%s",s_compose_cid);
+    snprintf(j->reply,sizeof j->reply,"%s",s_compose_reply);
+    snprintf(j->token,sizeof j->token,"%s",s_token);
+    snprintf(j->ca,sizeof j->ca,"%s",s_cacert);
+    snprintf(j->text,sizeof j->text,"%s",text);
+    SceUID th=sceKernelCreateThread("cl_send",send_message_worker,0x40,0x100000,0,SCE_KERNEL_CPU_MASK_USER_1,NULL);
+    if(th<0){free(j);return 0;}
+    __atomic_store_n(&s_send_busy,1,__ATOMIC_RELEASE);
+    if(sceKernelStartThread(th,sizeof j,&j)<0){sceKernelDeleteThread(th);free(j);__atomic_store_n(&s_send_busy,0,__ATOMIC_RELEASE);return 0;}
+    return 1;
+}
 void browser_ime_pump(void)
 {
-    if (!s_compose_active) return;
-    if (!inlinekbd_active()) { s_compose_active = false; return; }
-    int r = inlinekbd_pump();
-    if (r == 0) return;  // still typing
-    if (r == 1) {  // Enter/Send
-        const char *text = inlinekbd_text();
-        if (text && text[0]) {
-            int code;
-            if (s_compose_reply[0])
-                code = discord_send_reply(s_compose_cid, text, s_compose_reply,
-                                          s_token, s_cacert);
-            else
-                code = discord_send_message(s_compose_cid, text, s_token, s_cacert);
-            console_dbgf("[ui] send -> %d", code);
-            if (code < 200 || code >= 300) set_toast(TR("Message not sent. Check connection and retry.","Mensagem não enviada. Verifique a conexão."));
-        }
-        s_reply_to[0] = '\0';  // consumed the reply target
+    if(__atomic_exchange_n(&s_send_done,0,__ATOMIC_ACQ_REL)){
+        int rc=__atomic_load_n(&s_send_result,__ATOMIC_RELAXED);
+        if(rc<200||rc>=300)set_toast(TR("Message not sent. Check connection and retry.","Mensagem não enviada. Verifique a conexão."));
     }
-    // r == 1 (sent) or r == -1 (cancelled): the keyboard is already closed
-    s_compose_active = false;
-    s_compose_reply[0] = '\0';
+    if(!s_compose_active){
+        if(inlinekbd_active())inlinekbd_pump(); // drain orphaned keyboard state
+        return;
+    }
+    int r=inlinekbd_pump();
+    if(!r)return;
+    s_compose_active=false; // release modal ownership before handing off network work
+    if(r==1){
+        const char *text=inlinekbd_text();
+        if(text&&*text){
+            if(submit_message(text))s_reply_to[0]=0;
+            else set_toast(TR("Could not start send.","Não foi possível iniciar o envio."));
+        }
+    }
+    s_compose_reply[0]=0;
 }
 
 static volatile int s_uploading;  // an upload is in flight
@@ -1152,6 +1182,7 @@ static void set_toast(const char *msg)
 bool browser_wants_redraw(void)
 {
     char incoming[24];if(voice_incoming(incoming))return true;
+    if(__atomic_load_n(&s_send_done,__ATOMIC_ACQUIRE))return true;
     if(s_discover_open||s_settings_open||s_compose_active||voice_active()||voice_mic_test_active()||s_call_panel)return true;
     store_lock();bool loading=store_msg_loading();store_unlock();if(loading)return true;
     if (s_menu)           return true;
@@ -2025,7 +2056,7 @@ void browser_input(unsigned pressed, unsigned held, int ly)
     if(completed){int rc=__atomic_load_n(&s_act_result,__ATOMIC_RELAXED);char msg[96];snprintf(msg,sizeof msg,"%s: %s (HTTP %d)",completed==1?TR("Reaction","Reação"):TR("Forward","Encaminhar"),rc>=200&&rc<300?"OK":TR("failed","falhou"),rc);set_toast(msg);}
     // compose is modal: ignore app buttons while the inline keyboard is up
     if (s_compose_active) {
-        if (pressed & SCE_CTRL_START) { inlinekbd_close(); s_compose_active = false; }
+        if (pressed & SCE_CTRL_START) inlinekbd_request_finish(0);
         return;
     }
 

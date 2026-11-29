@@ -623,8 +623,11 @@ int main(void)
             }
             vita2d_end_drawing();
             inlinekbd_present(); vita2d_swap_buffers();
-            if(g_login_edit)login_ime_pump();else browser_ime_pump();
-            if(inlinekbd_active()&&(pressed&SCE_CTRL_START)){inlinekbd_close();if(g_login_edit&&!inlinekbd_active())login_ime_finish(-1);}
+            if(pressed&SCE_CTRL_START)inlinekbd_request_finish(0);
+            else if((pressed&SCE_CTRL_SELECT)&&!inlinekbd_system_modal())inlinekbd_request_finish(1);
+            if(g_login_edit)login_ime_pump();
+            else if(g_state==ST_HOME)browser_ime_pump();
+            else inlinekbd_pump(); // recover orphaned IME even after a screen transition
             tw_down=true;
             continue;
         }

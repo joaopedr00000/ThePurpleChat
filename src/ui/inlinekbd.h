@@ -16,6 +16,7 @@ bool inlinekbd_system_modal(void);
 // Pump once per frame on the render thread, after end_drawing + swap. Returns
 // 0 active, 1 Enter/Send pressed (read inlinekbd_text()), -1 closed/cancelled.
 int  inlinekbd_pump(void);
+void inlinekbd_request_finish(int commit); // nonblocking; pump until closed
 // Pump fallback CommonDialog before swapping the framebuffer.
 void inlinekbd_present(void);
 bool inlinekbd_active(void);

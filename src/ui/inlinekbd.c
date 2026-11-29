@@ -31,6 +31,9 @@ static int s_pending_dialog;
 static bool s_abort;
 static bool s_done;
 static bool s_committed;
+static bool s_inline_live;
+static int s_close_result,s_close_attempts;
+static int s_dialog_abort_ticks;
 static int  s_caret_tick;  // drives the blinking caret in inlinekbd_draw
 static int  s_caret_byte;  // caret position as a byte offset into s_text8
 static int  s_kbd_top;  // keyboard panel top (screen y) from CHANGE_SIZE; 0=unknown
@@ -154,6 +157,7 @@ static bool open_mode(const char *initial_utf8,bool system,bool secret,int limit
 
     s_done = s_committed = false;
     s_dialog = false; s_pending_dialog=0; s_abort=false;
+    s_inline_live=false;s_close_result=s_close_attempts=s_dialog_abort_ticks=0;
     s_caret_tick = 0;
     s_kbd_top = 0;  // re-learned via CHANGE_SIZE
     s_initial[0] = 0;
@@ -183,7 +187,9 @@ static bool open_mode(const char *initial_utf8,bool system,bool secret,int limit
     int r=sceImeOpen(&p);
     console_logf("[ime] inline open 0x%08X",(unsigned)r);
     s_open=true;
-    if(r<0)s_pending_dialog=3; // wait for separate frames before opening system dialog
+    if(r>=0)s_inline_live=true;
+    else if((uint32_t)r==(uint32_t)SCE_IME_ERROR_ALREADY_OPENED){s_inline_live=true;s_close_result=-2;} // close stale native instance before fallback
+    else s_pending_dialog=3;
     return true;
 }
 
@@ -193,64 +199,89 @@ bool inlinekbd_open_login(const char *initial_utf8,bool secret,int limit){return
 void inlinekbd_wipe(void){if(s_open)return;volatile uint8_t *a=(volatile uint8_t*)s_initial,*b=(volatile uint8_t*)s_text16,*c=(volatile uint8_t*)s_text8,*w=(volatile uint8_t*)s_work;for(size_t i=0;i<sizeof s_initial;i++)a[i]=0;for(size_t i=0;i<sizeof s_text16;i++)b[i]=0;for(size_t i=0;i<sizeof s_text8;i++)c[i]=0;for(size_t i=0;i<sizeof s_work;i++)w[i]=0;s_secret=false;s_caret_byte=0;}
 bool inlinekbd_system_modal(void){return s_dialog||s_pending_dialog>0;}
 
+// Finish only after the native keyboard has actually closed. A failed update
+// must not create a second IME while the first one is still alive.
+static int finish_inline(void)
+{
+    vita2d_wait_rendering_done();
+    int rc=sceImeClose();
+    if(rc>=0||(uint32_t)rc==(uint32_t)SCE_IME_ERROR_NOT_OPENED){
+        int result=s_close_result;
+        console_logf("[ime] close rc=0x%08X result=%d",(unsigned)rc,result);
+        s_inline_live=false;s_close_result=0;s_close_attempts=0;
+        s_done=s_committed=false;
+        if(result==-2){s_pending_dialog=3;return 0;}
+        s_open=false;return result;
+    }
+    if((++s_close_attempts%30)==1)console_logf("[ime] close retry rc=0x%08X",(unsigned)rc);
+    // Allow libime to process its outstanding requests before retrying next frame.
+    sceImeUpdate();
+    return 0;
+}
+void inlinekbd_request_finish(int commit)
+{
+    if(!s_open)return;
+    if(s_pending_dialog){s_pending_dialog=0;s_open=false;return;}
+    if(s_dialog){
+        if(!commit&&!s_abort){s_abort=true;s_dialog_abort_ticks=0;sceImeDialogAbort();}
+        return;
+    }
+    if(s_close_result){
+        if(!commit)s_close_result=-1;
+        return;
+    }
+    if(commit)utf16_to_utf8(s_text16,(uint8_t*)s_text8);
+    s_close_result=commit?1:-1;
+}
 int inlinekbd_pump(void)
 {
-    if (!s_open) return -1;
+    if(!s_open)return -1;
+    if(s_close_result&&s_inline_live)return finish_inline();
     if(s_pending_dialog){
         if(--s_pending_dialog>0)return 0;
         vita2d_wait_rendering_done();
         s_open=false;
         return dialog_open()?0:-1;
     }
-    if (s_dialog) {
-        if (sceImeDialogGetStatus() != SCE_COMMON_DIALOG_STATUS_FINISHED) return 0;
-        SceImeDialogResult result = {0};
-        int r = sceImeDialogGetResult(&result);
-        bool ok = !s_abort && r >= 0 && result.button == SCE_IME_DIALOG_BUTTON_ENTER;
-        if (ok) utf16_to_utf8(s_text16, (uint8_t *)s_text8);
+    if(s_dialog){
+        int status=sceImeDialogGetStatus();
+        if(status==SCE_COMMON_DIALOG_STATUS_NONE){
+            s_open=s_dialog=false;return -1;
+        }
+        if(status!=SCE_COMMON_DIALOG_STATUS_FINISHED){
+            if(s_abort&&++s_dialog_abort_ticks%30==0)sceImeDialogAbort();
+            return 0;
+        }
+        SceImeDialogResult result={0};
+        int r=sceImeDialogGetResult(&result);
+        bool ok=!s_abort&&r>=0&&result.button==SCE_IME_DIALOG_BUTTON_ENTER;
+        if(ok)utf16_to_utf8(s_text16,(uint8_t*)s_text8);
         vita2d_wait_rendering_done();
-        int tr = sceImeDialogTerm();
-        console_logf("[ime] dialog finished result=%d term=0x%08X", ok, (unsigned)tr);
-        s_open = s_dialog = false;
-        return ok ? 1 : -1;
+        int tr=sceImeDialogTerm();
+        if(tr<0&&sceImeDialogGetStatus()!=SCE_COMMON_DIALOG_STATUS_NONE){
+            if((++s_dialog_abort_ticks%30)==1)console_logf("[ime] dialog term retry 0x%08X",(unsigned)tr);
+            return 0;
+        }
+        console_logf("[ime] dialog finished result=%d term=0x%08X",ok,(unsigned)tr);
+        s_open=s_dialog=false;return ok?1:-1;
     }
-    int update = sceImeUpdate();
-    if (update < 0 && !s_done) {
-        console_logf("[ime] update failed 0x%08X; trying dialog", (unsigned)update);
-        memcpy(s_initial, s_text16, sizeof s_initial);
-        inlinekbd_close();
-        s_open=true;s_pending_dialog=3;
-        return 0;
+    int update=sceImeUpdate();
+    if(s_done){
+        inlinekbd_request_finish(s_committed);return finish_inline();
     }
-    if (s_done) {
-        int r = s_committed ? 1 : -1;
-        if (s_committed) utf16_to_utf8(s_text16, (uint8_t *)s_text8);
-        inlinekbd_close();  // close exactly once
-        return r;
+    if(update<0){
+        console_logf("[ime] update failed 0x%08X",(unsigned)update);
+        if((uint32_t)update==(uint32_t)SCE_IME_ERROR_NOT_OPENED){
+            s_inline_live=false;s_open=false;return -1;
+        }
+        memcpy(s_initial,s_text16,sizeof s_initial);
+        s_close_result=-2;return finish_inline();
     }
     return 0;
 }
-
-const char *inlinekbd_text(void)   { return s_text8; }
-bool inlinekbd_active(void) { return s_open; }
-
-void inlinekbd_close(void)
-{
-    if (!s_open) return;  // idempotent
-    if(s_pending_dialog){s_pending_dialog=0;s_open=false;return;}
-    if (s_dialog) {
-        s_abort=true; sceImeDialogAbort();
-        for (int i=0;i<180 && sceImeDialogGetStatus()!=SCE_COMMON_DIALOG_STATUS_FINISHED;i++) {
-            vita2d_start_drawing(); vita2d_clear_screen(); vita2d_end_drawing();
-            vita2d_common_dialog_update(); vita2d_wait_rendering_done(); vita2d_swap_buffers();
-        }
-        if (sceImeDialogGetStatus()!=SCE_COMMON_DIALOG_STATUS_FINISHED) {
-            console_logf("[ime] abort pending; keeping dialog active"); return;
-        }
-        vita2d_wait_rendering_done(); sceImeDialogTerm();
-    } else sceImeClose();
-    s_open = s_dialog = false;
-}
+const char *inlinekbd_text(void){return s_text8;}
+bool inlinekbd_active(void){return s_open;}
+void inlinekbd_close(void){inlinekbd_request_finish(0);}
 
 
 #define KB_MAXLINES 128  // cap on total wrapped lines
@@ -336,7 +367,7 @@ static void draw_live_text(int x, int y_bottom, int maxw, int size,
 
 void inlinekbd_draw(const char *header)
 {
-    if (!s_open || s_dialog || s_pending_dialog) return;
+    if (!s_open || s_dialog || s_pending_dialog || s_close_result) return;
     ui_prime_glyphs();
     s_caret_tick++;
 
@@ -347,7 +378,7 @@ void inlinekbd_draw(const char *header)
     int kbd_top = (s_kbd_top > 120 && s_kbd_top < SCREEN_H) ? s_kbd_top : 300;
 
     const int bx = 24, bw = SCREEN_W - 48;  // near full width
-    const int pad = 16, head_h = 34, foot_h = 10, line_h = 24, size = FS_BODY;
+    const int pad = 16, head_h = 34, foot_h = 30, line_h = 24, size = FS_BODY;
     int bh = 204;  // ~6 visible lines
     if (bh > kbd_top - 28) bh = kbd_top - 28;  // fit the space above the keyboard
     int by = (kbd_top - bh) / 2;  // centered: equal gap top and bottom
@@ -367,6 +398,7 @@ void inlinekbd_draw(const char *header)
         ui_text(bx + bw - pad - ui_text_w(FS_TINY, cnt), by + 12, FS_TINY, COL_TEXT_MUTED, cnt);
     }
 
+    ui_text(bx+pad,by+bh-22,FS_TINY,COL_TEXT_MUTED,TR("START: close   SELECT: confirm","START: fechar   SELECT: confirmar"));
     int content_bottom = by + bh - foot_h;
     int maxlines = (content_bottom - (by + head_h)) / line_h;
     if(s_secret){
