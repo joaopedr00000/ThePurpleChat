@@ -699,7 +699,8 @@ int main(void)
             if(g_login_edit)login_ime_pump();
             else if(g_state==ST_HOME)browser_ime_pump();
             else inlinekbd_pump(); // recover orphaned IME even after a screen transition
-            tw_down=true;
+            // Do not turn the keyboard's dismiss touch into a chat tap.
+            tw_down=true;tw_moved=true;
             continue;
         }
 
