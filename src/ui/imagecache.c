@@ -4,6 +4,10 @@
 #include "console.h"
 #include "tls/https_get.h"
 #include "model/store.h"
+#include "auth/tokenstore.h"
+#include "auth/privatefile.h"
+#include <mbedtls/md.h>
+#include <mbedtls/platform_util.h>
 
 #include <stdlib.h>
 #include <string.h>
@@ -67,44 +71,41 @@ static size_t s_gpu_bytes;
 static int s_evicts;  // diagnostics: READY entries evicted
 
 
-// On-disk cache keyed by an FNV-1a hash of the full URL (query included).
-#define IMGCACHE_DIR "ux0:data/cordless/imgcache"
-
-static void disk_path(const char *url, char *out, size_t cap)
-{
-    unsigned long long h = 1469598103934665603ULL;  // FNV-1a 64 offset basis
-    for (const unsigned char *p = (const unsigned char *)url; *p; p++) {
-        h ^= *p; h *= 1099511628211ULL;
+// All persistent images use an account-specific key. Temporary sessions use RAM.
+#define IMGCACHE_DIR "ux0:data/cordless/imgcache-v2"
+#define LEGACY_CACHE "ux0:data/cordless/imgcache"
+static unsigned char s_disk_key[32];
+static bool s_disk_enabled;
+static unsigned s_disk_bytes;
+unsigned imagecache_disk_bytes(void){return __atomic_load_n(&s_disk_bytes,__ATOMIC_RELAXED);}
+static bool disk_path(const char *url,char *out,size_t cap){
+    if(!s_disk_enabled)return false;
+    unsigned char hash[32];char hex[33];
+    if(mbedtls_md_hmac(mbedtls_md_info_from_type(MBEDTLS_MD_SHA256),s_disk_key,32,
+        (const unsigned char*)url,strlen(url),hash)!=0)return false;
+    for(int i=0;i<16;i++)snprintf(hex+i*2,3,"%02x",hash[i]);
+    mbedtls_platform_zeroize(hash,sizeof hash);
+    return snprintf(out,cap,"%s/%s",IMGCACHE_DIR,hex)<(int)cap;
+}
+static unsigned char *disk_read(const char *path,int *outn){
+    unsigned char *buf=NULL;size_t n=0;
+    if(privatefile_read(path,s_disk_key,IMG_MAX_BYTES,&buf,&n)!=1||!n){free(buf);return NULL;}
+    *outn=(int)n;return buf;
+}
+static void disk_write(const char *path,const unsigned char *bytes,int n){
+    if(n>0&&n<=IMG_MAX_BYTES)privatefile_write(path,s_disk_key,bytes,(size_t)n);
+}
+static void purge_legacy_cache(void){
+    SceUID d=sceIoDopen(LEGACY_CACHE);if(d<0)return;
+    SceIoDirent de;memset(&de,0,sizeof de);
+    while(sceIoDread(d,&de)>0){
+        size_t n=strlen(de.d_name);
+        if((n==16||(n==20&&!strcmp(de.d_name+16,".tmp")))&&strspn(de.d_name,"0123456789abcdef")==16){
+            char p[128];snprintf(p,sizeof p,"%s/%s",LEGACY_CACHE,de.d_name);sceIoRemove(p);
+        }
+        memset(&de,0,sizeof de);
     }
-    snprintf(out, cap, "%s/%016llx", IMGCACHE_DIR, h);
-}
-
-static unsigned char *disk_read(const char *path, int *outn)
-{
-    SceUID fd = sceIoOpen(path, SCE_O_RDONLY, 0);
-    if (fd < 0) return NULL;
-    SceOff sz = sceIoLseek(fd, 0, SCE_SEEK_END);
-    sceIoLseek(fd, 0, SCE_SEEK_SET);
-    if (sz <= 0 || sz > IMG_MAX_BYTES) { sceIoClose(fd); return NULL; }
-    unsigned char *buf = malloc((size_t)sz);
-    if (!buf) { sceIoClose(fd); return NULL; }
-    int rd = sceIoRead(fd, buf, (SceSize)sz);
-    sceIoClose(fd);
-    if (rd != (int)sz) { free(buf); return NULL; }
-    *outn = (int)sz;
-    return buf;
-}
-
-static void disk_write(const char *path, const unsigned char *bytes, int n)
-{
-    // Write to a temp file, then rename over the target.
-    char tmp[336]; snprintf(tmp, sizeof(tmp), "%s.tmp", path);
-    SceUID fd = sceIoOpen(tmp, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666);
-    if (fd < 0) return;
-    int wr = sceIoWrite(fd, bytes, n);
-    sceIoClose(fd);
-    if (wr == n) { sceIoRemove(path); sceIoRename(tmp, path); }
-    else         sceIoRemove(tmp);
+    sceIoDclose(d);
 }
 
 // If the disk cache exceeds the cap, delete oldest files (by mtime) until it
@@ -155,6 +156,7 @@ static void disk_cache_prune(void)
             if (sceIoRemove(p) >= 0) total -= ents[i].size;
         }
     }
+    __atomic_store_n(&s_disk_bytes,total<0?0:total>0xffffffffLL?0xffffffffu:(unsigned)total,__ATOMIC_RELAXED);
     free(ents);
 }
 
@@ -162,8 +164,8 @@ static void disk_cache_prune(void)
 // downloads are written to the disk cache.
 static int fetch(const char *url, unsigned char **out, int *outn)
 {
-    char path[320]; disk_path(url, path, sizeof(path));
-    unsigned char *cached = disk_read(path, outn);
+    char path[320];bool persistent=disk_path(url,path,sizeof path);
+    unsigned char *cached = persistent?disk_read(path,outn):NULL;
     if (cached) { *out = cached; return 0; }
 
     // Give chat history the next network slot; don't start another image download while loading.
@@ -172,7 +174,7 @@ static int fetch(const char *url, unsigned char **out, int *outn)
     net_lock();
     int rc = https_get_mbedtls(url, s_cacert, out, outn, &code, IMG_MAX_BYTES);
     net_unlock();
-    if (rc == 0 && *out && *outn > 0) disk_write(path, *out, *outn);
+    if (rc == 0 && *out && *outn > 0) {if(persistent)disk_write(path,*out,*outn);}
     else console_logf("[img] fetch failed http=%ld", code);
     return rc;
 }
@@ -182,6 +184,7 @@ static int decode_to_rgba(entry *e, const unsigned char *bytes, int nb);  // fwd
 static int worker(SceSize a, void *ap)
 {
     (void)a; (void)ap;
+    purge_legacy_cache();
     disk_cache_prune();
     unsigned fetched=0;
     while (s_run) {
@@ -422,6 +425,11 @@ static bool entry_to_grave(entry *e)
 }
 
 
+static void start_worker(void){
+    s_run=1;
+    s_thread=sceKernelCreateThread("img_worker",worker,0x70,0x100000,0,SCE_KERNEL_CPU_MASK_USER_1,NULL);
+    if(s_thread>=0&&sceKernelStartThread(s_thread,0,NULL)<0){sceKernelDeleteThread(s_thread);s_thread=-1;}
+}
 void imagecache_init(const char *cacert_path)
 {
     memset(s_cache, 0, sizeof(s_cache));
@@ -429,11 +437,7 @@ void imagecache_init(const char *cacert_path)
     sceIoMkdir("ux0:data/cordless", 0777);
     sceIoMkdir(IMGCACHE_DIR, 0777);
     s_mutex = sceKernelCreateMutex("img_cache", 0, 0, NULL);
-    s_run = 1;
-    // Pin the decode worker to CPU core 1 (render=0, images=1, gateway=2).
-    s_thread = sceKernelCreateThread("img_worker", worker, 0x70, 0x100000, 0,
-                                     SCE_KERNEL_CPU_MASK_USER_1, NULL);
-    if (s_thread >= 0) sceKernelStartThread(s_thread, 0, NULL);
+    start_worker();
 }
 
 void imagecache_fini(void)
@@ -446,6 +450,20 @@ void imagecache_fini(void)
     }
 }
 
+/* Main/render thread only, between frames. Stop the worker before changing keys. */
+void imagecache_set_account(const char *id){
+    imagecache_fini();
+    vita2d_wait_rendering_done();
+    for(int i=0;i<CACHE_N;i++){
+        entry *e=&s_cache[i];free(e->rgba);
+        for(int k=0;k<e->nframes;k++)if(e->frames[k])vita2d_free_texture(e->frames[k]);
+    }
+    while(s_ngrave)vita2d_free_texture(s_graveyard[--s_ngrave]);
+    memset(s_cache,0,sizeof s_cache);s_gpu_bytes=0;s_tick=0;
+    mbedtls_platform_zeroize(s_disk_key,sizeof s_disk_key);
+    s_disk_enabled=id&&tokenstore_account_key(id,"image-cache",s_disk_key);
+    start_worker();
+}
 // Find the entry for `url`. Returns it if READY; otherwise claims a slot and
 // queues a background fetch.
 static entry *touch(const char *url)
