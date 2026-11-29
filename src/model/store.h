@@ -98,8 +98,9 @@ typedef struct {
     bool has_file;  // first attachment is a non-image file
     char file_name[96];
     long long file_size;  // bytes
+    bool has_audio;  // playable WAV / Ogg Opus, URL stored in video_url
     bool has_video;  // first attachment is a video (mp4/webm/mov)
-    char video_url[600];  // direct video URL (poster still is in image_url)
+    char video_url[600];  // video or audio attachment URL
     bool has_invite;  // content has a discord.gg / invite link
     char invite_code[40];  // the invite code (rendered as a rich tile)
     reaction reactions[MAX_REACTIONS];
