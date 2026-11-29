@@ -159,6 +159,10 @@ void store_set_open_channel(const char *channel_id);
 const char *store_open_channel(void);
 unsigned store_open_generation(void); // caller holds store lock
 void store_clear_messages(void);
+typedef struct {char cid[24],mid[24],author[80],preview[192];} store_notice;
+// Caller holds store_lock. One pending preview; replaced by latest eligible message.
+void store_notice_set(const char *cid,const char *mid,const char *author,const char *preview);
+int store_notice_take(store_notice *out);
 // Append a fully-built message (copied into the ring buffer).
 void store_push_message(const message *src);
 // Insert an older message at the front (scroll-back). False if full.
