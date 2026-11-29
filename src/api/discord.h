@@ -47,6 +47,11 @@ int discord_discover(const char *query,discord_discovery_guild *out,int cap,cons
 int discord_send_message(const char *channel_id, const char *content,
                          const char *token, const char *cacert_path);
 
+#define DISCORD_VIDEO_UPLOAD_LIMIT 20000000
+typedef void (*discord_upload_progress)(int sent,int total);
+int discord_send_video(const char *channel_id,const char *file_path,
+                       const char *token,const char *cacert_path,
+                       discord_upload_progress progress);
 int discord_send_file(const char *channel_id, const char *content,
                       const char *file_path, const char *token,
                       const char *cacert_path);
