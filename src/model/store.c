@@ -15,6 +15,7 @@ typedef struct {
     channel dms[MAX_DMS];
     int     dm_count;
     bool    ready;
+    store_notice notice;
 
     char    open_channel[24];
     unsigned open_generation;
@@ -76,6 +77,8 @@ void store_init(void)
     s_mutex = sceKernelCreateMutex("cordless_store", 0, 0, NULL);
 }
 
+void store_notice_set(const char *cid,const char *mid,const char *author,const char *preview){if(!cid||!mid)return;snprintf(S->notice.cid,24,"%s",cid);snprintf(S->notice.mid,24,"%s",mid);snprintf(S->notice.author,80,"%s",author?author:"");snprintf(S->notice.preview,192,"%s",preview?preview:"");store_touch();}
+int store_notice_take(store_notice *out){if(!S->notice.mid[0]||!out)return 0;*out=S->notice;memset(&S->notice,0,sizeof S->notice);return 1;}
 void store_lock(void)   { sceKernelLockMutex(s_mutex, 1, NULL); }
 void store_unlock(void) { sceKernelUnlockMutex(s_mutex, 1); }
 
@@ -91,6 +94,7 @@ void store_clear_guilds(void)
     S->guild_order_n=S->guild_folders_n=0;
     S->users_count=S->users_next=0;
     S->ready = false;
+    memset(&S->notice,0,sizeof S->notice);
 }
 
 guild *store_add_guild(const char *id, const char *name, const char *icon)
