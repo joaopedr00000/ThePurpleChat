@@ -23,6 +23,7 @@ typedef struct {
     bool    msg_loading;
 
     char    me_name[96];
+    char    me_username[96];
     char    me_id[24];
     char    me_avatar[40];
 
@@ -340,9 +341,11 @@ void store_set_me(const char *username, const char *global_name, const char *id,
 {
     const char *disp = (global_name && global_name[0]) ? global_name : username;
     snprintf(S->me_name, sizeof(S->me_name), "%s", disp ? disp : "");
+    snprintf(S->me_username,sizeof S->me_username,"%s",username?username:"");
     snprintf(S->me_id, sizeof(S->me_id), "%s", id ? id : "");
     if (avatar) snprintf(S->me_avatar, sizeof(S->me_avatar), "%s", avatar);
 }
+const char *store_me_username(void){return S->me_username;}
 const char *store_me_name(void)   { return S->me_name; }
 const char *store_me_id(void)     { return S->me_id; }
 const char *store_me_avatar(void) { return S->me_avatar; }

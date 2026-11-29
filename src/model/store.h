@@ -233,6 +233,7 @@ const char *store_member_activity(const char *user_id);
 void store_set_me(const char *username, const char *global_name, const char *id,
                   const char *avatar);
 const char *store_me_name(void);
+const char *store_me_username(void);
 const char *store_me_id(void);
 const char *store_me_avatar(void);
 

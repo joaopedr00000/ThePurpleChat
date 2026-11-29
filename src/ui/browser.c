@@ -330,23 +330,18 @@ static char     s_me_bio[256];
 static unsigned s_me_accent;
 static char     s_me_banner[64];
 static volatile bool s_me_loading;
-static int      s_set_cx, s_set_cy, s_set_cw, s_set_ch;
-static int      s_set_lo_y, s_set_eb_y;  // Log Out / Edit Bio button y
-static int      s_my_status = 1;  // 1 online 2 idle 3 dnd 0 invisible
-static int      s_status_r[4][4];
-static char     s_me_custom[128];
-static int      s_set_cs_r[4];  // custom-status row hit rect
-static int      s_set_av_r[4], s_set_name_r[4];
-static int      s_set_sw_r[4];  // Switch Account button
-#define SET_BTN_H 34
-#define SET_ROW_H  30           // appearance setting row height
-#define SET_NAPP    9           // appearance setting rows
-static int      s_set_app_r[SET_NAPP][4];  // appearance row hit rects
-static int      s_set_scroll;              // settings modal scroll (tall content)
-static int      s_set_scroll_max;
-static int s_settings_page,s_settings_focus;
-static int s_set_page_hit[9][4],s_set_close[4];
-static const int s_settings_nav_y[8]={112,152,214,254,294,334,374,436};
+static int s_my_status=1;
+static char s_me_custom[128];
+static int s_set_scroll,s_settings_page,s_settings_focus;
+static const int s_settings_pages[]={0,2,3,4,5,6,7};
+enum { SA_NAME=1,SA_AVATAR,SA_BIO,SA_CUSTOM,SA_SWITCH,SA_LOCK,SA_LOCK_SET,SA_LOCK_REMOVE,SA_LOGOUT,SA_MIC_TEST,SA_AUDIO_TEST,SA_MIC_GAIN,SA_OUT_GAIN,SA_STATUS=20,SA_PREF=30 };
+typedef struct {int id,x,y,w,h;} setting_hit;
+static setting_hit s_setting_hits[24];
+static int s_setting_n;
+static bool s_settings_content_focus;
+static int settings_nav_index(void){for(int i=0;i<7;i++)if(s_settings_pages[i]==s_settings_page)return i;return 0;}
+static void settings_select_page(int page){s_settings_page=page;s_settings_focus=0;s_settings_content_focus=false;s_setting_n=0;}
+static void settings_action(int id,int x,int tap);
 
 #define MAX_FORUM 32
 static bool     s_forum_view;
@@ -1545,11 +1540,13 @@ static int me_prof_worker(SceSize sz, void *p)
 static void open_settings(void)
 {
     s_settings_open = true;
-    s_settings_page=0;s_settings_focus=0;
-    s_set_scroll = 0;
+    settings_select_page(0);
+    s_set_scroll=0;
+    if(s_me_loading)return;
     s_me_bio[0] = '\0'; s_me_accent = 0; s_me_loading = true;
     SceUID th = sceKernelCreateThread("cl_me", me_prof_worker, 0x40, 0x100000, 0, SCE_KERNEL_CPU_MASK_USER_1, NULL);
-    if (th >= 0) sceKernelStartThread(th, 0, NULL); else s_me_loading = false;
+    if(th>=0&&sceKernelStartThread(th,0,NULL)>=0)return;
+    if(th>=0)sceKernelDeleteThread(th);s_me_loading=false;
 }
 // account edits: change display name / avatar (PATCH /users/@me)
 static char s_new_name[96], s_new_avatar_path[1024];
@@ -2180,10 +2177,22 @@ void browser_input(unsigned pressed, unsigned held, int ly)
         return;
     }
     if(s_settings_open&&!s_accounts_open){
-        if(pressed&SCE_CTRL_CIRCLE)s_settings_open=false;
-        if((pressed&SCE_CTRL_UP)&&s_settings_page>0)s_settings_page--;
-        if((pressed&SCE_CTRL_DOWN)&&s_settings_page<7)s_settings_page++;
-        if(pressed&SCE_CTRL_CROSS){if(s_settings_page==5&&s_set_app_r[8][2])browser_touch(s_set_app_r[8][0]+8,s_set_app_r[8][1]+8,0,true);else for(int i=0;i<SET_NAPP;i++)if(s_set_app_r[i][2]){browser_touch(s_set_app_r[i][0]+8,s_set_app_r[i][1]+8,0,true);break;}}
+        if(pressed&SCE_CTRL_CIRCLE){if(s_settings_page==1)settings_select_page(0);else s_settings_open=false;return;}
+        if(pressed&SCE_CTRL_RIGHT)s_settings_content_focus=true;
+        if(pressed&SCE_CTRL_LEFT)s_settings_content_focus=false;
+        if(s_settings_content_focus){
+            if((pressed&SCE_CTRL_UP)&&s_settings_focus>0)s_settings_focus--;
+            if((pressed&SCE_CTRL_DOWN)&&s_settings_focus+1<s_setting_n)s_settings_focus++;
+            if((pressed&SCE_CTRL_CROSS)&&s_settings_focus<s_setting_n){setting_hit h=s_setting_hits[s_settings_focus];settings_action(h.id,h.x+h.w/2,1);}
+            if((pressed&SCE_CTRL_LTRIGGER||pressed&SCE_CTRL_RTRIGGER)&&s_settings_focus<s_setting_n){
+                setting_hit h=s_setting_hits[s_settings_focus];if(h.id==SA_MIC_GAIN||h.id==SA_OUT_GAIN){int gain=h.id==SA_MIC_GAIN?g_settings.mic_gain:g_settings.output_gain;gain+=(pressed&SCE_CTRL_RTRIGGER)?5:-5;if(gain<0)gain=0;if(gain>200)gain=200;settings_action(h.id,h.x+gain*h.w/200,1);}
+            }
+        }else{
+            int i=settings_nav_index();
+            if((pressed&SCE_CTRL_UP)&&i>0)settings_select_page(s_settings_pages[i-1]);
+            if((pressed&SCE_CTRL_DOWN)&&i<6)settings_select_page(s_settings_pages[i+1]);
+            if(pressed&SCE_CTRL_CROSS)s_settings_content_focus=true;
+        }
         return;
     }
     if(s_friends_open){
@@ -2564,82 +2573,17 @@ void browser_touch(int x, int y, int dy, bool tap)
         return;
     }
 
-    // Full-screen settings with category rail.
-    if (s_settings_open) {
-        if(tap&&x>=SCREEN_W-48&&y<48){s_settings_open=false;return;}
-        if(x>=SETTINGS_NAV_W+30&&s_settings_page==1&&tap){if(y>=152&&y<196)password_edit(0);else if(y>=208&&y<252&&settings_locked())password_edit(1);return;}
-        if(x>=SETTINGS_NAV_W+30&&s_settings_page==2){int cx=SETTINGS_NAV_W+30,cw=SCREEN_W-cx-40;
-            if(tap&&y>=142&&y<186){if(voice_mic_test_active())voice_mic_test_stop();else if(voice_active())set_toast(TR("Leave call before test","Saia da chamada para testar"));else if(voice_mic_test_start()<0)set_toast(TR("Microphone test failed","Falha no teste do microfone"));return;}
-            if(tap&&y>=202&&y<240){if(!voice_active()&&!voice_mic_test_active())voice_audio_cue(1);return;}
-            if(y>=288&&y<326){int val=(x-cx)*200/cw;if(val<0)val=0;if(val>200)val=200;__atomic_store_n(&g_settings.mic_gain,val,__ATOMIC_RELAXED);if(tap)settings_save();return;}
-            if(y>=382&&y<420){int val=(x-cx)*200/cw;if(val<0)val=0;if(val>200)val=200;__atomic_store_n(&g_settings.output_gain,val,__ATOMIC_RELAXED);if(tap)settings_save();return;}
+    // Settings draw and input share the same rectangles.
+    if(s_settings_open){
+        if(tap&&x>=900&&y<62){if(s_settings_page==1)settings_select_page(0);else s_settings_open=false;return;}
+        if(x<SETTINGS_NAV_W){
+            if(tap&&y>=88&&y<88+7*54)settings_select_page(s_settings_pages[(y-88)/54]);
             return;
         }
-        if(x<SETTINGS_NAV_W){if(tap)for(int i=0;i<8;i++)if(y>=s_settings_nav_y[i]&&y<s_settings_nav_y[i]+36){s_settings_page=i;s_set_scroll=0;break;}return;}
-        if (!tap) {  // drag scrolls the (possibly tall) card
-            s_set_scroll -= dy;
-            if (s_set_scroll < 0) s_set_scroll = 0;
-            if (s_set_scroll > s_set_scroll_max) s_set_scroll = s_set_scroll_max;
-            return;
-        }
-        if (tap) {
-            bool inbtn = (x >= s_set_cx + 20 && x < s_set_cx + s_set_cw - 20);
-            static const int scode[4] = { 1, 2, 3, 0 };
-            static const char *sstr[4] = { "online", "idle", "dnd", "invisible" };
-            int hit = -1;
-            for (int i = 0; i < 4; i++)
-                if (x >= s_status_r[i][0] && x < s_status_r[i][0] + s_status_r[i][2] &&
-                    y >= s_status_r[i][1] && y < s_status_r[i][1] + s_status_r[i][3]) hit = i;
-            bool in_cs = (x >= s_set_cs_r[0] && x < s_set_cs_r[0] + s_set_cs_r[2] &&
-                          y >= s_set_cs_r[1] && y < s_set_cs_r[1] + s_set_cs_r[3]);
-            bool in_av = (x >= s_set_av_r[0] && x < s_set_av_r[0] + s_set_av_r[2] &&
-                          y >= s_set_av_r[1] && y < s_set_av_r[1] + s_set_av_r[3]);
-            bool in_nm = (x >= s_set_name_r[0] && x < s_set_name_r[0] + s_set_name_r[2] &&
-                          y >= s_set_name_r[1] && y < s_set_name_r[1] + s_set_name_r[3]);
-            bool in_sw = (x >= s_set_sw_r[0] && x < s_set_sw_r[0] + s_set_sw_r[2] &&
-                          y >= s_set_sw_r[1] && y < s_set_sw_r[1] + s_set_sw_r[3]);
-            int app_hit = -1;
-            for (int i = 0; i < SET_NAPP; i++)
-                if (x >= s_set_app_r[i][0] && x < s_set_app_r[i][0] + s_set_app_r[i][2] &&
-                    y >= s_set_app_r[i][1] && y < s_set_app_r[i][1] + s_set_app_r[i][3]) app_hit = i;
-            if (in_av) {
-                settings_change_avatar();
-            } else if (in_nm) {
-                settings_edit_name();
-            } else if (in_sw) {
-                open_accounts();
-            } else if (hit >= 0) {
-                s_my_status = scode[hit];
-                gateway_set_status(sstr[hit]);
-            } else if (in_cs) {
-                // Init with current so Cancel keeps it; a confirmed empty clears it.
-                char t[128]; snprintf(t, sizeof(t), "%s", s_me_custom);
-                ime_get_text(TR("Custom status","Status personalizado"), s_me_custom, t, sizeof(t));
-                snprintf(s_me_custom, sizeof(s_me_custom), "%s", t);
-                gateway_set_custom_status(s_me_custom);
-            } else if (app_hit >= 0) {
-                // Cycle/toggle the setting, live-apply the visual ones, persist.
-                switch (app_hit) {
-                case 0: g_settings.theme ^= 1; theme_set(g_settings.theme); break;
-                case 1: g_settings.accent = (g_settings.accent + 1) % theme_accent_count();
-                        theme_set_accent(g_settings.accent); break;
-                case 2: g_settings.font_size = (g_settings.font_size + 1) % 3;
-                        font_set(g_settings.font_size); break;
-                case 3: g_settings.density ^= 1; break;
-                case 4: g_settings.clock_24h ^= 1; break;
-                case 5: g_settings.open_last ^= 1; break;
-                case 6: g_settings.low_battery ^= 1; break;
-                case 7: g_settings.language ^= 1; break;
-                case 8: __atomic_store_n(&g_settings.mute_message_sounds,!__atomic_load_n(&g_settings.mute_message_sounds,__ATOMIC_RELAXED),__ATOMIC_RELAXED); break;
-                }
-                settings_save();
-            } else if (inbtn && s_set_eb_y>=0 && y >= s_set_eb_y && y < s_set_eb_y + SET_BTN_H) {
-                edit_bio();
-            } else if (inbtn && s_set_lo_y>=0 && y >= s_set_lo_y && y < s_set_lo_y + SET_BTN_H) {
-                s_logout_req = true; s_settings_open = false;
-            } else if (x < s_set_cx || x >= s_set_cx + s_set_cw ||
-                       y < s_set_cy || y >= s_set_cy + s_set_ch) {
-                s_settings_open = false;
+        for(int i=0;i<s_setting_n;i++){
+            setting_hit h=s_setting_hits[i];
+            if(x>=h.x&&x<h.x+h.w&&y>=h.y&&y<h.y+h.h&&(tap||h.id==SA_MIC_GAIN||h.id==SA_OUT_GAIN)){
+                s_settings_focus=i;s_settings_content_focus=true;settings_action(h.id,x,tap);return;
             }
         }
         return;
@@ -4634,80 +4578,130 @@ static void draw_profile_popout(void)
     ui_text(cx + cw - 70, cy + ch - 22, FS_TINY, COL_TEXT_MUTED, TR("tap to close","Fechar"));
 }
 
-// Settings / My Account: your avatar, name, bio, and a Log Out button.
-static void draw_settings(void)
-{
+// Shared action dispatch for touch and directional controls.
+static void settings_action(int id,int x,int tap){
+    if(id==SA_NAME)settings_edit_name();
+    else if(id==SA_AVATAR)settings_change_avatar();
+    else if(id==SA_BIO)edit_bio();
+    else if(id==SA_CUSTOM){char t[128];snprintf(t,sizeof t,"%s",s_me_custom);if(ime_get_text(TR("Custom status","Status personalizado"),s_me_custom,t,sizeof t)){snprintf(s_me_custom,sizeof s_me_custom,"%s",t);gateway_set_custom_status(t);}}
+    else if(id==SA_SWITCH)open_accounts();
+    else if(id==SA_LOCK)settings_select_page(1);
+    else if(id==SA_LOCK_SET)password_edit(0);
+    else if(id==SA_LOCK_REMOVE&&settings_locked())password_edit(1);
+    else if(id==SA_LOGOUT){if(s_settings_page!=7)settings_select_page(7);else{s_logout_req=true;s_settings_open=false;}}
+    else if(id==SA_MIC_TEST){if(voice_mic_test_active())voice_mic_test_stop();else if(voice_active())set_toast(TR("Leave call before test","Saia da chamada para testar"));else if(voice_mic_test_start()<0)set_toast(TR("Microphone test failed","Falha no teste do microfone"));}
+    else if(id==SA_AUDIO_TEST){if(!voice_active()&&!voice_mic_test_active())voice_audio_cue(1);}
+    else if(id==SA_MIC_GAIN||id==SA_OUT_GAIN){for(int i=0;i<s_setting_n;i++)if(s_setting_hits[i].id==id){setting_hit h=s_setting_hits[i];int v=(x-h.x)*200/h.w;if(v<0)v=0;if(v>200)v=200;if(id==SA_MIC_GAIN)__atomic_store_n(&g_settings.mic_gain,v,__ATOMIC_RELAXED);else __atomic_store_n(&g_settings.output_gain,v,__ATOMIC_RELAXED);if(tap)settings_save();break;}}
+    else if(id>=SA_STATUS&&id<SA_STATUS+4){static const int code[]={1,2,3,0};static const char *st[]={"online","idle","dnd","invisible"};s_my_status=code[id-SA_STATUS];gateway_set_status(st[id-SA_STATUS]);}
+    else if(id>=SA_PREF&&id<SA_PREF+9){switch(id-SA_PREF){
+        case 0:g_settings.theme^=1;theme_set(g_settings.theme);break;
+        case 1:g_settings.accent=(g_settings.accent+1)%theme_accent_count();theme_set_accent(g_settings.accent);break;
+        case 2:g_settings.font_size=(g_settings.font_size+1)%3;font_set(g_settings.font_size);break;
+        case 3:g_settings.density^=1;break;
+        case 4:g_settings.clock_24h^=1;break;
+        case 5:g_settings.open_last^=1;break;
+        case 6:g_settings.low_battery^=1;break;
+        case 7:g_settings.language^=1;break;
+        case 8:__atomic_store_n(&g_settings.mute_message_sounds,!__atomic_load_n(&g_settings.mute_message_sounds,__ATOMIC_RELAXED),__ATOMIC_RELAXED);break;
+    }settings_save();}
+}
+static void setting_register(int id,int x,int y,int w,int h){
+    if(s_setting_n>=24)return;
+    if(s_settings_content_focus&&s_settings_focus==s_setting_n)ui_rounded_rect(x-2,y-2,w+4,h+4,10,COL_BLURPLE);
+    s_setting_hits[s_setting_n++]=(setting_hit){id,x,y,w,h};
+}
+static void setting_button(int id,int x,int y,int w,int h,const char *label,unsigned bg,unsigned col){
+    setting_register(id,x,y,w,h);ui_rounded_rect(x,y,w,h,8,bg);
+    ui_text_bold_clip(x+12,y+(h-FS_SMALL)/2-1,FS_SMALL,col,label,w-24);
+}
+static void setting_slider(int id,int x,int y,int w,const char *label,int value){
+    char v[100];snprintf(v,sizeof v,"%s: %d%%",label,value);
+    ui_text_bold_clip(x,y,FS_BODY,COL_TEXT_BRIGHT,v,w);
+    setting_register(id,x,y+36,w,42);ui_rounded_rect(x,y+49,w,12,6,COL_SIDEBAR);
+    int fill=w*value/200;if(fill>0)ui_rounded_rect(x,y+49,fill,12,6,COL_BLURPLE);
+    vita2d_draw_fill_circle(x+fill,y+55,10,COL_TEXT_BRIGHT);
+}
+static void draw_settings(void){
     if(!s_settings_open)return;
+    s_setting_n=0;
     ui_rect(0,0,SCREEN_W,SCREEN_H,COL_CHAT);
     ui_rect(0,0,SETTINGS_NAV_W,SCREEN_H,COL_SIDEBAR);
     ui_rect(SETTINGS_NAV_W-1,0,1,SCREEN_H,COL_DIVIDER);
-    char u[256]="";if(store_me_id()[0]&&store_me_avatar()[0])snprintf(u,sizeof u,"https://cdn.discordapp.com/avatars/%s/%s.png?size=64",store_me_id(),store_me_avatar());
-    draw_avatar(31,30,21,u,store_me_name(),COL_BLURPLE);
-    ui_text_bold_clip(60,15,FS_BODY,COL_TEXT_BRIGHT,store_me_name(),SETTINGS_NAV_W-70);
-    ui_text_clip(60,36,FS_SMALL,COL_TEXT_MUTED,TR("Settings","Configurações"),SETTINGS_NAV_W-70);
-    const char *lab[]={TR("Account","Conta"),TR("Data and privacy","Dados e privacidade"),TR("Voice & video","Voz e vídeo"),TR("Appearance","Aparência"),TR("Accessibility","Acessibilidade"),TR("System","Sistema"),TR("Language and time","Idioma e horário"),TR("Log out","Sair")};
+    char name[96],username[96],uid[24],avatar[40],u[256]="";
+    store_lock();snprintf(name,sizeof name,"%s",store_me_name());snprintf(username,sizeof username,"%s",store_me_username());snprintf(uid,sizeof uid,"%s",store_me_id());snprintf(avatar,sizeof avatar,"%s",store_me_avatar());store_unlock();
+    if(uid[0]&&avatar[0])snprintf(u,sizeof u,"https://cdn.discordapp.com/avatars/%s/%s.png?size=128",uid,avatar);
+    ui_text_bold_clip(18,18,FS_HEADER,COL_TEXT_BRIGHT,TR("Settings","Configurações"),SETTINGS_NAV_W-36);
+    ui_text_clip(18,51,FS_TINY,COL_TEXT_MUTED,TR("Discord for PS Vita","Discord para PS Vita"),SETTINGS_NAV_W-36);
+    const char *lab[]={TR("Account","Conta"),TR("App lock","Bloqueio por senha"),TR("Voice & video","Voz e vídeo"),TR("Appearance","Aparência"),TR("Accessibility","Acessibilidade"),TR("System","Sistema"),TR("Language & time","Idioma e horário"),TR("Log out","Sair")};
     const phosphor_icon ico[]={PI_USER,PI_SHIELD,PI_MICROPHONE,PI_PAINT_BRUSH,PI_TEXT_AA,PI_MONITOR,PI_TRANSLATE,PI_SIGN_OUT};
-    ui_text(14,84,FS_TINY,COL_TEXT_MUTED,TR("USER SETTINGS","CONFIGURAÇÕES DE USUÁRIO"));
-    ui_text(14,188,FS_TINY,COL_TEXT_MUTED,TR("EXPERIENCE","EXPERIÊNCIA"));
-    ui_rect(12,416,SETTINGS_NAV_W-24,1,COL_DIVIDER);
-    for(int i=0;i<8;i++){int yy=s_settings_nav_y[i];if(i==s_settings_page)ui_rounded_rect(8,yy,SETTINGS_NAV_W-16,36,8,COL_SELECTED);
-        unsigned col=i==7?COL_RED:i==s_settings_page?COL_TEXT_BRIGHT:COL_TEXT_MUTED;
-        pi_draw(ico[i],29,yy+18,22,col);ui_text_clip(51,yy+7,FS_SMALL,col,lab[i],SETTINGS_NAV_W-61);
+    for(int i=0;i<7;i++){int page=s_settings_pages[i],y=88+i*54,active=page==s_settings_page||(page==0&&s_settings_page==1);
+        if(active){ui_rounded_rect(8,y,SETTINGS_NAV_W-16,48,9,COL_SELECTED);ui_rect(8,y+8,3,32,COL_BLURPLE);}
+        unsigned col=page==7?COL_RED:active?COL_TEXT_BRIGHT:COL_TEXT_MUTED;
+        pi_draw(ico[page],30,y+24,22,col);ui_text_clip(54,y+13,FS_SMALL,col,lab[page],SETTINGS_NAV_W-64);
     }
-    const int cx=SETTINGS_NAV_W+30,cw=SCREEN_W-cx-40;
-    int y=88;
-    s_set_cx=cx-20;s_set_cy=0;s_set_cw=cw+40;s_set_ch=SCREEN_H;s_set_scroll_max=0;
-    memset(s_set_app_r,0,sizeof s_set_app_r);memset(s_status_r,0,sizeof s_status_r);memset(s_set_cs_r,0,sizeof s_set_cs_r);
-    memset(s_set_av_r,0,sizeof s_set_av_r);memset(s_set_name_r,0,sizeof s_set_name_r);memset(s_set_sw_r,0,sizeof s_set_sw_r);
-    s_set_lo_y=s_set_eb_y=-1000;
-    ui_text_bold(cx,26,FS_TITLE,COL_TEXT_BRIGHT,lab[s_settings_page]);
-    ui_rounded_rect(SCREEN_W-42,12,30,30,15,COL_ELEVATED);pi_draw(PI_X,SCREEN_W-27,27,25,COL_TEXT_BRIGHT);
-    ui_rect(cx,67,cw,1,COL_DIVIDER);
+    const int cx=SETTINGS_NAV_W+18,cw=SCREEN_W-cx-18;
+    ui_text_bold_clip(cx,17,FS_TITLE,COL_TEXT_BRIGHT,lab[s_settings_page],cw-64);
+    ui_rounded_rect(908,9,42,42,10,COL_ELEVATED);pi_draw(PI_X,929,30,24,COL_TEXT_BRIGHT);
+    ui_rect(cx,62,cw,1,COL_DIVIDER);
     if(s_settings_page==0){
-        ui_rounded_rect(cx,y,cw,78,10,COL_ELEVATED);draw_avatar(cx+42,y+39,29,u,store_me_name(),COL_BLURPLE);
-        ui_text_bold_clip(cx+84,y+14,FS_HEADER,COL_TEXT_BRIGHT,store_me_name(),cw-100);
-        ui_text_clip(cx+84,y+42,FS_SMALL,COL_TEXT_MUTED,TR("Edit profile name or avatar","Editar nome ou avatar"),cw-100);
-        s_set_av_r[0]=cx+8;s_set_av_r[1]=y;s_set_av_r[2]=70;s_set_av_r[3]=78;
-        s_set_name_r[0]=cx+82;s_set_name_r[1]=y;s_set_name_r[2]=cw-90;s_set_name_r[3]=78;
-        y+=94;ui_text_bold(cx,y,FS_SMALL,COL_TEXT_MUTED,TR("ABOUT ME","SOBRE MIM"));y+=24;
-        ui_text_clip(cx,y,FS_SMALL,COL_TEXT,s_me_bio[0]?s_me_bio:TR("No bio set.","Sem biografia."),cw);y+=30;
-        s_set_eb_y=y;ui_rounded_rect(cx,y,cw,SET_BTN_H,8,COL_BLURPLE);ui_text_bold(cx+14,y+8,FS_BODY,COL_WHITE,TR("Edit Bio","Editar biografia"));y+=SET_BTN_H+10;
-        ui_text_bold(cx,y,FS_SMALL,COL_TEXT_MUTED,TR("STATUS","STATUS"));y+=22;
-        const char *slab[]={TR("Online","Online"),TR("Idle","Ausente"),TR("DND","Ocupado"),TR("Invisible","Invisível")};int scode[]={1,2,3,0};
-        for(int i=0;i<4;i++){int w=(cw-18)/4,x=cx+i*(w+6);ui_rounded_rect(x,y,w,32,8,s_my_status==scode[i]?COL_BLURPLE:COL_ELEVATED);draw_status_dot(x+12,y+16,scode[i],COL_ELEVATED);ui_text_clip(x+23,y+7,FS_SMALL,COL_TEXT_BRIGHT,slab[i],w-27);s_status_r[i][0]=x;s_status_r[i][1]=y;s_status_r[i][2]=w;s_status_r[i][3]=32;}
-        y+=42;ui_rounded_rect(cx,y,cw,34,8,COL_ELEVATED);ui_text_clip(cx+12,y+8,FS_SMALL,COL_TEXT_MUTED,s_me_custom[0]?s_me_custom:TR("Set custom status","Definir status personalizado"),cw-24);
-        s_set_cs_r[0]=cx;s_set_cs_r[1]=y;s_set_cs_r[2]=cw;s_set_cs_r[3]=34;y+=44;
-        ui_rounded_rect(cx,y,cw,34,8,COL_ELEVATED);ui_text_bold(cx+12,y+8,FS_SMALL,COL_TEXT_BRIGHT,TR("Switch Account","Trocar conta"));
-        s_set_sw_r[0]=cx;s_set_sw_r[1]=y;s_set_sw_r[2]=cw;s_set_sw_r[3]=34;
+        ui_rounded_rect(cx,76,cw,112,12,COL_ELEVATED);
+        draw_avatar(cx+56,132,42,u,name,COL_BLURPLE);
+        int tx=cx+110,tw=cw-122;
+        ui_text_bold_clip(tx,84,FS_HEADER,COL_TEXT_BRIGHT,name,tw);
+        char handle[100];snprintf(handle,sizeof handle,"@%s",username);ui_text_clip(tx,115,FS_SMALL,COL_TEXT_MUTED,username[0]?handle:TR("Username unavailable","Usuário indisponível"),tw);
+        int w=(tw-8)/2;
+        setting_button(SA_NAME,tx,145,w,34,TR("Edit profile","Editar perfil"),COL_BLURPLE,COL_WHITE);
+        setting_button(SA_AVATAR,tx+w+8,145,tw-w-8,34,TR("Change avatar","Trocar avatar"),COL_SIDEBAR,COL_TEXT_BRIGHT);
+        int half=(cw-12)/2;
+        ui_rounded_rect(cx,198,half,154,10,COL_ELEVATED);
+        ui_text_bold(cx+12,208,FS_SMALL,COL_TEXT_BRIGHT,TR("ABOUT ME","SOBRE MIM"));
+        ui_text_clip(cx+12,240,FS_SMALL,COL_TEXT_MUTED,s_me_loading?TR("Loading...","Carregando..."):s_me_bio[0]?s_me_bio:TR("No bio yet","Sem biografia"),half-24);
+        setting_button(SA_BIO,cx+12,300,half-24,40,TR("Edit bio","Editar biografia"),COL_SIDEBAR,COL_TEXT_BRIGHT);
+        int sx=cx+half+12;
+        ui_rounded_rect(sx,198,half,154,10,COL_ELEVATED);
+        ui_text_bold(sx+12,208,FS_SMALL,COL_TEXT_BRIGHT,"STATUS");
+        const char *st[]={TR("Online","Online"),TR("Idle","Ausente"),TR("DND","Ocupado"),TR("Invisible","Invisível")};int codes[]={1,2,3,0},sw=(half-32)/2;
+        for(int i=0;i<4;i++){int x=sx+12+(i%2)*(sw+8),y=240+(i/2)*48;setting_register(SA_STATUS+i,x,y,sw,40);ui_rounded_rect(x,y,sw,40,8,s_my_status==codes[i]?COL_BLURPLE:COL_SIDEBAR);draw_status_dot(x+12,y+20,codes[i],COL_SIDEBAR);ui_text_clip(x+25,y+10,FS_SMALL,COL_TEXT_BRIGHT,st[i],sw-28);}
+        setting_button(SA_CUSTOM,cx,364,cw,48,s_me_custom[0]?s_me_custom:TR("Custom status","Status personalizado"),COL_ELEVATED,COL_TEXT_BRIGHT);
+        int bw=(cw-16)/3;
+        setting_button(SA_SWITCH,cx,432,bw,52,TR("Switch account","Trocar conta"),COL_ELEVATED,COL_TEXT_BRIGHT);
+        setting_button(SA_LOCK,cx+bw+8,432,bw,52,TR("App password","Senha de bloqueio"),COL_ELEVATED,COL_TEXT_BRIGHT);
+        setting_button(SA_LOGOUT,cx+2*(bw+8),432,cw-2*(bw+8),52,TR("Log out","Sair da conta"),COL_RED,COL_WHITE);
         return;
     }
-    if(s_settings_page==1){ui_text_bold(cx,y,FS_HEADER,COL_TEXT_BRIGHT,TR("App lock","Bloqueio do aplicativo"));ui_text(cx,120,FS_BODY,COL_TEXT_MUTED,settings_locked()?TR("Enabled","Ativado"):TR("Disabled","Desativado"));
-        ui_rounded_rect(cx,152,cw,44,8,COL_BLURPLE);ui_text_bold(cx+14,164,FS_BODY,COL_WHITE,settings_locked()?TR("Change password","Alterar senha"):TR("Set password","Definir senha"));
-        if(settings_locked()){ui_rounded_rect(cx,208,cw,44,8,COL_RED);ui_text_bold(cx+14,220,FS_BODY,COL_WHITE,TR("Disable lock","Desativar bloqueio"));}
-        ui_text_wrapped(cx,280,FS_BODY,COL_TEXT_MUTED,TR("Password required when starting the app. Local protection only; does not encrypt account data.","Senha exigida ao iniciar o aplicativo. Proteção local; não criptografa dados da conta."),cw,25);return;}
+    if(s_settings_page==1){
+        ui_rounded_rect(cx,80,cw,100,12,COL_ELEVATED);
+        pi_draw(PI_SHIELD,cx+40,130,40,COL_BLURPLE);
+        ui_text_bold_clip(cx+78,96,FS_HEADER,COL_TEXT_BRIGHT,TR("App lock","Bloqueio do aplicativo"),cw-90);
+        ui_text_clip(cx+78,132,FS_BODY,settings_locked()?COL_GREEN:COL_TEXT_MUTED,settings_locked()?TR("Enabled","Ativado"):TR("Disabled","Desativado"),cw-90);
+        setting_button(SA_LOCK_SET,cx,198,cw,54,settings_locked()?TR("Change password","Alterar senha"):TR("Set password","Definir senha"),COL_BLURPLE,COL_WHITE);
+        if(settings_locked())setting_button(SA_LOCK_REMOVE,cx,264,cw,54,TR("Disable lock","Desativar bloqueio"),COL_RED,COL_WHITE);
+        ui_text_wrapped(cx,342,FS_BODY,COL_TEXT_MUTED,TR("Password required when starting the app. Local protection only; does not encrypt account data.","Senha exigida ao iniciar o aplicativo. Proteção local; não criptografa dados da conta."),cw,FS_BODY+6);return;
+    }
     if(s_settings_page==2){
-        ui_text_bold(cx,88,FS_HEADER,COL_TEXT_BRIGHT,TR("Microphone test","Teste de microfone"));
-        ui_text_clip(cx,116,FS_SMALL,COL_TEXT_MUTED,TR("Speak and listen (use headphones)","Fale e ouça (use fones de ouvido)"),cw);
-        ui_rounded_rect(cx,142,cw,44,8,voice_mic_test_active()?COL_RED:COL_BLURPLE);
-        ui_text_bold(cx+14,154,FS_BODY,COL_WHITE,voice_mic_test_active()?TR("Stop test","Parar teste"):TR("Start microphone test","Iniciar teste de microfone"));
-        ui_rounded_rect(cx,190,cw,8,4,COL_ELEVATED);int peak=voice_mic_test_level();if(peak>0)ui_rounded_rect(cx,190,cw*peak/100,8,4,COL_GREEN);
-        ui_rounded_rect(cx,202,cw,38,8,COL_ELEVATED);ui_text_bold(cx+14,212,FS_BODY,COL_TEXT_BRIGHT,TR("Test output sound","Testar som do fone"));
-        char label[100];snprintf(label,sizeof label,"%s: %d%%",TR("Microphone volume","Volume do microfone"),g_settings.mic_gain);ui_text_bold(cx,252,FS_BODY,COL_TEXT_BRIGHT,label);
-        ui_rounded_rect(cx,298,cw,12,6,COL_ELEVATED);if(g_settings.mic_gain)ui_rounded_rect(cx,298,cw*g_settings.mic_gain/200,12,6,COL_BLURPLE);
-        snprintf(label,sizeof label,"%s: %d%%",TR("Headphone volume","Volume do fone"),g_settings.output_gain);ui_text_bold(cx,346,FS_BODY,COL_TEXT_BRIGHT,label);
-        ui_rounded_rect(cx,392,cw,12,6,COL_ELEVATED);if(g_settings.output_gain)ui_rounded_rect(cx,392,cw*g_settings.output_gain/200,12,6,COL_BLURPLE);
-        ui_text_clip(cx,438,FS_SMALL,COL_TEXT_MUTED,voice_active()?voice_status():TR("No active call","Nenhuma chamada ativa"),cw);
+        ui_rounded_rect(cx,76,cw,154,12,COL_ELEVATED);
+        ui_text_bold(cx+14,86,FS_HEADER,COL_TEXT_BRIGHT,TR("Microphone test","Teste de microfone"));
+        ui_text_clip(cx+14,120,FS_SMALL,COL_TEXT_MUTED,TR("Speak and listen (use headphones)","Fale e ouça (use fones de ouvido)"),cw-28);
+        int w=(cw-36)/2;
+        setting_button(SA_MIC_TEST,cx+14,154,w,46,voice_mic_test_active()?TR("Stop test","Parar teste"):TR("Start test","Iniciar teste"),voice_mic_test_active()?COL_RED:COL_BLURPLE,COL_WHITE);
+        setting_button(SA_AUDIO_TEST,cx+22+w,154,w,46,TR("Test headphones","Testar fone"),COL_SIDEBAR,COL_TEXT_BRIGHT);
+        ui_rounded_rect(cx+14,210,cw-28,8,4,COL_SIDEBAR);int peak=voice_mic_test_level();if(peak>0)ui_rounded_rect(cx+14,210,(cw-28)*peak/100,8,4,COL_GREEN);
+        ui_rounded_rect(cx,244,cw,226,12,COL_ELEVATED);
+        setting_slider(SA_MIC_GAIN,cx+20,262,cw-40,TR("Microphone volume","Volume do microfone"),g_settings.mic_gain);
+        setting_slider(SA_OUT_GAIN,cx+20,368,cw-40,TR("Headphone volume","Volume do fone"),g_settings.output_gain);
+        ui_text_clip(cx,488,FS_SMALL,COL_TEXT_MUTED,voice_active()?voice_status():TR("No active call","Nenhuma chamada ativa"),cw);
         return;
     }
-    if(s_settings_page==7){ui_text_wrapped(cx,y,FS_BODY,COL_TEXT,TR("Sign out of the current account?","Sair da conta atual?"),cw,24);y+=66;s_set_lo_y=y;ui_rounded_rect(cx,y,cw,SET_BTN_H,8,COL_RED);ui_text_bold_clip(cx+14,y+5,FS_BODY,COL_WHITE,TR("Log Out","Sair da conta"),cw-28);return;}
+    if(s_settings_page==7){ui_text_wrapped(cx,92,FS_BODY,COL_TEXT,TR("Sign out of the current account?","Sair da conta atual?"),cw,FS_BODY+6);setting_button(SA_LOGOUT,cx,170,cw,56,TR("Log out","Sair da conta"),COL_RED,COL_WHITE);return;}
     const char *names[]={TR("Theme","Tema"),TR("Accent","Cor de destaque"),TR("UI scale","Escala da interface"),TR("Density","Densidade"),TR("Clock","Relógio"),TR("Open To","Abrir em"),TR("Low Battery","Economia de bateria"),TR("Language","Idioma"),TR("Mute message sounds","Silenciar sons de mensagens")};
     const char *fs[]={TR("Small","Pequena"),TR("Medium","Média"),TR("Large","Grande")};
     const char *val[]={g_settings.theme?TR("Light","Claro"):TR("Dark","Escuro"),"",fs[g_settings.font_size%3],g_settings.density?TR("Compact","Compacto"):TR("Cozy","Confortável"),g_settings.clock_24h?TR("24-hour","24 horas"):TR("12-hour","12 horas"),g_settings.open_last?TR("Last channel","Último canal"):TR("Home","Início"),g_settings.low_battery?TR("On","Sim"):TR("Off","Não"),g_settings.language?"English":"Português (BR)",g_settings.mute_message_sounds?TR("On","Sim"):TR("Off","Não")};
-    for(int i=0;i<SET_NAPP;i++){
-        int cat=i<2?3:i<4?4:i==4||i==7?6:5;if(cat!=s_settings_page)continue;
-        ui_rounded_rect(cx,y,cw,46,8,COL_ELEVATED);ui_text(cx+14,y+14,FS_BODY,COL_TEXT,names[i]);
-        if(i==1)ui_rounded_rect(cx+cw-66,y+10,50,26,6,COL_BLURPLE);else ui_text_clip(cx+cw-180,y+14,FS_BODY,COL_TEXT_BRIGHT,val[i],164);
-        s_set_app_r[i][0]=cx;s_set_app_r[i][1]=y;s_set_app_r[i][2]=cw;s_set_app_r[i][3]=46;y+=56;
+    int y=84;
+    for(int i=0;i<9;i++){int cat=i<2?3:i<4?4:i==4||i==7?6:5;if(cat!=s_settings_page)continue;
+        setting_register(SA_PREF+i,cx,y,cw,78);ui_rounded_rect(cx,y,cw,78,10,COL_ELEVATED);
+        ui_text_bold_clip(cx+16,y+10,FS_BODY,COL_TEXT_BRIGHT,names[i],cw-70);
+        if(i==1)ui_rounded_rect(cx+16,y+42,74,24,6,COL_BLURPLE);else ui_text_clip(cx+16,y+43,FS_SMALL,COL_TEXT_MUTED,val[i],cw-60);
+        pi_draw(PI_CARET_RIGHT,cx+cw-27,y+39,23,COL_TEXT_MUTED);y+=90;
     }
 }
 
