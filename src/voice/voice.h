@@ -29,6 +29,6 @@ const char *voice_status(void);  // short status text for the UI
 // (VOICE_SERVER_UPDATE token+endpoint, VOICE_STATE_UPDATE session_id).
 void voice_on_server(const char *token, const char *endpoint,
                      const char *session_id, const char *guild_id,
-                     const char *user_id);
+                     const char *channel_id);
 
 #endif  // CORDLESS_VOICE_VOICE_H

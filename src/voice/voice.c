@@ -377,7 +377,7 @@ static int worker(SceSize argsz, void *argp)
 
     // wait for the main gateway to deliver the voice server assignment
     int64_t start = now_ms();
-    while(s_run&&(!s_have_server||!s_have_state)){
+    while(s_run&&(!__atomic_load_n(&s_have_server,__ATOMIC_ACQUIRE)||!__atomic_load_n(&s_have_state,__ATOMIC_ACQUIRE))){
         if (now_ms() - start > 10000) { console_logf("[voice] no server update"); goto done; }
         sceKernelDelayThread(30 * 1000);
     }
@@ -539,11 +539,11 @@ done:
 
 void voice_on_server(const char *token, const char *endpoint,
                      const char *session_id, const char *guild_id,
-                     const char *user_id)
+                     const char *channel_id)
 {
     if (!s_active) return;
     if(s_guild[0]){if(!guild_id||strcmp(guild_id,s_guild))return;}
-    else{if(guild_id||!user_id||strcmp(user_id,s_chan))return;}
+    else{if(guild_id||!channel_id||strcmp(channel_id,s_chan))return;}
     snprintf(s_vtoken, sizeof(s_vtoken), "%s", token ? token : "");
     snprintf(s_endpoint, sizeof(s_endpoint), "%s", endpoint ? endpoint : "");
     (void)session_id;

@@ -710,13 +710,12 @@ static void open_channel(const channel *c)
     if (c->type == CH_FORUM) { open_forum(c); return; }
     s_forum_view = false;
     store_lock();
-    recent_save();store_set_open_channel(c->id);store_clear_messages();
+    s_fetch_pending=false;recent_save();store_set_open_channel(c->id);store_clear_messages();
     int cached=s_jump_to[0]?0:recent_restore(c->id);
     store_set_msg_loading(true);s_fetch_http=0;
     // capture the last-read id before marking read
     snprintf(s_unread_boundary, sizeof(s_unread_boundary), "%s", c->last_read_id);
-    s_fetch_around[0]=0; // newest messages first; only explicit reply/pin jumps use around
-    snprintf(s_ack_newest, sizeof(s_ack_newest), "%s", c->last_message_id);
+    char around[24]=""; // only explicit reply/pin jumps use around
     store_unlock();
     save_last_view(s_open_gid,c->id);
     s_msg_scroll = 0;
@@ -724,14 +723,14 @@ static void open_channel(const channel *c)
     s_history_done = false; s_restore_anchor[0] = '\0'; s_pin_anchor[0] = '\0';
 
     if (s_jump_to[0]) {
-        snprintf(s_fetch_around, sizeof(s_fetch_around), "%s", s_jump_to);
+        snprintf(around,sizeof around,"%s",s_jump_to);
         snprintf(s_pin_anchor, sizeof(s_pin_anchor), "%s", s_jump_to);
         s_want_unread = false; s_want_bottom = false;
         s_jump_to[0] = '\0';
     }
 
     store_lock();
-    snprintf(s_fetch_cid,sizeof s_fetch_cid,"%s",c->id);s_fetch_generation=store_open_generation();s_fetch_pending=true;
+    snprintf(s_fetch_cid,sizeof s_fetch_cid,"%s",c->id);snprintf(s_fetch_around,sizeof s_fetch_around,"%s",around);snprintf(s_ack_newest,sizeof s_ack_newest,"%s",c->last_message_id);s_fetch_generation=store_open_generation();s_fetch_pending=true;
     bool start=!s_fetch_running;if(start)s_fetch_running=true;
     store_unlock();
     if(start){
@@ -1123,7 +1122,8 @@ static void set_toast(const char *msg)
 // dots); GIFs and new images are reported separately via imagecache_*
 bool browser_wants_redraw(void)
 {
-    if (s_compose_active || voice_active() || store_msg_loading()) return true;
+    if (s_compose_active || voice_active()) return true;
+    store_lock();bool loading=store_msg_loading();store_unlock();if(loading)return true;
     if (s_menu)           return true;
     if (s_toast[0] && now_ms() < s_toast_until) return true;
     bool typing = false;
@@ -2649,7 +2649,7 @@ void browser_touch(int x, int y, int dy, bool tap)
             }
             if (voice_active() && y >= sidebar_bottom()) {
                 if (x >= SIDE_X + SIDE_W - 50) voice_leave();
-                else if(x>=SIDE_X+SIDE_W-102){if(!voice_connected()||!voice_audio_mic_available())set_toast(TR("Microphone unavailable","Microfone indisponível"));else voice_set_muted(!voice_audio_muted());}
+                else if(x>=SIDE_X+SIDE_W-102){if(!voice_connected()||!voice_audio_mic_available())set_toast(TR("Microphone unavailable","Microfone indisponível"));else if(voice_audio_muted()&&!voice_media_ready())set_toast(TR("Waiting for encrypted audio","Aguardando áudio criptografado"));else voice_set_muted(!voice_audio_muted());}
                 return;
             }
             // Home header "Friends" button.
@@ -2969,10 +2969,10 @@ static void draw_sidebar(guild *g, bool home)
         int vy = sidebar_bottom();
         ui_rect(SIDE_X, vy, SIDE_W, VOICE_BAR_H, COL_ELEVATED);
         ui_text_bold_clip(SIDE_X + 10, vy + 3, FS_SMALL,
-                          voice_connected() ? COL_GREEN : COL_TEXT_BRIGHT,
+                          voice_media_ready()?COL_GREEN:COL_TEXT_BRIGHT,
                           voice_media_ready()?TR("Voice ready","Voz pronta"):voice_connected()?TR("Waiting for keys","Aguardando chaves"):TR("Voice setup","Preparando voz"), SIDE_W-112);
         ui_text_clip(SIDE_X + 10, vy + 22, FS_TINY, COL_TEXT_MUTED,
-                     voice_status(), SIDE_W - 112);
+                     voice_audio_received()?TR("Audio received","Áudio recebido"):voice_status(), SIDE_W - 112);
         bool mic=voice_audio_mic_available();bool muted=voice_audio_muted();
         ui_rounded_rect(SIDE_X+SIDE_W-100,vy+6,46,32,10,!mic?COL_ELEVATED:muted?COL_RED:COL_GREEN);
         ui_text_clip(SIDE_X+SIDE_W-96,vy+15,FS_TINY,COL_WHITE,!mic?"N/D":muted?TR("Muted","Mudo"):TR("Mic ON","Mic ON"),38);
@@ -4149,12 +4149,13 @@ static void draw_messages(void)
         y += block_h;
         pa = sys ? "" : msgs[i].author;
     }
+    if(mc>0&&store_msg_loading()){ui_text_clip(g_msg_x+10,pane_top+3,FS_TINY,COL_TEXT_MUTED,TR("Refreshing...","Atualizando..."),msg_w-20);}
     if (mc == 0 && c) {
         // Distinguish an empty channel from one we can't read: a 401/403 fetch
         // means no permission (user accounts still see channels they can't view).
         const char *empty = (s_fetch_http == 403 || s_fetch_http == 401)
             ? TR("You don't have access to this channel.","Você não tem acesso a este canal.")
-            : TR("No messages yet.","Nenhuma mensagem.");
+            : s_fetch_http!=200&&s_fetch_http!=0 ? TR("Could not load. Reopen the chat.","Falha ao carregar. Reabra a conversa.") : TR("No messages yet.","Nenhuma mensagem.");
         ui_text(g_msg_x + 16, pane_top + 8, FS_BODY, COL_TEXT_MUTED, empty);
     }
 

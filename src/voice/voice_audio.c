@@ -38,7 +38,8 @@ static unsigned char s_key[32];
 static unsigned      s_ssrc;  // our own ssrc (ignore our loopback)
 static void        (*s_on_speaking)(int);
 static SceUID        s_rx_thread = -1;
-static unsigned s_played;
+static unsigned s_played,s_decoded;
+unsigned voice_audio_received(void){return __atomic_load_n(&s_decoded,__ATOMIC_RELAXED);}
 
 static struct { unsigned ssrc; OpusDecoder *dec; } s_spk[VA_MAX_SPEAKERS];
 
@@ -149,7 +150,7 @@ static int rx_worker(SceSize sz, void *p)
             if (!d) continue;
             int got = opus_decode(d, opus, olen, frame, VA_FRAME_SAMPLES, 0);
             if (got <= 0) continue;
-            decoded++;
+            decoded++;__atomic_store_n(&s_decoded,decoded,__ATOMIC_RELAXED);
             int ns = got * 2; if (ns > VA_FRAME_SAMPLES * 2) ns = VA_FRAME_SAMPLES * 2;
             for (int i = 0; i < ns; i++) {  // sum + clip
                 int v = (int)mix[i] + (int)frame[i];
@@ -285,7 +286,7 @@ int voice_audio_start(int udp_fd, unsigned ssrc, const unsigned char secret_key[
     if (s_aport < 0) {console_logf("[voice] audio out open failed 0x%08x", (unsigned)s_aport);return -1;}
     int vol[2]={SCE_AUDIO_VOLUME_0DB,SCE_AUDIO_VOLUME_0DB};
     int vr=sceAudioOutSetVolume(s_aport,SCE_AUDIO_VOLUME_FLAG_L_CH|SCE_AUDIO_VOLUME_FLAG_R_CH,vol);
-    console_logf("[voice] output volume result=%d",vr);s_played=0;voice_audio_set_muted(1);
+    console_logf("[voice] output volume result=%d",vr);s_played=0;__atomic_store_n(&s_decoded,0,__ATOMIC_RELAXED);voice_audio_set_muted(1);
 
     s_run = 1;
     s_rx_thread = sceKernelCreateThread("cl_voice_rx", rx_worker, 0x40, 0x10000, 0,
