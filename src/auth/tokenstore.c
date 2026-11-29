@@ -21,6 +21,13 @@
 #define ITERATIONS 600000u
 #define HDR 44u
 #define TAG 16u
+#define RING DIR "/vault.keyring"
+#define RING_BAK RING ".bak"
+#define RING_TMP RING ".tmp"
+#define LOCAL_KEY DIR "/session.key"
+#define RING_HDR 36u
+#define RING_SIZE 84u
+static const unsigned char ring_magic[7]={'V','D','K','E','Y',1,0};
 static const unsigned char magic[8]={'V','D','V','A','U','L','T',2};
 static const char *const slots[]={DIR "/vault.a",DIR "/vault.b"};
 typedef struct { uint32_t count; char active[128]; account_t accounts[ACCOUNTS_MAX]; } vault_state;
@@ -63,6 +70,87 @@ static bool derive(const char *password,const unsigned char *s,unsigned char *ke
     if(!password||!password[0]||strlen(password)>255)return false;
     return mbedtls_pkcs5_pbkdf2_hmac_ext(MBEDTLS_MD_SHA256,(const unsigned char*)password,
         strlen(password),s,16,ITERATIONS,32,key)==0;
+}
+/* Automatic storage uses a random local wrapping key, not a hardcoded
+ * password or hardware binding. A copied key plus keyring and vault defeats
+ * this mode. Password mode wraps the same root without the local key. */
+static bool write_exact(const char *p,const unsigned char *b,size_t n){
+    SceUID fd=sceIoOpen(p,SCE_O_WRONLY|SCE_O_CREAT|SCE_O_TRUNC,0600);
+    if(fd<0)return false;
+    size_t pos=0;while(pos<n){int r=sceIoWrite(fd,b+pos,n-pos);if(r<=0)break;pos+=(size_t)r;}
+    bool ok=pos==n&&sceIoSyncByFd(fd,0)>=0;if(sceIoClose(fd)<0)ok=false;
+    return ok;
+}
+static int read_ring(unsigned char b[RING_SIZE]){
+    const char *p=exists(RING)?RING:exists(RING_BAK)?RING_BAK:NULL;
+    if(!p)return 0;
+    if(!read_exact(p,b,RING_SIZE)||memcmp(b,ring_magic,7)||b[7]>1)return -1;
+    return 1;
+}
+int tokenstore_protection(void){
+    unsigned char b[RING_SIZE];int rc=read_ring(b);
+    int mode=rc<0?TOKENSTORE_ERROR:rc==1?(b[7]?TOKENSTORE_PASSWORD:TOKENSTORE_AUTOMATIC):
+        tokenstore_exists()?TOKENSTORE_PASSWORD:TOKENSTORE_AUTOMATIC;
+    wipe(b,sizeof b);return mode;
+}
+static bool get_wrap_key(const unsigned char b[RING_SIZE],const char *password,unsigned char key[32]){
+    if(b[7])return derive(password,b+8,key);
+    if(password&&password[0])return false;
+    return read_exact(LOCAL_KEY,key,32);
+}
+static bool unwrap(const unsigned char b[RING_SIZE],const char *password,unsigned char root[32]){
+    unsigned char key[32];mbedtls_gcm_context ctx;mbedtls_gcm_init(&ctx);
+    bool ok=get_wrap_key(b,password,key)&&mbedtls_gcm_setkey(&ctx,MBEDTLS_CIPHER_ID_AES,key,256)==0&&
+        mbedtls_gcm_auth_decrypt(&ctx,32,b+24,12,b,RING_HDR,b+68,16,b+36,root)==0;
+    mbedtls_gcm_free(&ctx);wipe(key,sizeof key);if(!ok)wipe(root,32);return ok;
+}
+static bool local_key_create(unsigned char key[32]){
+    if(exists(LOCAL_KEY))return read_exact(LOCAL_KEY,key,32);
+    unsigned char check[32];
+    bool ok=sceKernelGetRandomNumber(key,32)>=0&&write_exact(LOCAL_KEY,key,32)&&
+        read_exact(LOCAL_KEY,check,32)&&!memcmp(key,check,32)&&sceIoSync("ux0:",0)>=0;
+    if(!ok)sceIoRemove(LOCAL_KEY);
+    wipe(check,sizeof check);return ok;
+}
+static bool ring_write(const unsigned char root[32],const char *password){
+    unsigned char b[RING_SIZE]={0},key[32],check[RING_SIZE],decoded[32];
+    memcpy(b,ring_magic,7);b[7]=password&&password[0]?1:0;
+    sceIoMkdir("ux0:data",0777);sceIoMkdir(DIR,0777);
+    bool ok=sceKernelGetRandomNumber(b+8,16)>=0&&sceKernelGetRandomNumber(b+24,12)>=0&&
+        (b[7]?derive(password,b+8,key):local_key_create(key));
+    mbedtls_gcm_context ctx;mbedtls_gcm_init(&ctx);
+    if(ok)ok=mbedtls_gcm_setkey(&ctx,MBEDTLS_CIPHER_ID_AES,key,256)==0&&
+        mbedtls_gcm_crypt_and_tag(&ctx,MBEDTLS_GCM_ENCRYPT,32,b+24,12,b,RING_HDR,root,b+36,16,b+68)==0;
+    mbedtls_gcm_free(&ctx);
+    if(ok)ok=write_exact(RING_TMP,b,sizeof b)&&read_exact(RING_TMP,check,sizeof check)&&
+        !memcmp(b,check,sizeof b)&&unwrap(check,password,decoded)&&!memcmp(root,decoded,32);
+    bool moved=false;
+    if(ok&&exists(RING)){
+        if(exists(RING_BAK)&&sceIoRemove(RING_BAK)<0)ok=false;
+        if(ok){moved=sceIoRename(RING,RING_BAK)>=0;ok=moved;}
+    }
+    if(ok&&sceIoRename(RING_TMP,RING)<0){
+        if(moved)sceIoRename(RING_BAK,RING);ok=false;
+    }
+    if(ok){
+        /* Commit point: the new authenticated record is now the primary. */
+        if(sceIoSync("ux0:",0)<0)console_logf("[vault] keyring sync warning");
+        if(exists(RING_BAK)&&sceIoRemove(RING_BAK)<0)console_logf("[vault] old keyring removal failed");
+        if(b[7]&&exists(LOCAL_KEY)&&sceIoRemove(LOCAL_KEY)<0)console_logf("[vault] local key removal failed");
+        sceIoSync("ux0:",0);
+    }else sceIoRemove(RING_TMP);
+    wipe(b,sizeof b);wipe(key,sizeof key);wipe(check,sizeof check);wipe(decoded,sizeof decoded);return ok;
+}
+static bool same_key(const unsigned char a[32],const unsigned char b[32]){
+    unsigned diff=0;for(unsigned i=0;i<32;i++)diff|=a[i]^b[i];return diff==0;
+}
+bool tokenstore_change_protection(const char *current,const char *next){
+    if(!unlocked||(next&&strlen(next)<12))return false;
+    unsigned char b[RING_SIZE],root[32];int rc=read_ring(b);
+    bool ok=rc==1?unwrap(b,current,root)&&same_key(root,master):
+        rc==0&&derive(current,salt,root)&&same_key(root,master);
+    if(ok)ok=ring_write(master,next);
+    wipe(b,sizeof b);wipe(root,sizeof root);return ok;
 }
 /* Per-account and per-purpose keys. The master remains the common trust root. */
 static bool scoped_key(const unsigned char root[32],const char *id,const char *purpose,unsigned char key[32]){
@@ -214,33 +302,42 @@ done:
 }
 bool tokenstore_open(const char *password,bool create){
     tokenstore_lock();
-    if(!password||!password[0])return false;
-    if(tokenstore_exists()){
+    unsigned char ring[RING_SIZE],root[32];int rc=read_ring(ring);
+    bool has_vault=tokenstore_exists(),direct=rc==1;
+    if(rc<0||(direct&&!unwrap(ring,password,root))||
+       (!direct&&has_vault&&(!password||!password[0])))goto fail;
+    if(has_vault){
         unsigned char b[RECORD],key[32];vault_state candidate;bool upgrade=false;
         for(int i=0;i<2;i++){
             size_t len=read_exact(slots[i],b,RECORD)?RECORD:read_exact(slots[i],b,OLD_RECORD)?OLD_RECORD:0;
-            if(len&&!memcmp(b,magic,7)&&
-               derive(password,b+8,key)&&decrypt(b,len,key,&candidate)&&
-               read64(b+36)>generation){
+            bool keyed=false;
+            if(len&&!memcmp(b,magic,7)){if(direct){memcpy(key,root,32);keyed=true;}else keyed=derive(password,b+8,key);}
+            if(keyed&&decrypt(b,len,key,&candidate)&&read64(b+36)>generation){
                 state=candidate;memcpy(master,key,32);memcpy(salt,b+8,16);
                 generation=read64(b+36);active_slot=i;unlocked=true;upgrade=b[7]==1;
             }
             wipe(b,sizeof b);wipe(key,sizeof key);wipe(&candidate,sizeof candidate);
         }
-        if(unlocked&&upgrade&&!persist(&state)){tokenstore_lock();return false;}
-        return unlocked;
+        if(unlocked&&upgrade&&!persist(&state))goto fail;
+        if(!unlocked)goto fail;
+        wipe(ring,sizeof ring);wipe(root,sizeof root);return true;
     }
-    if(!create)return false;
+    if(!create)goto fail;
     vault_state initial={0};
-    bool ok=migrate(&initial)&&sceKernelGetRandomNumber(salt,sizeof salt)>=0&&derive(password,salt,master);
+    bool ok=migrate(&initial)&&sceKernelGetRandomNumber(salt,sizeof salt)>=0;
+    if(ok&&direct)memcpy(master,root,32);
+    else if(ok)ok=sceKernelGetRandomNumber(master,32)>=0&&ring_write(master,password);
     if(ok){unlocked=true;ok=persist(&initial);}
     if(ok){
-        /* Verified encrypted copy exists; flash deletion is not secure erasure. */
         if(exists(LEGACY_SESSION)&&sceIoRemove(LEGACY_SESSION)<0)console_logf("[vault] legacy session removal failed");
         if(exists(LEGACY_ACCOUNTS)&&sceIoRemove(LEGACY_ACCOUNTS)<0)console_logf("[vault] legacy account removal failed");
         sceIoSync("ux0:",0);
-    }else tokenstore_lock();
-    wipe(&initial,sizeof initial);return ok;
+    }
+    wipe(&initial,sizeof initial);
+    if(!ok)goto fail;
+    wipe(ring,sizeof ring);wipe(root,sizeof root);return true;
+fail:
+    tokenstore_lock();wipe(ring,sizeof ring);wipe(root,sizeof root);return false;
 }
 bool tokenstore_save(const char *token){
     if(!unlocked||!token||!token[0]||strlen(token)>=sizeof state.active)return false;
