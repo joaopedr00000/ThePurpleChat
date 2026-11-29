@@ -248,6 +248,12 @@ static int dave_handle_json(ws_client *ws, int op, json_t *d)
     case DAVE_OP_PREPARE_TRANSITION: {
         int pv  = (int)json_integer_value(json_object_get(d, "protocol_version"));
         int tid = (int)json_integer_value(json_object_get(d, "transition_id"));
+        if (!json_is_integer(json_object_get(d, "protocol_version")) ||
+            !json_is_integer(json_object_get(d, "transition_id")) ||
+            pv < 1 || pv > DAVE_PROTOCOL_VERSION || tid < 0 || tid > 65535) {
+            dave_media_pause(); s_status = "Invalid DAVE transition"; return -1;
+        }
+        dave_media_pause();
         console_logf("[dave] prepare_transition v=%d tid=%d", pv, tid);
         if (tid != 0) {
             // announce ready; the epoch/version switches on op22
@@ -257,7 +263,7 @@ static int dave_handle_json(ws_client *ws, int op, json_t *d)
             s_dave_pending_tid = tid;
         } else {
             s_dave_ver = pv;  // tid 0: immediate reinit, no execute step
-            if (pv == 0 && s_dave) dave_reset(s_dave);  // downgrade to passthrough
+            /* Media remains paused until authenticated keys are ready. */
         }
         return 1;
     }
@@ -270,6 +276,12 @@ static int dave_handle_json(ws_client *ws, int op, json_t *d)
     case DAVE_OP_PREPARE_EPOCH: {
         int       pv    = (int)json_integer_value(json_object_get(d, "protocol_version"));
         json_int_t epoch = json_integer_value(json_object_get(d, "epoch"));
+        if (!json_is_integer(json_object_get(d, "protocol_version")) ||
+            !json_is_integer(json_object_get(d, "epoch")) ||
+            pv < 1 || pv > DAVE_PROTOCOL_VERSION || epoch < 1) {
+            dave_media_pause(); s_status = "Invalid DAVE epoch"; return -1;
+        }
+        dave_media_pause();
         console_logf("[dave] prepare_epoch v=%d epoch=%lld", pv, (long long)epoch);
         s_dave_ver = pv;
         if (s_dave && pv >= 1) {
@@ -523,6 +535,7 @@ retry:
                     dave_unlock();
                 }
 #endif
+                if (dave_consumed < 0) { json_decref(root); break; }
                 if (dave_consumed) {
                     // consumed by the DAVE state machine
                 } else if (op == 8) {  // Hello
@@ -545,15 +558,22 @@ retry:
                     s_have_secret=0;
                     if (json_is_array(key)&&json_array_size(key)==32) {
                         size_t kn = json_array_size(key);
-                        for (size_t i = 0; i < kn && i < sizeof(s_secret); i++)
-                            s_secret[i] = (unsigned char)json_integer_value(json_array_get(key, i));
                         s_have_secret = 1;
+                        for (size_t i = 0; i < kn && i < sizeof(s_secret); i++) {
+                            json_t *v = json_array_get(key, i);
+                            json_int_t byte = json_integer_value(v);
+                            if (!json_is_integer(v) || byte < 0 || byte > 255) { s_have_secret = 0; break; }
+                            s_secret[i] = (unsigned char)byte;
+                        }
                     }
                     if (mode) snprintf(s_mode, sizeof(s_mode), "%s", mode);
 #if VOICE_DAVE_ENABLE
                     json_t *dpv = json_object_get(d, "dave_protocol_version");
                     if (dpv) { s_dave_ver = (int)json_integer_value(dpv);
                                console_logf("[voice] negotiated dave_protocol_version=%d", s_dave_ver); }
+                    if (!json_is_integer(dpv) || s_dave_ver < 1 || s_dave_ver > DAVE_PROTOCOL_VERSION || !s_dave || !s_have_secret) {
+                        dave_media_pause(); s_status = "Voice encryption unavailable"; json_decref(root); break;
+                    }
                     // Initial Select Protocol ACK requires a fresh MLS key package.
                     if(s_dave_ver>0&&s_dave){
                         uint8_t kp[8192];size_t kl=0;
