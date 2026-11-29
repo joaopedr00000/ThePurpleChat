@@ -412,18 +412,26 @@ static void pb_collect_fixed64(const uint8_t *dp, size_t dl, char ids[][24], int
 
 // Parse a candidate GuildFolders message: folders(1)[].guild_ids(1), else the
 // flat guild_positions(2). Returns the count of guild ids collected.
+static guild_folder_entry s_proto_folders[MAX_GUILDS];
+static int s_proto_folder_n;
+static void folder_meta(guild_folder_entry *e,const char *gid,const char *fid,const char *name,unsigned color){
+    memset(e,0,sizeof *e);snprintf(e->guild_id,sizeof e->guild_id,"%s",gid);snprintf(e->folder_id,sizeof e->folder_id,"%s",fid);snprintf(e->name,sizeof e->name,"%s",name);e->color=color&0xffffff;
+}
 static int pb_guildfolders(const uint8_t *gf, size_t gfl, char ids[][24], int max)
 {
-    int n = 0;
+    int n = 0;s_proto_folder_n=0;
     size_t pos = 0; int f, wt; const uint8_t *dp; size_t dl; uint64_t v;
     while (pb_next(gf, &pos, gfl, &f, &wt, &dp, &dl, &v)) {
         if (f == 1 && wt == 2) {  // a GuildFolder message
+            int start=n;char fid[32]="",name[96]="";unsigned color=0x5865f2;
             size_t p2 = 0; int f2, wt2; const uint8_t *dp2; size_t dl2; uint64_t v2;
             while (pb_next(dp, &p2, dl, &f2, &wt2, &dp2, &dl2, &v2)) {
                 if (f2 == 1 && wt2 == 2) pb_collect_fixed64(dp2, dl2, ids, &n, max);
                 else if (f2 == 1 && wt2 == 1 && n < max && pb_is_snowflake(v2))
                     snprintf(ids[n++], 24, "%llu", (unsigned long long)v2);
+                else if(f2>=2&&f2<=4&&wt2==2){size_t w=0;int wf,ww;const uint8_t *wd;size_t wl;uint64_t wv;while(pb_next(dp2,&w,dl2,&wf,&ww,&wd,&wl,&wv)){if(wf!=1)continue;if(f2==2&&ww==0&&wv)snprintf(fid,sizeof fid,"%llu",(unsigned long long)wv);if(f2==3&&ww==2){size_t k=wl<sizeof name-1?wl:sizeof name-1;memcpy(name,wd,k);name[k]=0;}if(f2==4&&ww==0)color=(unsigned)wv;}}
             }
+            for(int j=start;j<n&&s_proto_folder_n<MAX_GUILDS;j++)folder_meta(&s_proto_folders[s_proto_folder_n++],ids[j],fid,name,color);
         }
     }
     if (n == 0) {  // fallback: flat guild_positions(2)
@@ -443,6 +451,7 @@ static int parse_guild_order_proto(const char *b64, char ids[][24], int max)
     if (rawlen <= 0) { console_dbgf("[order] proto decode -> %d", rawlen); return 0; }
 
     static char cand[MAX_GUILDS][24];
+    static guild_folder_entry best[MAX_GUILDS];int best_fn=0;
     int best_n = 0, best_matches = 0, best_field = -1;
     size_t pos = 0; int f, wt; const uint8_t *dp; size_t dl; uint64_t v;
     while (pb_next(raw, &pos, (size_t)rawlen, &f, &wt, &dp, &dl, &v)) {
@@ -451,13 +460,14 @@ static int parse_guild_order_proto(const char *b64, char ids[][24], int max)
         if (cn == 0) continue;
         int matches = 0;
         for (int i = 0; i < cn; i++) if (store_find_guild(cand[i])) matches++;
-        if (matches > best_matches) {
-            best_matches = matches; best_field = f;
+        if (matches > best_matches || (matches==best_matches&&matches>0&&f==14)) {
+            best_matches = matches; best_field = f;best_fn=s_proto_folder_n;memcpy(best,s_proto_folders,best_fn*sizeof *best);
             best_n = cn < max ? cn : max;
             for (int i = 0; i < best_n; i++) snprintf(ids[i], 24, "%s", cand[i]);
         }
     }
     console_dbgf("[order] proto field=%d ids=%d matched=%d", best_field, best_n, best_matches);
+    if(best_matches>0)store_set_guild_folders(best,best_fn);
     return best_matches > 0 ? best_n : 0;
 }
 
@@ -860,18 +870,22 @@ static void parse_ready_js(int d)
         int proto = jt_get(d, "user_settings_proto");
         static char order[MAX_GUILDS][24];
         int on = 0;
+        static guild_folder_entry entries[MAX_GUILDS];int en=0;
         if (jt_is_arr(folders)) {
             int nf = jt_len(folders);
             for (int i = 0; i < nf && on < MAX_GUILDS; i++) {
-                int gids = jt_get(jt_at(folders, i), "guild_ids");
+                int fo=jt_at(folders,i),gids=jt_get(fo,"guild_ids");char fid[32]="",name[96]="";int fi=jt_get(fo,"id"),fc=jt_get(fo,"color");unsigned color=0x5865f2;
+                if(jt_is_str(fi))jt_str(fi,fid,sizeof fid);else if(jt_is_prim(fi)&&jt_int(fi)>0)snprintf(fid,sizeof fid,"%lld",jt_int(fi));
+                jt_gets(fo,"name",name,sizeof name);if(jt_is_prim(fc)&&jt_int(fc)>=0)color=(unsigned)jt_int(fc);
                 int ng2 = jt_len(gids);
                 for (int j = 0; j < ng2 && on < MAX_GUILDS; j++) {
-                    int v = jt_at(gids, j);
-                    if (jt_is_str(v)) jt_str(v, order[on++], 24);
-                    else if (jt_is_prim(v)) snprintf(order[on++], 24, "%lld", jt_int(v));
+                    int v=jt_at(gids,j),before=on;
+                    if(jt_is_str(v))jt_str(v,order[on++],24);else if(jt_is_prim(v)&&jt_int(v)>0)snprintf(order[on++],24,"%lld",jt_int(v));
+                    if(on>before)folder_meta(&entries[en++],order[before],fid,name,color);
                 }
             }
         }
+        if(jt_is_arr(folders))store_set_guild_folders(entries,en);
         if (on == 0 && jt_is_arr(positions)) {
             int np = jt_len(positions);
             for (int i = 0; i < np && on < MAX_GUILDS; i++) {
@@ -1139,21 +1153,23 @@ static void parse_ready(json_t *d)
 
         static char order[MAX_GUILDS][24];
         int on = 0;
+        static guild_folder_entry entries[MAX_GUILDS];int en=0;
         if (json_is_array(folders)) {
             size_t nf = json_array_size(folders);
             for (size_t i = 0; i < nf && on < MAX_GUILDS; i++) {
-                json_t *gids = json_object_get(json_array_get(folders, i), "guild_ids");
+                json_t *fo=json_array_get(folders,i),*gids=json_object_get(fo,"guild_ids"),*fi=json_object_get(fo,"id"),*fc=json_object_get(fo,"color");
+                char fid[32]="";const char *name=json_string_value(json_object_get(fo,"name"));unsigned color=json_is_integer(fc)?(unsigned)json_integer_value(fc):0x5865f2;
+                if(json_is_string(fi))snprintf(fid,sizeof fid,"%s",json_string_value(fi));else if(json_is_integer(fi)&&json_integer_value(fi)>0)snprintf(fid,sizeof fid,"%lld",(long long)json_integer_value(fi));
                 if (!json_is_array(gids)) continue;
                 size_t ng = json_array_size(gids);
                 for (size_t j = 0; j < ng && on < MAX_GUILDS; j++) {
-                    json_t *v = json_array_get(gids, j);
-                    if (json_is_string(v))
-                        snprintf(order[on++], 24, "%s", json_string_value(v));
-                    else if (json_is_integer(v))
-                        snprintf(order[on++], 24, "%lld", (long long)json_integer_value(v));
+                    json_t *v=json_array_get(gids,j);int before=on;
+                    if(json_is_string(v))snprintf(order[on++],24,"%s",json_string_value(v));else if(json_is_integer(v))snprintf(order[on++],24,"%lld",(long long)json_integer_value(v));
+                    if(on>before)folder_meta(&entries[en++],order[before],fid,name?name:"",color);
                 }
             }
         }
+        if(json_is_array(folders))store_set_guild_folders(entries,en);
         if (on == 0 && json_is_array(positions)) {
             size_t np = json_array_size(positions);
             for (size_t i = 0; i < np && on < MAX_GUILDS; i++) {

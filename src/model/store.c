@@ -64,6 +64,7 @@ typedef struct {
     // Empty until fetched; the rail then uses load order.
     char       guild_order[MAX_GUILDS][24];
     int        guild_order_n;
+    guild_folder_entry guild_folders[MAX_GUILDS];int guild_folders_n;
 } store_t;
 
 static store_t *S;
@@ -87,6 +88,7 @@ guild *store_guilds(int *count_out)
 void store_clear_guilds(void)
 {
     S->guild_count = 0;
+    S->guild_order_n=S->guild_folders_n=0;
     S->users_count=S->users_next=0;
     S->ready = false;
 }
@@ -140,6 +142,13 @@ void store_set_guild_order(const char (*ids)[24], int n)
     for (int i = 0; i < n; i++) snprintf(S->guild_order[i], 24, "%s", ids[i]);
     S->guild_order_n = n;
     store_unlock();
+}
+void store_set_guild_folders(const guild_folder_entry *entries,int n){
+    if(n<0)n=0;if(n>MAX_GUILDS)n=MAX_GUILDS;
+    store_lock();memcpy(S->guild_folders,entries,n*sizeof *entries);S->guild_folders_n=n;store_unlock();
+}
+const guild_folder_entry *store_guild_folder(const char *id){
+    if(!id)return NULL;for(int i=0;i<S->guild_folders_n;i++)if(!strcmp(S->guild_folders[i].guild_id,id))return &S->guild_folders[i];return NULL;
 }
 int store_guild_order_count(void) { return S->guild_order_n; }
 const char *store_guild_order_id(int i)

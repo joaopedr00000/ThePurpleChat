@@ -77,59 +77,75 @@ static bool s_restored;  // one-shot: restored the last-open view after READY
 static int  s_side_scroll = 0;
 static int  s_side_max = 0;
 
-// collapsed category ids
-static char s_collapsed[32][24];
-static int  s_ncollapsed;
-static unsigned s_cat_foldgen;  // bumps on any fold change -> invalidates the row cache
-static bool cat_collapsed(const char *id)
-{
-    for (int i = 0; i < s_ncollapsed; i++) if (strcmp(s_collapsed[i], id) == 0) return true;
-    return false;
-}
-static void toggle_cat(const char *id)
-{
-    if (!id || !id[0]) return;
+// Per-account local folder overrides and fold state. No server-side writes.
+#define FOLD_CAP 512
+typedef struct {unsigned magic;int nc,nf,no;char cats[FOLD_CAP][24],opened[MAX_GUILDS][32];guild_folder_entry overrides[MAX_GUILDS];} folder_prefs;
+static folder_prefs fp;
+static char fp_uid[24];
+static unsigned s_cat_foldgen;
+static void folder_path(char *p,size_t n){snprintf(p,n,"ux0:data/cordless/folders-%s.bin",fp_uid);}
+static void folder_load(void){
+    char uid[24];snprintf(uid,sizeof uid,"%s",store_me_id());
+    if(!uid[0]||strspn(uid,"0123456789")!=strlen(uid)||!strcmp(uid,fp_uid))return;
+    snprintf(fp_uid,sizeof fp_uid,"%s",uid);memset(&fp,0,sizeof fp);
+    char path[128];folder_path(path,sizeof path);SceUID fd=sceIoOpen(path,SCE_O_RDONLY,0);
+    if(fd>=0){int n=sceIoRead(fd,&fp,sizeof fp);sceIoClose(fd);if(n!=sizeof fp||fp.magic!=0x464f4c31||fp.nc<0||fp.nc>FOLD_CAP||fp.nf<0||fp.nf>MAX_GUILDS||fp.no<0||fp.no>MAX_GUILDS)memset(&fp,0,sizeof fp);}
+    for(int i=0;i<fp.nc;i++)fp.cats[i][23]=0;
+    for(int i=0;i<fp.nf;i++)fp.opened[i][31]=0;
+    for(int i=0;i<fp.no;i++){fp.overrides[i].guild_id[23]=0;fp.overrides[i].folder_id[31]=0;fp.overrides[i].name[95]=0;}
     s_cat_foldgen++;
-    for (int i = 0; i < s_ncollapsed; i++)
-        if (strcmp(s_collapsed[i], id) == 0) {
-            memmove(s_collapsed[i], s_collapsed[i + 1], 24 * (s_ncollapsed - i - 1));
-            s_ncollapsed--; return;
-        }
-    if (s_ncollapsed < 32) snprintf(s_collapsed[s_ncollapsed++], 24, "%s", id);
 }
-static int  s_rail_scroll = 0;
-
-#define RAIL_G0   106 // first guild below the home button
+static void folder_save(void){
+    if(!fp_uid[0])return;fp.magic=0x464f4c31;
+    char path[128];folder_path(path,sizeof path);
+    SceUID fd=sceIoOpen(path,SCE_O_WRONLY|SCE_O_CREAT|SCE_O_TRUNC,0600);
+    if(fd>=0){sceIoWrite(fd,&fp,sizeof fp);sceIoClose(fd);}
+}
+static bool cat_collapsed(const char *id){for(int i=0;i<fp.nc;i++)if(!strcmp(fp.cats[i],id))return true;return false;}
+static void toggle_cat(const char *id){
+    if(!id||!*id)return;folder_load();s_cat_foldgen++;
+    for(int i=0;i<fp.nc;i++)if(!strcmp(fp.cats[i],id)){memmove(fp.cats[i],fp.cats[i+1],(fp.nc-i-1)*sizeof fp.cats[0]);fp.nc--;folder_save();return;}
+    if(fp.nc<FOLD_CAP){snprintf(fp.cats[fp.nc++],24,"%s",id);folder_save();}
+}
+static bool folder_open(const char *id){for(int i=0;i<fp.nf;i++)if(!strcmp(fp.opened[i],id))return true;return false;}
+static void folder_toggle(const char *id){for(int i=0;i<fp.nf;i++)if(!strcmp(fp.opened[i],id)){memmove(fp.opened[i],fp.opened[i+1],(fp.nf-i-1)*sizeof fp.opened[0]);fp.nf--;folder_save();return;}if(fp.nf<MAX_GUILDS){snprintf(fp.opened[fp.nf++],32,"%s",id);folder_save();}}
+static const guild_folder_entry *effective_folder(const char *gid){
+    for(int i=0;i<fp.no;i++)if(!strcmp(fp.overrides[i].guild_id,gid))return &fp.overrides[i];
+    return store_guild_folder(gid);
+}
+static void folder_override(const char *gid,const char *fid,const char *name,unsigned color){
+    int i=0;for(;i<fp.no;i++)if(!strcmp(fp.overrides[i].guild_id,gid))break;
+    if(i==fp.no){if(fp.no>=MAX_GUILDS)return;fp.no++;}
+    guild_folder_entry *e=&fp.overrides[i];memset(e,0,sizeof *e);
+    snprintf(e->guild_id,24,"%s",gid);snprintf(e->folder_id,32,"%s",fid);snprintf(e->name,96,"%s",name);e->color=color;
+}
+static int s_rail_scroll;
+#define RAIL_G0 106
 #define RAIL_PITCH 61
-static int rail_max_scroll(int gcount)
-{
-    int content = (gcount + 1) * RAIL_PITCH;  // +1 for the "add server" button
-    int avail = SCREEN_H - RAIL_G0 - 112;  // reserve the bottom user-area strip
-    return content > avail ? content - avail : 0;
-}
-
-// rail display order: guild indices in the user's saved sidebar order,
-// unlisted guilds appended in load order
-static int s_rail_order[MAX_GUILDS];
-static int s_rail_order_n;
-static void rail_compute_order(guild *gs, int gcount)
-{
-    if (gcount > MAX_GUILDS) gcount = MAX_GUILDS;
-    bool used[MAX_GUILDS];
-    for (int i = 0; i < gcount; i++) used[i] = false;
-    int n = 0, on = store_guild_order_count();
-    for (int k = 0; k < on && n < gcount; k++) {
-        const char *id = store_guild_order_id(k);
-        if (!id || !id[0]) continue;
-        for (int i = 0; i < gcount; i++)
-            if (!used[i] && strcmp(gs[i].id, id) == 0) {
-                s_rail_order[n++] = i; used[i] = true; break;
-            }
+typedef struct {int gi,folder;} rail_item;
+typedef struct {char id[32],name[96];unsigned color;int n,gi[MAX_GUILDS];} rail_folder;
+static rail_item rail_items[2*MAX_GUILDS];static int rail_n;
+static rail_folder rail_folders[MAX_GUILDS];static int rail_fn;
+static int s_rail_order[MAX_GUILDS],s_rail_order_n;
+static int rail_max_scroll(int gcount){(void)gcount;int content=(rail_n+1)*RAIL_PITCH;int avail=SCREEN_H-RAIL_G0-112;return content>avail?content-avail:0;}
+static void rail_compute_order(guild *gs,int gcount){
+    folder_load();if(gcount>MAX_GUILDS)gcount=MAX_GUILDS;
+    bool used[MAX_GUILDS]={0};int n=0;
+    store_lock();
+    for(int k=0;k<store_guild_order_count()&&n<gcount;k++){const char *id=store_guild_order_id(k);if(!id)continue;for(int i=0;i<gcount;i++)if(!used[i]&&!strcmp(gs[i].id,id)){s_rail_order[n++]=i;used[i]=true;break;}}
+    for(int i=0;i<gcount;i++)if(!used[i])s_rail_order[n++]=i;
+    s_rail_order_n=n;rail_n=rail_fn=0;
+    int membership[MAX_GUILDS];
+    for(int k=0;k<n;k++){int gi=s_rail_order[k];const guild_folder_entry *e=effective_folder(gs[gi].id);membership[k]=-1;if(!e||!e->folder_id[0])continue;
+        int f=0;for(;f<rail_fn;f++)if(!strcmp(rail_folders[f].id,e->folder_id))break;
+        if(f==rail_fn){rail_folder *rf=&rail_folders[rail_fn++];memset(rf,0,sizeof *rf);snprintf(rf->id,32,"%s",e->folder_id);snprintf(rf->name,96,"%s",e->name);rf->color=e->color;}
+        rail_folders[f].gi[rail_folders[f].n++]=gi;membership[k]=f;
     }
-    for (int i = 0; i < gcount && n < gcount; i++)
-        if (!used[i]) s_rail_order[n++] = i;
-    s_rail_order_n = n;
+    store_unlock();
+    bool emitted[MAX_GUILDS]={0};
+    for(int k=0;k<n;k++){int f=membership[k];if(f<0){rail_items[rail_n++]=(rail_item){s_rail_order[k],-1};continue;}if(emitted[f])continue;emitted[f]=true;rail_items[rail_n++]=(rail_item){-1,f};if(folder_open(rail_folders[f].id))for(int j=0;j<rail_folders[f].n;j++)rail_items[rail_n++]=(rail_item){rail_folders[f].gi[j],f};}
 }
+static void folder_edit_local(int mode);
 static int s_addsrv_y0 = -1, s_addsrv_y1 = -1;
 static bool s_discover_open;
 static int s_discover_scroll,s_discover_n,s_discover_sel,s_discover_http;
@@ -503,7 +519,7 @@ static void add_channel_with_threads(const guild *g, const channel *ch)
     if (ch->type == CH_FORUM) return;
     for (int i = 0; i < g->channel_count; i++) {
         const channel *c = &g->channels[i];
-        if (ch_is_thread(c->type) && c->parent_id[0] &&
+        if (!c->hidden && ch_is_thread(c->type) && c->parent_id[0] &&
             strcmp(c->parent_id, ch->id) == 0 && s_row_count < MAX_CHANNELS + 64) {
             s_selectable[s_sel_count++] = s_row_count;
             s_rows[s_row_count++] = (row_t){ false, c };
@@ -524,6 +540,7 @@ static void build_rows(const guild *g, bool home)
     static int      c_guild = -0x7fff;
     static bool     c_home;
     static unsigned c_rev = 0xFFFFFFFFu, c_fold = 0xFFFFFFFFu;
+    folder_load();
     unsigned rev = store_msg_rev();
     if (s_guild == c_guild && home == c_home && rev == c_rev && s_cat_foldgen == c_fold)
         return;
@@ -564,7 +581,7 @@ static void build_rows(const guild *g, bool home)
         const channel *cat = &g->channels[cats[c]];
         int ch[MAX_CHANNELS], chn;
         collect_sorted(g, cat->id, 0, ch, &chn);
-        if (chn == 0) continue;
+        if (chn == 0 || s_row_count>=MAX_CHANNELS+64) continue;
         s_rows[s_row_count++] = (row_t){ true, cat };
         if (cat_collapsed(cat->id)) continue;
         for (int i = 0; i < chn; i++)
@@ -851,6 +868,7 @@ void browser_init(const char *token, const char *cacert_path)
     snprintf(s_token,sizeof s_token,"%s",token);snprintf(s_cacert,sizeof s_cacert,"%s",cacert_path);store_unlock();
     s_compose_active=false;s_compose_reply[0]=0;
     s_friend_edit=0;s_friends_open=false;s_friends_n=0;s_friend_query[0]=s_friend_add_name[0]=0;
+    fp_uid[0]=0;memset(&fp,0,sizeof fp);s_cat_foldgen++;rail_n=rail_fn=0;
     s_restored = false;  // re-run the last-view restore for this login
 }
 
@@ -1190,12 +1208,23 @@ static void profile_toggle_block(void)
 
 // add-a-server modal (Create My Own / Join a Server)
 static int  s_addserver_open;
-static int  s_as_create_r[4], s_as_join_r[4];  // modal button hit rects
+static int  s_as_create_r[4], s_as_join_r[4],s_as_folder_r[3][4];  // modal button hit rects
 static char s_join_code[64], s_new_guild_name[96];
 
 // transient bottom-of-pane toast (e.g. join errors); set from any thread
 static char    s_toast[160];
 static int64_t s_toast_until;
+static void folder_edit_local(int mode){
+    folder_load();char gid[24]="",fid[32]="",name[96]="";unsigned color=0x5865f2;
+    store_lock();int n=0;guild *gs=store_guilds(&n);if(s_guild>=0&&s_guild<n){snprintf(gid,24,"%s",gs[s_guild].id);const guild_folder_entry *e=effective_folder(gid);if(e){snprintf(fid,32,"%s",e->folder_id);snprintf(name,96,"%s",e->name);color=e->color;}}store_unlock();
+    if(!gid[0]){set_toast(TR("Select a server first","Selecione um servidor primeiro"));return;}
+    if(mode==2){folder_override(gid,"","",color);folder_save();return;}
+    if(mode==1&&!fid[0]){set_toast(TR("Server has no folder","Servidor sem pasta"));return;}
+    char next[96];if(!ime_get_text(mode==1?TR("Rename folder (local)","Renomear pasta (local)"):TR("Folder name (create or move)","Nome da pasta (criar ou mover)"),mode==1?name:"",next,sizeof next)||!next[0])return;
+    if(mode==1){store_lock();for(int i=0;i<n;i++){const guild_folder_entry *e=effective_folder(gs[i].id);if(e&&!strcmp(e->folder_id,fid))folder_override(gs[i].id,fid,next,color);}store_unlock();}
+    else{fid[0]=0;store_lock();for(int i=0;i<n;i++){const guild_folder_entry *e=effective_folder(gs[i].id);if(e&&e->folder_id[0]&&!strcasecmp(e->name,next)){snprintf(fid,32,"%s",e->folder_id);color=e->color;break;}}store_unlock();if(!fid[0]){unsigned h=2166136261u;for(const unsigned char *p=(const unsigned char*)next;*p;p++)h=(h^*p)*16777619u;snprintf(fid,32,"local-%08x",h);}folder_override(gid,fid,next,color);if(!folder_open(fid))folder_toggle(fid);}
+    folder_save();
+}
 static void set_toast(const char *msg)
 {
     snprintf(s_toast, sizeof(s_toast), "%s", msg ? msg : "");
@@ -2112,6 +2141,7 @@ void browser_input(unsigned pressed, unsigned held, int ly)
     int completed=__atomic_exchange_n(&s_act_done,0,__ATOMIC_ACQ_REL);
     if(completed){int rc=__atomic_load_n(&s_act_result,__ATOMIC_RELAXED);char msg[96];snprintf(msg,sizeof msg,"%s: %s (HTTP %d)",completed==1?TR("Reaction","Reação"):TR("Forward","Encaminhar"),rc>=200&&rc<300?"OK":TR("failed","falhou"),rc);set_toast(msg);}
     // compose is modal: ignore app buttons while the inline keyboard is up
+    if(s_addserver_open){if(pressed&SCE_CTRL_CIRCLE)s_addserver_open=0;return;}
     if (s_compose_active) {
         if (pressed & SCE_CTRL_START) inlinekbd_request_finish(0);
         return;
@@ -2242,9 +2272,10 @@ void browser_input(unsigned pressed, unsigned held, int ly)
     // Left/right cycle the server rail (home is -1); SELECT opens friends,
     // START opens settings, Square opens the last visible message's actions.
     if(pressed&(SCE_CTRL_LEFT|SCE_CTRL_RIGHT)){
-        int next=s_guild+((pressed&SCE_CTRL_RIGHT)?1:-1);
-        if(next>=gcount)next=-1;
-        if(next < -1)next=gcount-1;
+        rail_compute_order(gs,gcount);int at=-1;for(int i=0;i<s_rail_order_n;i++)if(s_rail_order[i]==s_guild)at=i;
+        at+=(pressed&SCE_CTRL_RIGHT)?1:-1;if(at>=s_rail_order_n)at=-1;if(at< -1)at=s_rail_order_n-1;
+        int next=at<0?-1:s_rail_order[at];
+        if(next>=0){store_lock();const guild_folder_entry *e=effective_folder(gs[next].id);char fid[32]="";if(e)snprintf(fid,32,"%s",e->folder_id);store_unlock();if(fid[0]&&!folder_open(fid))folder_toggle(fid);}
         if(next!=s_guild){s_guild=next;s_chan_sel=0;s_side_scroll=0;s_pending_open=true;s_channels_collapsed=false;return;}
     }
     if(pressed&SCE_CTRL_SELECT){open_friends();return;}
@@ -2478,6 +2509,9 @@ void browser_touch(int x, int y, int dy, bool tap)
             #define IN_R4(r) ((r)[2] && x>=(r)[0] && x<(r)[0]+(r)[2] && y>=(r)[1] && y<(r)[1]+(r)[3])
             if (IN_R4(s_as_create_r))    { s_addserver_open = 0; add_server_create(); }
             else if (IN_R4(s_as_join_r)) { s_addserver_open = 0; add_server_join(); }
+            else if(IN_R4(s_as_folder_r[0])){s_addserver_open=0;folder_edit_local(0);}
+            else if(IN_R4(s_as_folder_r[1])){s_addserver_open=0;folder_edit_local(1);}
+            else if(IN_R4(s_as_folder_r[2])){s_addserver_open=0;folder_edit_local(2);}
             else                           s_addserver_open = 0;
             #undef IN_R4
         }
@@ -2743,11 +2777,10 @@ void browser_touch(int x, int y, int dy, bool tap)
             } else if (s_addsrv_y0 >= 0 && y >= s_addsrv_y0 && y < s_addsrv_y1) {
                 s_addserver_open = 1;  // "+" -> Add-a-Server modal
             } else if (y >= 74) {
-                int gc = 0; store_lock(); store_guilds(&gc); store_unlock();
-                for (int slot = 0; slot < gc; slot++) {
+                for (int slot = 0; slot < rail_n; slot++) {
                     int cy = RAIL_G0 + slot * RAIL_PITCH - s_rail_scroll;
-                    if (y > cy - 28 && y < cy + 28) {
-                        int gi = (slot < s_rail_order_n) ? s_rail_order[slot] : slot;
+                    if (cy>=76&&cy<=SCREEN_H-112&&y > cy - 28 && y < cy + 28) {
+                        int gi=rail_items[slot].gi;if(gi<0){int f=rail_items[slot].folder;folder_toggle(rail_folders[f].id);set_toast(rail_folders[f].name[0]?rail_folders[f].name:TR("Server folder","Pasta de servidores"));return;}
                         if (s_guild != gi) { s_guild = gi; s_chan_sel = 0;
                                              s_side_scroll = 0; s_pending_open = true; }
                         break;
@@ -2855,13 +2888,25 @@ static void draw_rail(guild *gs, int gcount)
     nav_symbol(RAIL_W/2,hy,0,COL_WHITE,home_sel?COL_BLURPLE:COL_ELEVATED);
     ui_rect(14, hy + 32, RAIL_W - 28, 2, COL_CHAT);  // divider
 
+    rail_compute_order(gs,gcount);
     if (s_rail_scroll > rail_max_scroll(gcount)) s_rail_scroll = rail_max_scroll(gcount);
     if (s_rail_scroll < 0) s_rail_scroll = 0;
-    rail_compute_order(gs, gcount);
-    for (int slot = 0; slot < s_rail_order_n; slot++) {
-        int gi = s_rail_order[slot];
+    for (int slot = 0; slot < rail_n; slot++) {
+        int gi = rail_items[slot].gi;
         int cy = RAIL_G0 + slot * RAIL_PITCH - s_rail_scroll;
         if (cy < hy + 36 || cy > SCREEN_H - 112) continue;  // off-rail: skip
+        int fi=rail_items[slot].folder;
+        if(gi<0){
+            rail_folder *f=&rail_folders[fi];unsigned rgb=f->color;unsigned bg=RGBA8((rgb>>16)&255,(rgb>>8)&255,rgb&255,255);
+            ui_rounded_rect(RAIL_W/2-26,cy-26,52,52,12,COL_ELEVATED);
+            bool open=folder_open(f->id),unread=false;int mentions=0;
+            for(int j=0;j<f->n;j++){int g=f->gi[j];for(int k=0;k<gs[g].channel_count;k++){if(gs[g].channels[k].hidden)continue;unread|=gs[g].channels[k].unread;mentions+=gs[g].channels[k].mentions;}}
+            if(open){ui_rounded_rect(13,cy-13,38,29,5,bg);ui_rounded_rect(13,cy-18,18,8,3,bg);}
+            else for(int j=0;j<f->n&&j<4;j++){int g=f->gi[j],x=RAIL_W/2-12+(j%2)*24,y=cy-12+(j/2)*24;char url[256]="";if(gs[g].icon[0])snprintf(url,sizeof url,"https://cdn.discordapp.com/icons/%s/%s.png?size=64",gs[g].id,gs[g].icon);draw_avatar(x,y,10,url,gs[g].name,bg);}
+            if(unread)ui_rounded_rect(0,cy-5,4,10,2,COL_WHITE);
+            if(mentions>0){char mb[8];snprintf(mb,sizeof mb,"%d",mentions>99?99:mentions);int bw=ui_text_bold_w(FS_TINY,mb)+8;ui_rounded_rect(RAIL_W-bw-3,cy+10,bw,21,7,COL_RED);ui_text_bold(RAIL_W-bw+1,cy+10,FS_TINY,COL_WHITE,mb);}continue;
+        }
+        if(fi>=0)ui_rounded_rect(4,cy-28,RAIL_W-8,56,10,COL_SIDEBAR);
         unsigned bg = (gi == s_guild) ? COL_BLURPLE : COL_ELEVATED;
 
         // Roll up unread / mention state from this guild's channels.
@@ -2895,7 +2940,7 @@ static void draw_rail(guild *gs, int gcount)
 
     // "Add a server" (+) button after the last guild.
     {
-        int cy = RAIL_G0 + gcount * RAIL_PITCH - s_rail_scroll;
+        int cy = RAIL_G0 + rail_n * RAIL_PITCH - s_rail_scroll;
         if (cy >= hy + 36 && cy <= SCREEN_H - 112) {
             ui_rounded_rect(RAIL_W / 2 - 26, cy - 26, 52, 52, 22, COL_ELEVATED);
             // plus drawn as two centered bars (font metrics don't center cleanly)
@@ -2956,9 +3001,11 @@ static void draw_sidebar(guild *g, bool home)
             up[k] = '\0';
             // collapse chevron
             bool fold = cat_collapsed(row->ch->id);
-            ui_text(SIDE_X + 6, y + 3, FS_TINY, COL_TEXT_MUTED,
-                    fold ? "\xE2\x80\xBA" : "\xCB\x85");
-            ui_text_bold(SIDE_X + 16, y + 4, FS_TINY, COL_TEXT_MUTED, up);
+            int mentions=0;bool unread=false;
+            if(g)for(int j=0;j<g->channel_count;j++){channel *ch=&g->channels[j];if(!ch->hidden&&!strcmp(ch->parent_id,row->ch->id)){mentions+=ch->mentions;unread|=ch->unread;}}
+            if(fold)pi_draw(PI_CARET_RIGHT,SIDE_X+16,y+rowh/2,17,COL_TEXT_MUTED);else pi_draw(PI_ARROW_DOWN,SIDE_X+16,y+rowh/2,17,COL_TEXT_MUTED);
+            ui_text_bold_clip(SIDE_X+32,y+7,FS_TINY,unread&&fold?COL_TEXT_BRIGHT:COL_TEXT_MUTED,up,SIDE_W-76);
+            if(fold&&mentions>0){char mb[8];snprintf(mb,sizeof mb,"%d",mentions>99?99:mentions);int bw=ui_text_bold_w(FS_TINY,mb)+10;ui_rounded_rect(SIDE_X+SIDE_W-bw-8,y+6,bw,22,7,COL_RED);ui_text_bold(SIDE_X+SIDE_W-bw-3,y+6,FS_TINY,COL_WHITE,mb);}
         } else {
             bool sel = (s_chan_sel < s_sel_count && s_selectable[s_chan_sel] == r);
             bool unread = row->ch->unread;
@@ -4962,18 +5009,21 @@ static void draw_addserver(void)
 {
     if (!s_addserver_open) return;
     ui_rect(0, 0, SCREEN_W, SCREEN_H, RGBA8(0, 0, 0, 0xB0));
-    int cw = 320, ch = 176, cx = (SCREEN_W - cw) / 2, cy = (SCREEN_H - ch) / 2;
+    int cw=580,ch=364,cx=(SCREEN_W-cw)/2,cy=(SCREEN_H-ch)/2;
     ui_rounded_rect(cx, cy, cw, ch, 12, COL_SIDEBAR);
     ui_text_bold(cx + 16, cy + 12, FS_BODY, COL_TEXT_BRIGHT, TR("Add a Server","Adicionar servidor"));
     ui_text(cx + 16, cy + 34, FS_TINY, COL_TEXT_MUTED, TR("Create your own or join with an invite.","Crie um servidor ou entre por convite."));
-    struct { const char *l; int *r; unsigned col; } opt[2] = {
+    struct { const char *l; int *r; unsigned col; } opt[5] = {
         { "\xE2\x9C\xA6  Create My Own", s_as_create_r, COL_BLURPLE },
-        { TR("\xF0\x9F\x94\x97  Join a Server","Entrar em servidor"), s_as_join_r, COL_ELEVATED },
+        { TR("Join a Server","Entrar em servidor"), s_as_join_r, COL_ELEVATED },
+        { TR("Create / move server to folder","Criar pasta / mover servidor"),s_as_folder_r[0],COL_ELEVATED },
+        { TR("Rename current folder","Renomear pasta atual"),s_as_folder_r[1],COL_ELEVATED },
+        { TR("Remove server from folder","Retirar servidor da pasta"),s_as_folder_r[2],COL_ELEVATED },
     };
-    for (int i = 0; i < 2; i++) {
+    for (int i = 0; i < 5; i++) {
         int bx = cx + 16, by = cy + 56 + i * 52, bw = cw - 32, bh = 44;
         ui_rounded_rect(bx, by, bw, bh, 8, opt[i].col);
-        ui_text_bold(bx + 14, by + 13, FS_BODY, COL_TEXT_BRIGHT, opt[i].l);
+        ui_text_bold_clip(bx+14,by+10,FS_BODY,COL_TEXT_BRIGHT,opt[i].l,bw-28);
         opt[i].r[0]=bx; opt[i].r[1]=by; opt[i].r[2]=bw; opt[i].r[3]=bh;
     }
 }

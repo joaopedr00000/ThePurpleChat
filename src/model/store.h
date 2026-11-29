@@ -141,6 +141,10 @@ void   store_set_ready(bool r);
 
 // Saved sidebar order (guild ids in display order) from the user's settings.
 // Empty until fetched; unlisted guilds fall back to load order.
+typedef struct {char guild_id[24],folder_id[32],name[96];unsigned color;} guild_folder_entry;
+// One entry per guild, in account order. Empty folder_id = ungrouped.
+void store_set_guild_folders(const guild_folder_entry *entries,int n);
+const guild_folder_entry *store_guild_folder(const char *guild_id); // caller holds lock
 void        store_set_guild_order(const char (*ids)[24], int n);
 int         store_guild_order_count(void);
 const char *store_guild_order_id(int i);  // NULL if out of range
