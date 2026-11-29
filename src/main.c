@@ -463,20 +463,20 @@ static void draw_qr(void)
                 g_msg[0] ? g_msg : TR("Preparing QR code...","Preparando QR Code..."), 430);
     }
 
-    ui_text_bold(470,45,FS_TITLE,COL_TEXT_BRIGHT,TR("Log in to Discord","Entrar no Discord"));
-    ui_text(470,70,FS_SMALL,COL_TEXT_MUTED,TR("Unofficial client for PS Vita","Cliente não oficial para PS Vita"));
+    ui_text_bold_clip(470,24,FS_TITLE,COL_TEXT_BRIGHT,TR("Log in to Discord","Entrar no Discord"),440);
+    ui_text_clip(470,65,FS_SMALL,COL_TEXT_MUTED,TR("Unofficial client for PS Vita","Cliente não oficial para PS Vita"),440);
 
     // Saved accounts (accounts.bin): tap one to log in; shown instead of the scan steps.
     s_qr_nacct = accounts_load(s_qr_accts, ACCOUNTS_MAX);
     int by;
     if (s_qr_nacct > 0) {
-        ui_text(470, 94, FS_SMALL, COL_TEXT_MUTED, TR("Saved accounts:","Contas salvas:"));
+        ui_text_clip(470, 94, FS_SMALL, COL_TEXT_MUTED, TR("Saved accounts:","Contas salvas:"),440);
         memset(s_qracct_hit, 0, sizeof s_qracct_hit);
         for (int i = 0; i < s_qr_nacct && i < 5; i++) {
             int ry = 116 + i * 30;
             ui_rounded_rect(470, ry, 300, 28, 6, COL_ELEVATED);
             const char *nm = s_qr_accts[i].name[0] ? s_qr_accts[i].name : s_qr_accts[i].id;
-            ui_text(484, ry + 6, FS_BODY, COL_TEXT_BRIGHT, nm);
+            ui_text_clip(484, ry + 3, FS_SMALL, COL_TEXT_BRIGHT, nm,272);
             s_qracct_hit[i][0] = 470; s_qracct_hit[i][1] = ry;
             s_qracct_hit[i][2] = 300; s_qracct_hit[i][3] = 28;
         }
@@ -493,9 +493,11 @@ static void draw_qr(void)
     int bw = 440, bh = 38;
     ui_rounded_rect(470,by,bw,bh,12,COL_ELEVATED);
     const char *web = TR("Email / password (native, experimental)","Entrar com e-mail e senha");
-    ui_text_bold(470 + (bw-ui_text_bold_w(FS_BODY,web))/2, by+10, FS_BODY, COL_TEXT_BRIGHT, web);
+    int web_fs=ui_text_bold_w(FS_BODY,web)<=bw-24?FS_BODY:FS_SMALL;
+    int web_tw=ui_text_bold_w(web_fs,web);
+    ui_text_bold_clip(470+(web_tw<=bw-24?(bw-web_tw)/2:12),by+(bh-web_fs)/2,web_fs,COL_TEXT_BRIGHT,web,bw-24);
     s_web_login_btn[0]=470; s_web_login_btn[1]=by; s_web_login_btn[2]=bw; s_web_login_btn[3]=bh;
-    ui_text(470, by+45, FS_SMALL, COL_TEXT_MUTED, TR("TOTP supported; CAPTCHA not yet supported.","2FA disponível. CAPTCHA não integrado."));
+    ui_text_clip(470, by+43, FS_TINY, COL_TEXT_MUTED, TR("TOTP supported; CAPTCHA not yet supported.","2FA disponível. CAPTCHA não integrado."),bw);
     ui_rounded_rect(470, by+64, bw, 32, 8, COL_ELEVATED);
     ui_text(484,by+72,FS_SMALL,COL_TEXT_BRIGHT,TR("Import session JSON (SELECT)","Importar sessão JSON (SELECT)"));
     s_import_btn[0]=470;s_import_btn[1]=by+64;s_import_btn[2]=bw;s_import_btn[3]=32;
@@ -504,7 +506,7 @@ static void draw_qr(void)
     s_qrtoken_btn[0]=470; s_qrtoken_btn[1]=by+104; s_qrtoken_btn[2]=bw; s_qrtoken_btn[3]=32;
     ui_text_clip(470, by+143, FS_SMALL, COL_BLURPLE,
         g_login.cancel_requested && g_login_active ? TR("Stopping login...","Cancelando login...") : ra_status(g_login.state), 440);
-    ui_text(470, by+163, FS_SMALL, COL_TEXT_MUTED, TR("X: QR | Triangle: account | Square: token","X: QR / Triângulo: conta / Quadrado: token"));
+    ui_text_clip(470, by+170, FS_TINY, COL_TEXT_MUTED, TR("X: QR | Triangle: account | Square: token","X: QR / Triângulo: conta / Quadrado: token"),bw);
     if (g_login.error[0] || (!g_login.have_qr && g_msg[0])) {
         // Reserve the bottom of the screen for the error, even with saved accounts.
         ui_rect(16, SCREEN_H - 48, SCREEN_W - 32, 36, COL_ELEVATED);
