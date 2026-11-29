@@ -7,6 +7,9 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: vpk-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   vault-host:
     runs-on: ubuntu-latest
@@ -22,7 +25,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: [standard, voice-experimental]
+        variant: [standard, voice-experimental, restricted-experimental]
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
       - name: Prepare notification audio
@@ -34,7 +37,9 @@ jobs:
           VARIANT: ${{ matrix.variant }}
         run: |
           voice=OFF
+          unsafe=ON
           if [ "$VARIANT" = voice-experimental ]; then voice=ON; fi
+          if [ "$VARIANT" = restricted-experimental ]; then unsafe=OFF; fi
           docker run --rm -v "$PWD:/workspace" -w /workspace vitasdk/vitasdk:2026.08 bash -ec '
             # Upstream VitaSDK PR #298 fixes BASE_PREL/GOT relocation handling.
             # Pin source rather than ignoring unsupported relocations.
@@ -76,11 +81,12 @@ jobs:
             cmake --build /tmp/vita-toolchain/build --target vita-elf-create -j2
             converter=/tmp/vita-toolchain/build/src/vita-elf-create
             test -x "$converter"
-            cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE="$VITASDK/share/vita.toolchain.cmake" -DVITA_ELF_CREATE="$converter" -DVOICE_JOIN_ENABLE="$1" -DVOICE_DAVE_ENABLE="$1"
+            cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE="$VITASDK/share/vita.toolchain.cmake" -DVITA_ELF_CREATE="$converter" -DVOICE_JOIN_ENABLE="$1" -DVOICE_DAVE_ENABLE="$1" -DVD_UNSAFE_VPK="$2"
             cmake --build build --target vitadiscord -j2
             arm-vita-eabi-readelf -r build/vitadiscord > build/relocations.txt
             cmake --build build -j2
-          ' bash "$voice"
+            python3 scripts/generate_sbom.py build/sbom.cdx.json
+          ' bash "$voice" "$unsafe"
           test -s build/vitadiscord.vpk
           python3 scripts/verify_modern_assets.py build/vitadiscord.vpk
           cp build/vitadiscord.vpk "VitaDiscord-${VARIANT}.vpk"
@@ -98,4 +104,5 @@ jobs:
             VitaDiscord-${{ matrix.variant }}.vpk
             VitaDiscord-${{ matrix.variant }}.sha256
             build/vitadiscord
+            build/sbom.cdx.json
           if-no-files-found: error
