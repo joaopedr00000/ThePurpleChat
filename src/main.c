@@ -146,13 +146,14 @@ static void validate_token(void)
 
     if (code == 200) {
         g_validate_tries = 0;
-        if (tokenstore_unlocked()) {
-            bool roster=accounts_add(g_token, g_me.global_name[0] ? g_me.global_name : g_me.username,
-                                     g_me.id, g_me.avatar);
-            bool saved=roster&&tokenstore_save(g_token);
-            if(!saved||!roster)console_logf("[vault] credential save failed");
-            else sceIoRemove("ux0:data/cordless/token.txt");
-        }
+        /* No password is needed in normal encrypted storage mode. Retry
+           opening it after a successful login if startup storage was unavailable. */
+        if(!tokenstore_unlocked()&&tokenstore_protection()==TOKENSTORE_AUTOMATIC)
+            tokenstore_open(NULL,true);
+        bool saved=tokenstore_unlocked()&&tokenstore_save_account(g_token,
+            g_me.global_name[0]?g_me.global_name:g_me.username,g_me.id,g_me.avatar);
+        if(saved){sceIoRemove("ux0:data/cordless/token.txt");console_logf("[vault] session saved (encrypted)");}
+        else console_logf("[vault] session not saved");
         snprintf(g_msg, sizeof(g_msg), "");
         if (!g_app_started) {
             imagecache_set_account(g_me.id);
@@ -163,6 +164,9 @@ static void validate_token(void)
             g_app_started = true;
         }
         g_state = ST_HOME;
+        if(!saved)browser_notify(tokenstore_protection()==TOKENSTORE_PASSWORD?
+            TR("Vault locked: session not saved","Cofre fechado: sessão não salva"):
+            TR("Storage error: session not saved","Erro no armazenamento: sessão não salva"));
     } else if (code == 401) {
         g_validate_tries = 0;
         console_logf("[app] token rejected (401) -- clearing saved login");
