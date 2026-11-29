@@ -20,7 +20,10 @@ static bool aad(const char *path,const unsigned char header[HEAD],unsigned char 
 int privatefile_read(const char *path,const unsigned char key[32],size_t max,unsigned char **out,size_t *n){
     *out=NULL;*n=0;
     SceUID fd=sceIoOpen(path,SCE_O_RDONLY,0);
-    if(fd<0){SceIoStat st;return sceIoGetstat(path,&st)<0?0:-1;}
+    if(fd<0){SceIoStat st;if(sceIoGetstat(path,&st)>=0)return -1;
+        char bak[416];if(snprintf(bak,sizeof bak,"%s.bak",path)>=(int)sizeof bak)return -1;
+        fd=sceIoOpen(bak,SCE_O_RDONLY,0);if(fd<0)return sceIoGetstat(bak,&st)<0?0:-1;
+    }
     SceOff sz=sceIoLseek(fd,0,SCE_SEEK_END);
     if(sz<(SceOff)(HEAD+TAG)||sz>(SceOff)(max+HEAD+TAG)||sceIoLseek(fd,0,SCE_SEEK_SET)<0){sceIoClose(fd);return -1;}
     size_t len=(size_t)sz-HEAD-TAG;
