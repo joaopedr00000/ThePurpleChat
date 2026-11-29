@@ -10,6 +10,9 @@ cat > "$tmp/psp2/io/fcntl.h" <<'EOF'
 #include <stddef.h>
 #include <sys/types.h>
 typedef int SceUID;
+typedef off_t SceOff;
+#define SCE_SEEK_END SEEK_END
+#define SCE_SEEK_SET SEEK_SET
 #define SCE_O_RDONLY O_RDONLY
 #define SCE_O_WRONLY O_WRONLY
 #define SCE_O_CREAT O_CREAT
@@ -21,6 +24,8 @@ int sceIoClose(int);
 int sceIoSyncByFd(int,int);
 int sceIoSync(const char *,int);
 int sceIoRemove(const char *);
+int sceIoRename(const char *,const char *);
+SceOff sceIoLseek(int,SceOff,int);
 EOF
 cat > "$tmp/psp2/io/stat.h" <<'EOF'
 #pragma once
@@ -54,6 +59,7 @@ static inline int host_pbkdf2(mbedtls_md_type_t type,const unsigned char *p,size
 EOF
 cat > "$tmp/test.c" <<'EOF'
 #include "auth/tokenstore.h"
+#include "auth/privatefile.h"
 #include <psp2/io/fcntl.h>
 #include <psp2/io/stat.h>
 #include <assert.h>
@@ -70,6 +76,8 @@ int sceIoClose(int f){return close(f);}
 int sceIoSyncByFd(int f,int x){(void)x;return fsync(f);}
 int sceIoSync(const char *p,int x){(void)p;(void)x;return 0;}
 int sceIoRemove(const char *p){return unlink(p);}
+int sceIoRename(const char *a,const char *b){return rename(a,b);}
+SceOff sceIoLseek(int fd,SceOff off,int whence){return lseek(fd,off,whence);}
 int sceIoMkdir(const char *p,int m){return mkdir(p,m);}
 int sceIoGetstat(const char *p,SceIoStat *st){return stat(p,st);}
 int sceKernelGetRandomNumber(void *p,size_t n){if(fail_rng){fail_rng=0;return -1;}return getrandom(p,n,0)==(ssize_t)n?0:-1;}
@@ -91,6 +99,19 @@ int main(int argc,char **argv){
     assert(access(DIR "session.bin",F_OK)&&access(DIR "accounts.bin",F_OK));
     assert(tokenstore_load(out,sizeof out)&&!strcmp(out,"fake-legacy-token"));
     assert(accounts_load(a,ACCOUNTS_MAX)==1&&!strcmp(a[0].id,"123"));
+    unsigned char k1[32],k2[32],k3[32],*data=NULL;size_t len=0;
+    assert(tokenstore_account_key("123","personal-notes",k1));
+    assert(tokenstore_account_key("456","personal-notes",k2)&&memcmp(k1,k2,32));
+    assert(tokenstore_account_key("123","image-cache",k3)&&memcmp(k1,k3,32));
+    assert(privatefile_write(DIR "note.vdp",k1,(const unsigned char*)"private note",12));
+    assert(privatefile_read(DIR "note.vdp",k2,1024,&data,&len)==-1&&!data);
+    assert(privatefile_read(DIR "note.vdp",k1,1024,&data,&len)==1&&len==12&&!memcmp(data,"private note",12));free(data);
+    assert(!rename(DIR "note.vdp",DIR "other.vdp"));
+    assert(privatefile_read(DIR "other.vdp",k1,1024,&data,&len)==-1&&!data);
+    assert(!rename(DIR "other.vdp",DIR "note.vdp.bak"));
+    assert(privatefile_read(DIR "note.vdp",k1,1024,&data,&len)==1&&len==12);free(data);
+    assert(privatefile_write(DIR "note.vdp",k1,(const unsigned char*)"replacement",11));
+    assert(privatefile_read(DIR "note.vdp",k1,1024,&data,&len)==1&&len==11);free(data);
     assert(tokenstore_save("fake-new-token"));
     fail_write=1;assert(!tokenstore_save("fake-interrupted"));
     tokenstore_lock();assert(!tokenstore_load(out,sizeof out)&&!accounts_load(a,ACCOUNTS_MAX));
@@ -114,6 +135,6 @@ EOF
 cc -std=c11 -D_GNU_SOURCE -g -O1 -Wall -Wextra \
   -fsanitize=address,undefined -fno-omit-frame-pointer \
   -I"$tmp" -I"$root/src" -include "$tmp/compat.h" \
-  "$root/src/auth/tokenstore.c" "$tmp/test.c" -lmbedcrypto -o "$tmp/test"
+  "$root/src/auth/tokenstore.c" "$root/src/auth/privatefile.c" "$tmp/test.c" -lmbedcrypto -o "$tmp/test"
 mkdir "$tmp/data"
 "$tmp/test" "$tmp/data"
