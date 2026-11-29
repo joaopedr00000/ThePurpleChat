@@ -22,6 +22,14 @@ int https_request_cookies(const char *method, const char *url, const char *cacer
                           unsigned char **out, int *out_len, long *http_code, int max_bytes,
                           char *cookie_jar, size_t cookie_cap);
 
+// Streaming request body. Reader returns bytes read, or <=0 on failure.
+typedef int (*https_body_reader)(void *ctx,unsigned char *buf,int capacity);
+typedef void (*https_body_progress)(void *ctx,int sent,int total);
+int https_request_stream(const char *method,const char *url,const char *ca,
+                         const char *const *headers,int body_len,
+                         https_body_reader reader,https_body_progress progress,void *ctx,
+                         long *http_code,int max_bytes);
+
 // Dedicated release transport: authenticated HTTPS, bounded GitHub redirects,
 // progress and cancellation. Callback returns nonzero to continue.
 typedef int (*https_update_progress)(int received,int total);
