@@ -51,6 +51,7 @@ static char s_guild[24], s_chan[24], s_token[128], s_cacert[256];
 static volatile int s_have_server,s_have_state,s_media_ready;
 static unsigned s_key_revision=1;
 static int s_ring_private;
+static int s_mute_before_deaf=1;
 static char s_vtoken[256], s_endpoint[128], s_session[64], s_user[24];
 
 static unsigned      s_ssrc;
@@ -77,11 +78,11 @@ void voice_incoming_update(const char *channel,int ringing){
     store_unlock();
 }
 int voice_incoming(char *channel){store_lock();snprintf(channel,24,"%s",s_incoming);store_unlock();return channel[0]!=0;}
-void voice_peer_update(const char *id,const char *channel,int streaming,int video){
+void voice_peer_update(const char *id,const char *channel,int streaming,int video,int muted,int deafened){
     if(!id||!id[0])return;store_lock();int slot=-1;
     if(s_outgoing_wait&&channel&&!strcmp(channel,s_chan)&&strcmp(id,store_me_id()))ringback_stop_locked();
     for(int i=0;i<128;i++){if(!strcmp(s_peers[i].id,id)){slot=i;break;}if(slot<0&&!s_peers[i].id[0])slot=i;}
-    if(slot>=0){voice_peer *p=&s_peers[slot];if(!channel||!channel[0])memset(p,0,sizeof *p);else{snprintf(p->id,sizeof p->id,"%s",id);snprintf(p->channel,sizeof p->channel,"%s",channel);p->streaming=streaming;p->video=video;}}store_unlock();
+    if(slot>=0){voice_peer *p=&s_peers[slot];if(!channel||!channel[0])memset(p,0,sizeof *p);else{snprintf(p->id,sizeof p->id,"%s",id);snprintf(p->channel,sizeof p->channel,"%s",channel);p->streaming=streaming;p->video=video;p->muted=!!muted||!!deafened;p->deafened=!!deafened;}}store_unlock();
 }
 int voice_peers(const char *channel,voice_peer *out,int max){int n=0;store_lock();for(int i=0;i<128&&n<max;i++)if(s_peers[i].id[0]&&!strcmp(s_peers[i].channel,channel))out[n++]=s_peers[i];store_unlock();return n;}
 static ws_client *s_vws;  // voice-gateway ws (op5 Speaking from the TX thread)
@@ -148,7 +149,29 @@ static int64_t now_ms(void)
 int         voice_active(void)     { return s_active; }
 int         voice_connected(void)  { return s_connected; }
 int voice_media_ready(void){return s_media_ready&&s_connected;}
-void voice_set_muted(int muted){int changed=voice_audio_muted()!=!!muted;voice_audio_set_muted(muted);gateway_voice_set_muted(muted);if(changed&&s_connected)sounds_play(muted?SOUND_MUTE:SOUND_UNMUTE);console_logf("[voice] mute=%d",muted);}
+int voice_deafened(void){return voice_audio_deafened();}
+void voice_set_muted(int muted){
+    if(voice_deafened()&&!muted)return;
+    int changed=voice_audio_muted()!=!!muted;
+    voice_audio_set_muted(muted);
+    gateway_voice_set_flags(muted,voice_deafened());
+    if(changed&&s_connected)sounds_play(muted?SOUND_MUTE:SOUND_UNMUTE);
+    console_logf("[voice] mute=%d",muted);
+}
+void voice_set_deafened(int deafened){
+    deafened=!!deafened;
+    if(!s_active||voice_deafened()==deafened)return;
+    if(deafened){
+        s_mute_before_deaf=voice_audio_muted();
+        voice_audio_set_muted(1);voice_audio_set_deafened(1);
+    }else{
+        voice_audio_set_deafened(0);
+        voice_audio_set_muted(s_mute_before_deaf||!voice_media_ready()||!voice_audio_mic_available());
+    }
+    gateway_voice_set_flags(voice_audio_muted(),deafened);
+    if(s_connected)sounds_play(deafened?SOUND_MUTE:SOUND_UNMUTE);
+    console_logf("[voice] deaf=%d mute=%d",deafened,voice_audio_muted());
+}
 const char *voice_channel_id(void) { return s_active ? s_chan : ""; }
 const char *voice_status(void)     { return s_status; }
 
@@ -640,7 +663,7 @@ static int voice_join_impl(const char *guild_id,const char *channel_id,const cha
     snprintf(s_token, sizeof(s_token), "%s", token ? token : "");
     snprintf(s_cacert, sizeof(s_cacert), "%s", cacert_path ? cacert_path : "");
     s_have_server=s_have_state=s_media_ready=0;s_have_secret=0;s_connected=0;s_ring_private=ring;
-    voice_audio_set_muted(1);
+    voice_audio_set_muted(1);voice_audio_set_deafened(0);s_mute_before_deaf=1;
     s_active = 1; s_run = 1; s_status = "Requesting";
     sounds_ring(0);
     store_lock();ringback_stop_locked();s_outgoing_wait=!!ring;
@@ -679,6 +702,7 @@ void voice_leave(void)
         s_thread = -1;
     }
     s_active=0;s_connected=0;s_have_server=s_have_state=s_media_ready=0;
+    voice_audio_set_deafened(0);s_mute_before_deaf=1;
     s_chan[0] = '\0';
     s_status = "Idle";
 }

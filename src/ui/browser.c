@@ -2020,7 +2020,7 @@ static void menu_react(int idx)
 void browser_input(unsigned pressed, unsigned held, int ly)
 {
     char incoming[24];if(voice_incoming(incoming)){if(pressed&SCE_CTRL_CROSS){if(voice_accept(incoming,s_token,s_cacert)==0)s_call_panel=true;else set_toast(TR("Use voice experimental build","Use a versão experimental de voz"));}else if(pressed&SCE_CTRL_CIRCLE)voice_incoming_update(incoming,0);return;}
-    if(s_call_panel){if(pressed&SCE_CTRL_CIRCLE)s_call_panel=false;return;}
+    if(s_call_panel){if(pressed&SCE_CTRL_CIRCLE)s_call_panel=false;else if(pressed&SCE_CTRL_TRIANGLE)voice_set_deafened(!voice_deafened());else if((pressed&SCE_CTRL_SQUARE)&&voice_audio_mic_available()&&(!voice_audio_muted()||voice_media_ready()))voice_set_muted(!voice_audio_muted());return;}
     int completed=__atomic_exchange_n(&s_act_done,0,__ATOMIC_ACQ_REL);
     if(completed){int rc=__atomic_load_n(&s_act_result,__ATOMIC_RELAXED);char msg[96];snprintf(msg,sizeof msg,"%s: %s (HTTP %d)",completed==1?TR("Reaction","Reação"):TR("Forward","Encaminhar"),rc>=200&&rc<300?"OK":TR("failed","falhou"),rc);set_toast(msg);}
     // compose is modal: ignore app buttons while the inline keyboard is up
@@ -2176,7 +2176,7 @@ void browser_input(unsigned pressed, unsigned held, int ly)
 void browser_touch(int x, int y, int dy, bool tap)
 {
     char incoming[24];if(voice_incoming(incoming)){if(tap&&y>=290&&y<350){if(x>=270&&x<470){if(voice_accept(incoming,s_token,s_cacert)==0)s_call_panel=true;else set_toast(TR("Use voice experimental build","Use a versão experimental de voz"));}else if(x>=490&&x<690)voice_incoming_update(incoming,0);}return;}
-    if(s_call_panel){if(tap){if(y<64&&x>SCREEN_W-84)s_call_panel=false;else if(y>SCREEN_H-65&&x>SCREEN_W-180){voice_leave();s_call_panel=false;}else if(y>SCREEN_H-65&&x<180&&voice_audio_mic_available()&&(!voice_audio_muted()||voice_media_ready()))voice_set_muted(!voice_audio_muted());}return;}
+    if(s_call_panel){if(tap){if(y<64&&x>SCREEN_W-84)s_call_panel=false;else if(y>SCREEN_H-65&&x>SCREEN_W-180){voice_leave();s_call_panel=false;}else if(y>SCREEN_H-65&&x>=190&&x<384)voice_set_deafened(!voice_deafened());else if(y>SCREEN_H-65&&x<180&&voice_audio_mic_available()&&(!voice_audio_muted()||voice_media_ready()))voice_set_muted(!voice_audio_muted());}return;}
     // Modal while composing: the inline keyboard owns input; ignore app taps.
     if (s_compose_active) return;
 
@@ -2703,7 +2703,8 @@ void browser_touch(int x, int y, int dy, bool tap)
         } else if (x < g_msg_x) {  // channel / DM list
             if (y >= SCREEN_H - NAV_H) {
                 if(x>=SIDE_X+SIDE_W-36)open_settings();
-                else if(x>=SIDE_X+SIDE_W-76&&voice_active()&&voice_audio_mic_available()&&(voice_audio_muted()?voice_media_ready():true))voice_set_muted(!voice_audio_muted());
+                else if(x>=SIDE_X+SIDE_W-76&&voice_active()){if(voice_audio_mic_available()&&(!voice_audio_muted()||voice_media_ready()))voice_set_muted(!voice_audio_muted());}
+                else if(x>=SIDE_X+SIDE_W-114&&voice_active())voice_set_deafened(!voice_deafened());
                 else open_settings();
                 return;
             }
@@ -3035,17 +3036,18 @@ static void draw_sidebar(guild *g, bool home)
                      voice_audio_received()?TR("Audio received","Áudio recebido"):voice_status(), SIDE_W - 112);
         bool mic=voice_audio_mic_available();bool muted=voice_audio_muted();
         ui_rounded_rect(SIDE_X+SIDE_W-100,vy+6,46,32,10,!mic?COL_ELEVATED:muted?COL_RED:COL_GREEN);
-        ui_text_clip(SIDE_X+SIDE_W-96,vy+15,FS_TINY,COL_WHITE,!mic?"N/D":muted?TR("Muted","Mudo"):TR("Mic ON","Mic ON"),38);
+        pi_draw(muted?PI_MICROPHONE_SLASH:PI_MICROPHONE,SIDE_X+SIDE_W-77,vy+22,24,COL_WHITE);
         ui_rounded_rect(SIDE_X + SIDE_W - 48, vy + 6, 42, 32, 10, COL_RED);
         ui_text(SIDE_X + SIDE_W - 41, vy + 15, FS_TINY, COL_WHITE, TR("Leave","Sair"));
     }
     ui_rect(SIDE_X, nav_y, SIDE_W, 1, COL_DIVIDER);
     // Desktop-style fixed account strip (avatar in rail, name and controls here).
     ui_rounded_rect(SIDE_X+4,nav_y+4,SIDE_W-8,NAV_H-8,8,COL_ELEVATED);
-    ui_text_bold_clip(SIDE_X+12,nav_y+8,FS_SMALL,COL_TEXT_BRIGHT,store_me_name(),SIDE_W-92);
+    ui_text_bold_clip(SIDE_X+12,nav_y+8,FS_SMALL,COL_TEXT_BRIGHT,store_me_name(),SIDE_W-(voice_active()?128:92));
     const char *st=s_my_status==1?TR("Online","Online"):s_my_status==2?TR("Idle","Ausente"):s_my_status==3?TR("Do not disturb","Não perturbe"):TR("Invisible","Invisível");
-    ui_text_clip(SIDE_X+12,nav_y+25,FS_TINY,COL_TEXT_MUTED,st,SIDE_W-92);
-    pi_draw(voice_active()&&!voice_audio_muted()?PI_MICROPHONE:PI_MICROPHONE_SLASH,SIDE_X+SIDE_W-58,nav_y+24,28,voice_active()&&!voice_audio_muted()?COL_GREEN:COL_TEXT_MUTED);
+    ui_text_clip(SIDE_X+12,nav_y+25,FS_TINY,COL_TEXT_MUTED,st,SIDE_W-(voice_active()?128:92));
+    if(voice_active())pi_draw(voice_deafened()?PI_HEADPHONES_SLASH:PI_HEADPHONES,SIDE_X+SIDE_W-96,nav_y+24,28,voice_deafened()?COL_RED:COL_TEXT_BRIGHT);
+    pi_draw(voice_active()&&!voice_audio_muted()?PI_MICROPHONE:PI_MICROPHONE_SLASH,SIDE_X+SIDE_W-58,nav_y+24,28,voice_active()?(voice_audio_muted()?COL_RED:COL_GREEN):COL_TEXT_MUTED);
     pi_draw(PI_GEAR,SIDE_X+SIDE_W-20,nav_y+24,28,COL_TEXT_BRIGHT);
 }
 
@@ -5359,16 +5361,26 @@ static void draw_call_panel(void){
         if(!known){snprintf(name,sizeof name,"%s",TR("Participant","Participante"));call_identity_request(peers[i].id);}
         if(avatar[0])snprintf(url,sizeof url,"https://cdn.discordapp.com/avatars/%s/%s.png?size=128",peers[i].id,avatar);
         else if(known){unsigned long long uid=strtoull(peers[i].id,NULL,10);snprintf(url,sizeof url,"https://cdn.discordapp.com/embed/avatars/%u.png",(unsigned)((uid>>22)%6));}
-        int speaking=voice_peer_speaking(peers[i].id);
+        int self=!strcmp(peers[i].id,store_me_id());
+        int deafened=self?voice_deafened():peers[i].deafened;
+        int muted=(self?voice_audio_muted():peers[i].muted)||deafened;
+        int speaking=!muted&&voice_peer_speaking(peers[i].id);
         if(speaking)ui_rounded_rect(x-2,y-2,220,112,12,RGBA8(35,165,90,255));
         ui_rounded_rect(x,y,216,108,10,COL_ELEVATED);
         draw_avatar(x+108,y+34,24,url,name,COL_BLURPLE);
-        if(speaking)pi_draw(PI_MICROPHONE,x+194,y+18,22,RGBA8(35,165,90,255));
+        if(deafened){pi_draw(PI_HEADPHONES_SLASH,x+194,y+18,24,COL_RED);pi_draw(PI_MICROPHONE_SLASH,x+164,y+18,22,COL_RED);}
+        else if(muted)pi_draw(PI_MICROPHONE_SLASH,x+194,y+18,24,COL_RED);
+        else if(speaking)pi_draw(PI_MICROPHONE,x+194,y+18,22,RGBA8(35,165,90,255));
         ui_text_clip(x+12,y+64,FS_BODY,COL_TEXT_BRIGHT,name,192);
         if(peers[i].streaming||peers[i].video)ui_text_clip(x+12,y+88,FS_TINY,COL_GREEN,peers[i].streaming?TR("Streaming (view unsupported)","Ao vivo (sem player)"):TR("Camera on","Câmera ligada"),192);
     }
     if(!n)ui_text(24,108,FS_BODY,COL_TEXT_MUTED,TR("Waiting for voice states","Aguardando participantes"));
-    ui_rounded_rect(20,SCREEN_H-60,156,48,8,COL_ELEVATED);ui_text_bold(32,SCREEN_H-46,FS_BODY,COL_TEXT_BRIGHT,voice_audio_muted()?TR("Unmute","Ativar mic"):TR("Mute","Silenciar"));
+    ui_rounded_rect(20,SCREEN_H-60,156,48,8,voice_audio_muted()?COL_RED:COL_ELEVATED);
+    pi_draw(voice_audio_muted()?PI_MICROPHONE_SLASH:PI_MICROPHONE,42,SCREEN_H-36,26,voice_audio_muted()?COL_WHITE:COL_TEXT_BRIGHT);
+    ui_text_clip(62,SCREEN_H-46,FS_SMALL,voice_audio_muted()?COL_WHITE:COL_TEXT_BRIGHT,voice_audio_muted()?TR("Unmute","Ativar mic"):TR("Mute","Silenciar"),106);
+    ui_rounded_rect(190,SCREEN_H-60,194,48,8,voice_deafened()?COL_RED:COL_ELEVATED);
+    pi_draw(voice_deafened()?PI_HEADPHONES_SLASH:PI_HEADPHONES,213,SCREEN_H-36,26,voice_deafened()?COL_WHITE:COL_TEXT_BRIGHT);
+    ui_text_clip(234,SCREEN_H-46,FS_SMALL,voice_deafened()?COL_WHITE:COL_TEXT_BRIGHT,voice_deafened()?TR("Undeafen","Ativar áudio"):TR("Deafen","Silenciar tudo"),142);
     ui_rounded_rect(SCREEN_W-176,SCREEN_H-60,156,48,8,COL_RED);ui_text_bold(SCREEN_W-164,SCREEN_H-46,FS_BODY,COL_WHITE,TR("Leave","Desligar"));
 }
 static void draw_incoming_call(const char *cid){

@@ -1,8 +1,8 @@
 #ifndef CORDLESS_VOICE_VOICE_H
 #define CORDLESS_VOICE_VOICE_H
 
-typedef struct {char id[24];char channel[24];int streaming;int video;} voice_peer;
-void voice_peer_update(const char *id,const char *channel,int streaming,int video);
+typedef struct {char id[24];char channel[24];int streaming;int video;int muted;int deafened;} voice_peer;
+void voice_peer_update(const char *id,const char *channel,int streaming,int video,int muted,int deafened);
 int voice_peers(const char *channel,voice_peer *out,int max);
 int voice_peer_speaking(const char *id);
 void voice_incoming_update(const char *channel,int ringing);
@@ -25,6 +25,8 @@ void voice_leave(void);
 int voice_join_private(const char *channel_id,const char *token,const char *cacert_path);
 int voice_media_ready(void);
 void voice_set_muted(int muted);
+void voice_set_deafened(int deafened);
+int voice_deafened(void);
 void voice_on_state(const char *channel_id,const char *session_id,const char *user_id);
 
 // voice_active() is true from join until disconnect; voice_connected() once the

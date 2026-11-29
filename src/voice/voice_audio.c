@@ -238,7 +238,8 @@ static int rx_worker(SceSize sz, void *p)
         __atomic_store_n(&s_decoded,decoded,__ATOMIC_RELAXED);
         int gain=__atomic_load_n(&g_settings.output_gain,__ATOMIC_RELAXED);
         int divisor=active>1?active:1;
-        for(int i=0;i<VA_FRAME_SAMPLES;i++)mix[i]=output_sample(sum[i]/divisor+mix[i],gain);
+        if(voice_audio_deafened())memset(mix,0,VA_FRAME_SAMPLES*sizeof *mix);
+        else for(int i=0;i<VA_FRAME_SAMPLES;i++)mix[i]=output_sample(sum[i]/divisor+mix[i],gain);
         if(s_aport>=0){if(sceAudioOutOutput(s_aport,mix)<0){outfail++;sceKernelDelayThread(20000);}else{s_played++;output_frames+=VA_FRAME_SAMPLES;}}
         else sceKernelDelayThread(20 * 1000);
         unsigned now=audio_ms();
@@ -258,6 +259,9 @@ static int rx_worker(SceSize sz, void *p)
 static SceUID       s_tx_thread = -1;
 static int          s_mic = -1;
 static OpusEncoder *s_enc;
+static int s_deafened;
+void voice_audio_set_deafened(int deafened){__atomic_store_n(&s_deafened,!!deafened,__ATOMIC_RELEASE);}
+int voice_audio_deafened(void){return __atomic_load_n(&s_deafened,__ATOMIC_ACQUIRE);}
 static int s_muted = 1;  // explicit unmute required; default to privacy
 void voice_audio_set_muted(int muted) { __atomic_store_n(&s_muted, !!muted, __ATOMIC_RELAXED); }
 int voice_audio_muted(void) { return __atomic_load_n(&s_muted, __ATOMIC_RELAXED); }

@@ -51,7 +51,8 @@ static char   s_custom_status[128];
 
 // pending op 4 voice-state change from the voice thread
 static volatile int s_want_voice;
-static int s_voice_muted=1;
+// One atomic bitfield carries mute/deafen together to the gateway thread.
+static unsigned s_voice_flags=1;
 static char   s_voice_guild[24];
 static char   s_voice_chan[24];  // empty = disconnect
 
@@ -1643,13 +1644,13 @@ static int run_connection(bool resuming)
                             }
                             store_unlock();
                         }
-                        json_t *states=json_object_get(d,"voice_states");if(json_is_array(states)){size_t i;json_t *v;json_array_foreach(states,i,v){cache_voice_identity(v);voice_peer_update(json_string_value(json_object_get(v,"user_id")),json_string_value(json_object_get(v,"channel_id"))?:cid,json_is_true(json_object_get(v,"self_stream")),json_is_true(json_object_get(v,"self_video")));}}
+                        json_t *states=json_object_get(d,"voice_states");if(json_is_array(states)){size_t i;json_t *v;json_array_foreach(states,i,v){cache_voice_identity(v);voice_peer_update(json_string_value(json_object_get(v,"user_id")),json_string_value(json_object_get(v,"channel_id"))?:cid,json_is_true(json_object_get(v,"self_stream")),json_is_true(json_object_get(v,"self_video")),json_is_true(json_object_get(v,"self_mute"))||json_is_true(json_object_get(v,"mute"))||json_is_true(json_object_get(v,"suppress")),json_is_true(json_object_get(v,"self_deaf"))||json_is_true(json_object_get(v,"deaf")));}}
                     } else if(t&&!strcmp(t,"VOICE_STATE_UPDATE")){
                         const char *uid=json_string_value(json_object_get(d,"user_id"));
                         const char *cid=json_string_value(json_object_get(d,"channel_id"));
                         const char *sid=json_string_value(json_object_get(d,"session_id"));
                         cache_voice_identity(d);
-                        voice_peer_update(uid,cid,json_is_true(json_object_get(d,"self_stream")),json_is_true(json_object_get(d,"self_video")));
+                        voice_peer_update(uid,cid,json_is_true(json_object_get(d,"self_stream")),json_is_true(json_object_get(d,"self_video")),json_is_true(json_object_get(d,"self_mute"))||json_is_true(json_object_get(d,"mute"))||json_is_true(json_object_get(d,"suppress")),json_is_true(json_object_get(d,"self_deaf"))||json_is_true(json_object_get(d,"deaf")));
                         if(uid&&!strcmp(uid,store_me_id()))voice_on_state(cid,sid,uid);
                     } else if (t && strcmp(t, "VOICE_SERVER_UPDATE") == 0) {
                         // Voice gateway token + endpoint; the voice session_id is this gateway's.
@@ -1708,7 +1709,8 @@ static int run_connection(bool resuming)
         if (s_want_voice) {
             s_want_voice = 0;
             // op4 Voice State Update: move into s_voice_chan, or out (null) if empty.
-            json_t *dd=json_pack("{s:b,s:b}","self_mute",s_voice_muted,"self_deaf",0);
+            unsigned flags=__atomic_load_n(&s_voice_flags,__ATOMIC_ACQUIRE);
+            json_t *dd=json_pack("{s:b,s:b}","self_mute",!!(flags&1),"self_deaf",!!(flags&2));
             json_object_set_new(dd,"guild_id",s_voice_guild[0]?json_string(s_voice_guild):json_null());
             if (s_voice_chan[0]) json_object_set_new(dd, "channel_id", json_string(s_voice_chan));
             else                 json_object_set_new(dd, "channel_id", json_null());
@@ -1802,10 +1804,11 @@ void gateway_set_custom_status(const char *text)
 
 void gateway_voice_update(const char *guild_id, const char *channel_id)
 {
-    s_voice_muted=1;
+    __atomic_store_n(&s_voice_flags,1,__ATOMIC_RELEASE);
     snprintf(s_voice_guild, sizeof(s_voice_guild), "%s", guild_id ? guild_id : "");
     snprintf(s_voice_chan, sizeof(s_voice_chan), "%s", channel_id ? channel_id : "");
     s_want_voice = 1;
 }
 
-void gateway_voice_set_muted(int muted){s_voice_muted=!!muted;if(s_voice_chan[0])s_want_voice=1;}
+void gateway_voice_set_flags(int muted,int deafened){__atomic_store_n(&s_voice_flags,(muted||deafened?1u:0u)|(deafened?2u:0u),__ATOMIC_RELEASE);if(s_voice_chan[0])s_want_voice=1;}
+void gateway_voice_set_muted(int muted){gateway_voice_set_flags(muted,!!(__atomic_load_n(&s_voice_flags,__ATOMIC_ACQUIRE)&2));}
