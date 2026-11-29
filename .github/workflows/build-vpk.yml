@@ -70,4 +70,5 @@ jobs:
           path: |
             VitaDiscord-${{ matrix.variant }}.vpk
             VitaDiscord-${{ matrix.variant }}.sha256
+            build/vitadiscord
           if-no-files-found: error

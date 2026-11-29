@@ -88,6 +88,7 @@ static bool dialog_open(void)
     p.languagesForced = SCE_FALSE;
     p.type = SCE_IME_TYPE_DEFAULT;
     p.textBoxMode = SCE_IME_DIALOG_TEXTBOX_MODE_DEFAULT;
+    p.dialogMode = SCE_IME_DIALOG_DIALOG_MODE_WITH_CANCEL;
     p.title = (const SceWChar16 *)u"VitaDiscord";
     p.maxTextLength = IME_MAXLEN;
     p.initialText = s_initial;
@@ -101,7 +102,7 @@ static bool dialog_open(void)
 
 void inlinekbd_present(void)
 {
-    if (s_dialog && s_open) vita2d_common_dialog_update();
+    if (s_dialog && s_open) { vita2d_common_dialog_update(); vita2d_wait_rendering_done(); }
 }
 
 // UTF-8 byte length of the first `units` UTF-16 code units of `s`. Maps the
@@ -178,11 +179,10 @@ bool inlinekbd_open(const char *initial_utf8)
     p.inputTextBuffer    = s_text16;
     p.enterLabel         = SCE_IME_ENTER_LABEL_SEND;
 
-    int r = sceImeOpen(&p);
-    if (r < 0) { console_logf("[ime] inline open 0x%08X", (unsigned)r); return dialog_open(); }
-    console_dbgf("[ime] inline opened");
-    s_open = true;
-    return true;
+    // Use system keyboard directly, avoiding failed inline -> dialog transitions.
+    vita2d_wait_rendering_done();
+    console_logf("[ime] opening standalone system keyboard");
+    return dialog_open();
 }
 
 int inlinekbd_pump(void)
@@ -194,7 +194,9 @@ int inlinekbd_pump(void)
         int r = sceImeDialogGetResult(&result);
         bool ok = r >= 0 && result.button == SCE_IME_DIALOG_BUTTON_ENTER;
         if (ok) utf16_to_utf8(s_text16, (uint8_t *)s_text8);
-        sceImeDialogTerm();
+        vita2d_wait_rendering_done();
+        int tr = sceImeDialogTerm();
+        console_logf("[ime] dialog finished result=%d term=0x%08X", ok, (unsigned)tr);
         s_open = s_dialog = false;
         return ok ? 1 : -1;
     }
@@ -215,14 +217,21 @@ int inlinekbd_pump(void)
 }
 
 const char *inlinekbd_text(void)   { return s_text8; }
+bool inlinekbd_active(void) { return s_open; }
 
 void inlinekbd_close(void)
 {
     if (!s_open) return;  // idempotent
     if (s_dialog) {
-        // Dialog termination is valid after completion only; allow it to finish.
         sceImeDialogAbort();
-        sceImeDialogTerm();
+        for (int i=0;i<180 && sceImeDialogGetStatus()!=SCE_COMMON_DIALOG_STATUS_FINISHED;i++) {
+            vita2d_start_drawing(); vita2d_clear_screen(); vita2d_end_drawing();
+            vita2d_common_dialog_update(); vita2d_wait_rendering_done(); vita2d_swap_buffers();
+        }
+        if (sceImeDialogGetStatus()!=SCE_COMMON_DIALOG_STATUS_FINISHED) {
+            console_logf("[ime] abort pending; keeping dialog active"); return;
+        }
+        vita2d_wait_rendering_done(); sceImeDialogTerm();
     } else sceImeClose();
     s_open = s_dialog = false;
 }

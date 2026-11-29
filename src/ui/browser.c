@@ -34,7 +34,7 @@ static long long now_ms(void)
     return (long long)(t.tick / 1000);
 }
 
-#define CL_VERSION "1.08 beta"  // shown in Settings > About
+#define CL_VERSION "1.09 beta"  // shown in Settings > About
 
 #define RAIL_W     64
 #define SIDE_X     RAIL_W
@@ -782,6 +782,7 @@ static void compose_message(void) { compose_with(""); }
 void browser_ime_pump(void)
 {
     if (!s_compose_active) return;
+    if (!inlinekbd_active()) { s_compose_active = false; return; }
     int r = inlinekbd_pump();
     if (r == 0) return;  // still typing
     if (r == 1) {  // Enter/Send

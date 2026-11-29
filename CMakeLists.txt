@@ -16,7 +16,7 @@ include("${VITASDK}/share/vita.cmake" REQUIRED)
 ## App identity ---------------------------------------------------------------
 set(VITA_APP_NAME  "VitaDiscord")
 set(VITA_TITLEID   "CRDL00001")
-set(VITA_VERSION   "01.08")
+set(VITA_VERSION   "01.09")
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_CXX_STANDARD 17)

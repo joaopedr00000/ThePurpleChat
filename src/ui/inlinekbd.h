@@ -14,6 +14,7 @@ bool inlinekbd_open(const char *initial_utf8);
 int  inlinekbd_pump(void);
 // Pump fallback CommonDialog before swapping the framebuffer.
 void inlinekbd_present(void);
+bool inlinekbd_active(void);
 
 const char *inlinekbd_text(void);  // current UTF-8 text
 void        inlinekbd_close(void);  // force close (idempotent)

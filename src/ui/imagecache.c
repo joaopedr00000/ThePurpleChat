@@ -20,10 +20,12 @@
 
 // Cache slots: sized to hold every avatar/icon visible at once.
 #define CACHE_N     192
-#define MAX_FRAMES  48  // animation frames kept per GIF
+#define MAX_FRAMES  16  // animation frames kept per GIF
 #define GRAVE_MAX   256  // deferred-free texture slots
 
 #define IMG_MAX_BYTES (6 * 1024 * 1024)
+#define IMG_URL_CAP 2048
+#define GPU_BUDGET (24u * 1024u * 1024u)
 
 // E_DECODED: the worker has decoded the bytes to RGBA; the render pump uploads
 // that RGBA to GPU textures.
@@ -33,7 +35,8 @@ typedef enum { E_EMPTY, E_QUEUED, E_FETCHING, E_DECODED, E_READY, E_FAILED } est
 #define QUEUE_MAX 16
 
 typedef struct {
-    char            url[256];
+    char            url[IMG_URL_CAP];
+    size_t          gpu_bytes;
     estate          state;
     unsigned char  *rgba;  // worker-decoded frames, contiguous rgba_n*w*h*4
     int             rgba_w, rgba_h, rgba_n;
@@ -57,6 +60,7 @@ static unsigned  s_frame = 2;  // render-frame counter (bumped in pump)
 // Evicted textures queue here and are freed in pump() after the GPU is idle.
 static vita2d_texture *s_graveyard[GRAVE_MAX];
 static int s_ngrave;
+static size_t s_gpu_bytes;
 static int s_evicts;  // diagnostics: READY entries evicted
 
 
@@ -164,7 +168,7 @@ static int fetch(const char *url, unsigned char **out, int *outn)
     int rc = https_get_mbedtls(url, s_cacert, out, outn, &code, IMG_MAX_BYTES);
     net_unlock();
     if (rc == 0 && *out && *outn > 0) disk_write(path, *out, *outn);
-    else console_logf("[img] http=%ld %.70s", code, url);
+    else console_logf("[img] fetch failed http=%ld", code);
     return rc;
 }
 
@@ -176,7 +180,7 @@ static int worker(SceSize a, void *ap)
     disk_cache_prune();  // prune the on-disk cache once
     while (s_run) {
         int idx = -1;
-        char url[256];
+        char url[IMG_URL_CAP];
         sceKernelLockMutex(s_mutex, 1, NULL);
         // Fetch the most-recently-requested queued image first.
         unsigned best = 0;
@@ -231,6 +235,7 @@ static vita2d_texture *tex_from_rgba(const unsigned char *rgba, int w, int h)
     if (!t) return NULL;
     unsigned char *dst = vita2d_texture_get_datap(t);
     unsigned int stride = vita2d_texture_get_stride(t);
+    if(!dst || stride < (unsigned)w*4){vita2d_free_texture(t);return NULL;}
     for (int y = 0; y < h; y++)
         memcpy(dst + (size_t)y * stride, rgba + (size_t)y * w * 4, (size_t)w * 4);
     return t;
@@ -241,9 +246,10 @@ static vita2d_texture *tex_from_rgba(const unsigned char *rgba, int w, int h)
 static int static_to_rgba(entry *e, const unsigned char *bytes, int nb)
 {
     int w = 0, h = 0, comp = 0;
+    if (!stbi_info_from_memory(bytes, nb, &w, &h, &comp) || w<1 || h<1 || (long long)w*h>4000000) return 0;
     unsigned char *px = stbi_load_from_memory(bytes, nb, &w, &h, &comp, 4);
     if (!px || w < 1 || h < 1) { free(px); return 0; }
-    const int MAXD = 1600;
+    const int MAXD = 960;
     if (w > MAXD || h > MAXD) {
         int sx = (w + MAXD - 1) / MAXD, sy = (h + MAXD - 1) / MAXD;
         int s = sx > sy ? sx : sy;
@@ -256,15 +262,43 @@ static int static_to_rgba(entry *e, const unsigned char *bytes, int nb)
                     memcpy(dn + ((size_t)y * nw + x) * 4,
                            px + ((size_t)(y * s) * w + (x * s)) * 4, 4);
             free(px); px = dn; w = nw; h = nh;
-        }
+        } else { free(px); return 0; }
     }
     e->rgba = px; e->rgba_w = w; e->rgba_h = h; e->rgba_n = 1; e->rgba_delay[0] = 0;
     return 1;
 }
 
+// Preflight GIF frame count and canvas allocation before full decoding.
+static int gif_frames_bounded(const unsigned char *b,int n)
+{
+    if(n<13)return -1;
+    int w=b[6]|(b[7]<<8),h=b[8]|(b[9]<<8);
+    if(w<1||h<1||(long long)w*h>1000000)return -1;
+    int i=13,frames=0;
+    if(b[10]&128)i+=3*(1<<((b[10]&7)+1));
+    while(i<n){
+        int tag=b[i++];
+        if(tag==0x3b)return frames;
+        if(tag==0x2c){
+            if(i+9>n)return -1;
+            int packed=b[i+8];i+=9;
+            if(packed&128)i+=3*(1<<((packed&7)+1));
+            if(i>=n)return -1;
+            i++;
+            if(++frames>MAX_FRAMES||(long long)w*h*frames*4>4*1024*1024)return 0;
+        }else if(tag==0x21){if(i>=n)return -1;i++;}
+        else return -1;
+        while(i<n){int sz=b[i++];if(!sz)break;if(sz>n-i)return -1;i+=sz;}
+    }
+    return -1;
+}
+
 // Animated GIF -> contiguous RGBA frames (stbi returns one buffer for all frames).
 static int gif_to_rgba(entry *e, const unsigned char *bytes, int nb)
 {
+    int limit=gif_frames_bounded(bytes,nb);
+    if(limit<0)return 0;
+    if(limit==0)return static_to_rgba(e,bytes,nb);
     int *delays = NULL, w = 0, h = 0, frames = 0, comp = 0;
     unsigned char *data = stbi_load_gif_from_memory(bytes, nb, &delays,
                                                     &w, &h, &frames, &comp, 4);
@@ -273,7 +307,7 @@ static int gif_to_rgba(entry *e, const unsigned char *bytes, int nb)
     }
     int nf = frames;
     if (nf > MAX_FRAMES) nf = MAX_FRAMES;
-    long long budget = 8LL * 1024 * 1024;  // cap held pixels to ~8M
+    long long budget = 1LL * 1024 * 1024;  // cap held pixels to ~8M
     if ((long long)w * h > 0) { int by = (int)(budget / ((long long)w * h)); if (nf > by) nf = by; }
     if (nf < 1) nf = 1;
     for (int f = 0; f < nf; f++) {
@@ -306,7 +340,7 @@ static int webp_to_rgba(entry *e, const unsigned char *bytes, int nb)
     int w = (int)info.canvas_width, h = (int)info.canvas_height;
     int nf = (int)info.frame_count;
     if (nf > MAX_FRAMES) nf = MAX_FRAMES;
-    long long budget = 8LL * 1024 * 1024;
+    long long budget = 1LL * 1024 * 1024;
     if ((long long)w * h > 0) { int by = (int)(budget / ((long long)w * h)); if (nf > by) nf = by; }
     if (nf < 1) nf = 1;
     unsigned char *out = malloc((size_t)nf * w * h * 4);
@@ -346,9 +380,12 @@ static int upload_rgba(entry *e)
     int w = e->rgba_w, h = e->rgba_h, n = e->rgba_n, made = 0, cum = 0;
     if (!e->rgba || w < 1 || h < 1) { free(e->rgba); e->rgba = NULL; return 0; }
     for (int f = 0; f < n && f < MAX_FRAMES; f++) {
+        size_t cost=(size_t)((w+63)&~63)*h*4;
+        if(cost>GPU_BUDGET || s_gpu_bytes>GPU_BUDGET-cost)break;
         vita2d_texture *t = tex_from_rgba(e->rgba + (size_t)f * w * h * 4, w, h);
         if (!t) break;
         e->frames[made] = t;
+        e->gpu_bytes+=cost; s_gpu_bytes+=cost;
         if (n > 1) { cum += e->rgba_delay[f]; e->cum_ms[made] = cum; }
         else         e->cum_ms[made] = 0;
         made++;
@@ -363,6 +400,7 @@ static int upload_rgba(entry *e)
 // the graveyard can't hold them all (caller retries next frame).
 static bool entry_to_grave(entry *e)
 {
+    if(e->nframes>GRAVE_MAX-s_ngrave)return false;
     for (int f = 0; f < e->nframes; f++) {
         if (!e->frames[f]) continue;
         if (s_ngrave >= GRAVE_MAX) return false;
@@ -370,6 +408,8 @@ static bool entry_to_grave(entry *e)
         e->frames[f] = NULL;
     }
     e->nframes = 0;
+    if(s_gpu_bytes>=e->gpu_bytes)s_gpu_bytes-=e->gpu_bytes;
+    e->gpu_bytes=0;
     return true;
 }
 
@@ -402,7 +442,7 @@ void imagecache_fini(void)
 // queues a background fetch.
 static entry *touch(const char *url)
 {
-    if (!url || !url[0]) return NULL;
+    if (!url || !url[0] || strlen(url)>=IMG_URL_CAP || strncmp(url,"https://",8)) return NULL;
     entry *ready = NULL;
     sceKernelLockMutex(s_mutex, 1, NULL);
 
@@ -491,6 +531,16 @@ void imagecache_pump(void)
         if (idx < 0) return;
 
         vita2d_wait_rendering_done();  // GPU idle before creating textures
+        // Evict offscreen textures before uploading when near the budget.
+        sceKernelLockMutex(s_mutex,1,NULL);
+        while(s_gpu_bytes>GPU_BUDGET-4*1024*1024){
+            int victim=-1;unsigned oldest=0xffffffff;
+            for(int i=0;i<CACHE_N;i++)if(s_cache[i].state==E_READY&&s_cache[i].seen_frame+2<s_frame&&s_cache[i].used<oldest){oldest=s_cache[i].used;victim=i;}
+            if(victim<0||!entry_to_grave(&s_cache[victim]))break;
+            s_cache[victim].state=E_EMPTY;
+        }
+        while(s_ngrave)vita2d_free_texture(s_graveyard[--s_ngrave]);
+        sceKernelUnlockMutex(s_mutex,1);
         int made = upload_rgba(&s_cache[idx]);
         if (made > 0) s_uploaded = true;  // a new image appeared; force a redraw
 

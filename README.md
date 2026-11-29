@@ -24,6 +24,14 @@ Voice (sound) channels are still in progress and untested. The code is there but
 stays off behind `VOICE_JOIN_ENABLE`, since non-stage voice now needs Discord's
 DAVE end-to-end encryption, and none of it has been exercised on hardware yet.
 
+## Beta 9 changes
+
+- Hardware report: Beta 8 email/password plus authenticator login succeeded. QR remains default, password optional; no authentication changes here.
+- Crash investigation: log ends at inline IME failure followed by CommonDialog initialization. Dump marks ScePafJobDefault stopped; exact faulting application instruction is not established.
+- Use standalone system keyboard, isolate rendering/input during modal keyboard, wait for dialog completion before termination.
+- Preserve long media URL cache keys, bound decoded image sizes, animated frame allocations and approximate texture cache budget. Oversized GIFs show a still preview. No raw media URL in image error logs.
+- Hardware retest required; no claim that the crash is fixed.
+
 ## Beta 8 changes
 
 - Send consistent and truthful VitaDiscord client metadata on native password and MFA requests. This is a compatibility experiment, not verified to resolve server error 60008.

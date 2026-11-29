@@ -534,6 +534,16 @@ int main(void)
         unsigned pressed = pad.buttons & ~prev.buttons;
         prev = pad;
 
+        // Give the system keyboard exclusive ownership of rendering and input.
+        if (inlinekbd_active()) {
+            tw_down = false;
+            vita2d_start_drawing(); vita2d_clear_screen(); vita2d_end_drawing();
+            inlinekbd_present(); vita2d_swap_buffers();
+            browser_ime_pump();
+            if (inlinekbd_active() && (pressed & SCE_CTRL_START)) inlinekbd_close();
+            continue;
+        }
+
         switch (g_state) {
             case ST_QR: {
                 // Add an account / log in via token: Triangle or tap the button.
@@ -657,6 +667,7 @@ int main(void)
 
         pump_qr_login();
         pump_native_login();
+        if (inlinekbd_active()) continue;
         imagecache_pump();  // upload any freshly-fetched avatars (main thread)
 
         // Poll for Wi-Fi and animate the spinner; boot_after_network() picks the next screen.
