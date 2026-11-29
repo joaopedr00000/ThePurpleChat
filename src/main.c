@@ -26,6 +26,7 @@
 #include "ui/ime.h"
 #include "ui/inlinekbd.h"
 #include "voice/voice.h"
+#include "voice/voice_audio.h"
 #include "ui/imagecache.h"
 #include "auth/remoteauth.h"
 #include "auth/native_login.h"
@@ -621,6 +622,7 @@ int main(void)
         sceCtrlPeekBufferPositive(0, &pad, 1);
         unsigned pressed = pad.buttons & ~prev.buttons;
         prev = pad;
+        voice_audio_ptt_set(g_state==ST_HOME && !inlinekbd_active() && voice_active() && (pad.buttons&SCE_CTRL_SELECT));
 
         // Give the system keyboard exclusive ownership of rendering and input.
         if (inlinekbd_active()) {
