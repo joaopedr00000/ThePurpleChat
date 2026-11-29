@@ -164,7 +164,8 @@ static bool open_mode(const char *initial_utf8,bool system,bool secret,int limit
     s_inline_live=false;s_close_result=s_close_attempts=s_dialog_abort_ticks=0;
     s_caret_tick = 0;
     s_kbd_top = 0;  // re-learned via CHANGE_SIZE
-    s_initial[0] = 0;
+    memset(s_initial,0,sizeof s_initial);
+    memset(s_text16,0,sizeof s_text16);
     if (initial_utf8 && initial_utf8[0]) utf8_to_utf16((const uint8_t *)initial_utf8, s_initial);
     memcpy(s_text16, s_initial, sizeof s_text16);
     if (s_initial[0]) utf16_to_utf8(s_initial, (uint8_t *)s_text8);  // seed the UTF-8 view with the draft
@@ -211,15 +212,24 @@ static int finish_inline(void)
     int rc=sceImeClose();
     if(rc>=0||(uint32_t)rc==(uint32_t)SCE_IME_ERROR_NOT_OPENED){
         int result=s_close_result;
+        utf16_to_utf8(s_text16,(uint8_t *)s_text8);
         console_logf("[ime] close rc=0x%08X result=%d",(unsigned)rc,result);
         s_inline_live=false;s_close_result=0;s_close_attempts=0;
         s_done=s_committed=false;
-        if(result==-2){s_pending_dialog=3;return 0;}
+        if(result==-2){memcpy(s_initial,s_text16,sizeof s_initial);s_pending_dialog=3;return 0;}
         s_open=false;return result;
     }
     if((++s_close_attempts%30)==1)console_logf("[ime] close retry rc=0x%08X",(unsigned)rc);
     // Allow libime to process its outstanding requests before retrying next frame.
-    sceImeUpdate();
+    int ur=sceImeUpdate();
+    if((uint32_t)ur==(uint32_t)SCE_IME_ERROR_NOT_OPENED){
+        int result=s_close_result;
+        utf16_to_utf8(s_text16,(uint8_t *)s_text8);
+        s_inline_live=false;s_close_result=0;s_close_attempts=0;
+        s_done=s_committed=false;
+        if(result==-2){memcpy(s_initial,s_text16,sizeof s_initial);s_pending_dialog=3;return 0;}
+        s_open=false;return result;
+    }
     return 0;
 }
 void inlinekbd_request_finish(int commit)
@@ -231,7 +241,9 @@ void inlinekbd_request_finish(int commit)
         return;
     }
     if(s_close_result){
-        if(!commit)s_close_result=-1;
+        // A later button must not change an already accepted Send into Cancel.
+        // It can still cancel an automatic fallback that has not opened yet.
+        if(!commit&&s_close_result==-2)s_close_result=-1;
         return;
     }
     if(commit)utf16_to_utf8(s_text16,(uint8_t*)s_text8);
@@ -250,6 +262,7 @@ int inlinekbd_pump(void)
     if(s_dialog){
         int status=sceImeDialogGetStatus();
         if(status==SCE_COMMON_DIALOG_STATUS_NONE){
+            utf16_to_utf8(s_text16,(uint8_t *)s_text8);
             s_open=s_dialog=false;return -1;
         }
         if(status!=SCE_COMMON_DIALOG_STATUS_FINISHED){
@@ -259,7 +272,7 @@ int inlinekbd_pump(void)
         SceImeDialogResult result={0};
         int r=sceImeDialogGetResult(&result);
         bool ok=!s_abort&&r>=0&&result.button==SCE_IME_DIALOG_BUTTON_ENTER;
-        if(ok)utf16_to_utf8(s_text16,(uint8_t*)s_text8);
+        utf16_to_utf8(s_text16,(uint8_t*)s_text8);
         vita2d_wait_rendering_done();
         int tr=sceImeDialogTerm();
         if(tr<0&&sceImeDialogGetStatus()!=SCE_COMMON_DIALOG_STATUS_NONE){
@@ -276,6 +289,7 @@ int inlinekbd_pump(void)
     if(update<0){
         console_logf("[ime] update failed 0x%08X",(unsigned)update);
         if((uint32_t)update==(uint32_t)SCE_IME_ERROR_NOT_OPENED){
+            utf16_to_utf8(s_text16,(uint8_t *)s_text8);
             s_inline_live=false;s_open=false;return -1;
         }
         memcpy(s_initial,s_text16,sizeof s_initial);
@@ -298,13 +312,13 @@ static void apply_format(int fmt){
     if(cr<0)console_logf("[ime] format caret failed 0x%08x",(unsigned)cr);
 }
 int inlinekbd_format_input(unsigned pressed,unsigned held){
-    if(!s_format||!s_inline_live||s_dialog||!(pressed&SCE_CTRL_START))return 0;
+    if(!s_format||!s_inline_live||s_dialog||s_close_result||!(pressed&SCE_CTRL_START))return 0;
     if(held&SCE_CTRL_LTRIGGER){s_format_sel=(s_format_sel+1)%6;return 1;}
     if(held&SCE_CTRL_RTRIGGER){apply_format(s_format_sel);return 1;}
     return 0;
 }
 void inlinekbd_format_touch(int x,int y){
-    if(!s_format||s_format_y<0||y<s_format_y||y>=s_format_y+25||x<40||x>=40+6*92)return;
+    if(!s_format||s_close_result||s_format_y<0||y<s_format_y||y>=s_format_y+25||x<40||x>=40+6*92)return;
     s_format_sel=(x-40)/92;apply_format(s_format_sel);
 }
 const char *inlinekbd_text(void){return s_text8;}
