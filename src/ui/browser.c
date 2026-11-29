@@ -1,3 +1,4 @@
+#include "ui/phosphor.h"
 #include "ui/browser.h"
 #include "ui/ui.h"
 #include "ui/theme.h"
@@ -34,11 +35,11 @@ static long long now_ms(void)
     return (long long)(t.tick / 1000);
 }
 
-#define CL_VERSION "1.13 beta"  // shown in Settings > About
+#define CL_VERSION "1.14 beta"  // shown in Settings > About
 
 #define RAIL_W     54
 #define SIDE_X     RAIL_W
-#define SIDE_W     206
+#define SIDE_W     (g_settings.font_size==2?238:206)
 #define MSG_X_FULL (SIDE_X + SIDE_W)
 #define MEMBER_W   170
 #define TOPBAR_H   44
@@ -415,7 +416,7 @@ static int   s_sel_count;
 // must match the row heights drawn in draw_sidebar
 static int sidebar_rowh(int r, bool home)
 {
-    return s_rows[r].is_cat ? 27 : (home ? 46 : 34);
+    return s_rows[r].is_cat ? 30 : (home ? 52 : 42);
 }
 static int sidebar_row_y(int upto, bool home)
 {
@@ -2438,6 +2439,7 @@ void browser_touch(int x, int y, int dy, bool tap)
     // Full-screen settings with category rail.
     if (s_settings_open) {
         if(tap&&x>=SCREEN_W-48&&y<48){s_settings_open=false;return;}
+        if(tap&&s_settings_page==2&&x>=SETTINGS_NAV_W+30&&y>=194&&y<236){if(!voice_active())voice_audio_cue(1);else set_toast(TR("Leave call before test","Saia da chamada para testar"));return;}
         if(x<SETTINGS_NAV_W){if(tap)for(int i=0;i<9;i++)if(y>=s_settings_nav_y[i]&&y<s_settings_nav_y[i]+36){s_settings_page=i;s_set_scroll=0;break;}return;}
         if (!tap) {  // drag scrolls the (possibly tall) card
             s_set_scroll -= dy;
@@ -2755,21 +2757,8 @@ void browser_touch(int x, int y, int dy, bool tap)
 }
 
 
-static void nav_symbol(int cx,int cy,int kind,unsigned col,unsigned bg)
-{
-    if(kind==0){
-        ui_rounded_rect(cx-10,cy-7,20,14,5,col);
-        ui_rect(cx-6,cy+5,4,5,col);
-        for(int j=0;j<3;j++)vita2d_draw_fill_circle(cx-5+j*5,cy,1.3f,bg);
-    }else if(kind==1){
-        vita2d_draw_fill_circle(cx-4,cy-5,4,col);
-        vita2d_draw_fill_circle(cx+5,cy-3,3,col);
-        ui_rounded_rect(cx-11,cy+1,14,7,4,col);
-        ui_rounded_rect(cx+3,cy+2,8,6,3,col);
-    }else{
-        vita2d_draw_fill_circle(cx,cy-5,5,col);
-        ui_rounded_rect(cx-9,cy+2,18,8,5,col);
-    }
+static void nav_symbol(int cx,int cy,int kind,unsigned col,unsigned bg){
+    (void)bg;pi_draw(kind==0?PI_CHAT_CIRCLE:kind==1?PI_USERS:PI_USER,cx,cy,30,col);
 }
 
 static void draw_rail(guild *gs, int gcount)
@@ -2851,7 +2840,7 @@ static void draw_rail(guild *gs, int gcount)
     ui_rect(0,SCREEN_H-108,RAIL_W,108,COL_GUILDBAR);
     int dc=SCREEN_H-76;
     vita2d_draw_fill_circle(RAIL_W/2,dc,20,COL_ELEVATED);
-    ui_text_bold(RAIL_W/2-10,dc-12,FS_HEADER,COL_TEXT_BRIGHT,"\xE2\x97\x87");
+    pi_draw(PI_COMPASS,RAIL_W/2,dc,30,COL_TEXT_BRIGHT);
     ui_rect(0,uy-24,RAIL_W,48,COL_GUILDBAR);
     ui_rect(14, uy - 30, RAIL_W - 28, 2, COL_CHAT);
     char murl[256] = "";
@@ -2986,8 +2975,7 @@ static void draw_sidebar(guild *g, bool home)
         for(int i=0;i<3;i++){
             int yy=TOPBAR_H+3+i*32;
             ui_rounded_rect(SIDE_X+8,yy,SIDE_W-16,29,7,COL_ELEVATED);
-            if(i==0)nav_symbol(SIDE_X+24,yy+14,1,COL_TEXT_MUTED,COL_ELEVATED);
-            else ui_text_bold(SIDE_X+16,yy+4,FS_BODY,COL_TEXT_MUTED,i==1?"\xE2\x9C\x8E":"\xE2\x97\x87");
+            pi_draw(i==0?PI_USERS:i==1?PI_NOTEPAD:PI_COMPASS,SIDE_X+24,yy+14,26,COL_TEXT_MUTED);
             ui_text_clip(SIDE_X+42,yy+5,FS_SMALL,COL_TEXT_BRIGHT,lab[i],SIDE_W-52);
         }
         ui_text_bold_clip(SIDE_X+10,top-17,FS_TINY,COL_TEXT_MUTED,TR("DIRECT MESSAGES","MENSAGENS DIRETAS"),SIDE_W-20);
@@ -3032,8 +3020,8 @@ static void draw_sidebar(guild *g, bool home)
     ui_text_bold_clip(SIDE_X+12,nav_y+8,FS_SMALL,COL_TEXT_BRIGHT,store_me_name(),SIDE_W-92);
     const char *st=s_my_status==1?TR("Online","Online"):s_my_status==2?TR("Idle","Ausente"):s_my_status==3?TR("Do not disturb","Não perturbe"):TR("Invisible","Invisível");
     ui_text_clip(SIDE_X+12,nav_y+25,FS_TINY,COL_TEXT_MUTED,st,SIDE_W-92);
-    ui_text_bold(SIDE_X+SIDE_W-70,nav_y+14,FS_HEADER,voice_active()&&!voice_audio_muted()?COL_GREEN:COL_TEXT_MUTED,"\xE2\x99\xAA");
-    ui_text_bold(SIDE_X+SIDE_W-29,nav_y+13,FS_HEADER,COL_TEXT_BRIGHT,"\xE2\x9A\x99");
+    pi_draw(voice_active()&&!voice_audio_muted()?PI_MICROPHONE:PI_MICROPHONE_SLASH,SIDE_X+SIDE_W-58,nav_y+24,28,voice_active()&&!voice_audio_muted()?COL_GREEN:COL_TEXT_MUTED);
+    pi_draw(PI_GEAR,SIDE_X+SIDE_W-20,nav_y+24,28,COL_TEXT_BRIGHT);
 }
 
 // Cache of shaped (circle/squircle) RGBA icon textures: mask each source into an
@@ -3766,7 +3754,7 @@ static void draw_topbar(const channel *cc, int msg_w)
         {
             int ax = rx - 26;
             const char *gl = s_members_collapsed ? "\xE2\x80\xB9" : "\xE2\x80\xBA";  // chevron
-            ui_text_bold(ax + 7, 11, FS_HEADER, COL_TEXT_MUTED, gl);
+            pi_draw(s_members_collapsed?PI_CARET_LEFT:PI_CARET_RIGHT,ax+13,TOPBAR_H/2,24,COL_TEXT_MUTED);
             s_memtoggle_r[0] = ax; s_memtoggle_r[1] = 0;
             s_memtoggle_r[2] = 26; s_memtoggle_r[3] = TOPBAR_H;
             rx = ax;
@@ -3775,33 +3763,24 @@ static void draw_topbar(const channel *cc, int msg_w)
             int bx=rx-42;bool active=voice_active()&&!strcmp(voice_channel_id(),c->id);
             ui_rounded_rect(bx,8,36,34,10,active?COL_RED:COL_ELEVATED);
             // Compact phone handset drawn without external assets.
-            ui_text_bold(bx+8,13,FS_HEADER,active?COL_WHITE:COL_GREEN,active?"X":"\xE2\x98\x8E");
+            pi_draw(active?PI_PHONE_DISCONNECT:PI_PHONE,bx+18,TOPBAR_H/2,28,active?COL_WHITE:COL_TEXT_BRIGHT);
             s_call_x0=bx;s_call_x1=bx+36;rx=bx;
         }
         // Pins
-        int pw = ui_text_bold_w(FS_SMALL, TR("Pins","Fixadas")) + 20;
-        int px = rx - pw - 8;
-        ui_rounded_rect(px, 9, pw, 24, 8, COL_ELEVATED);
-        ui_text_bold(px + 10, 14, FS_SMALL, COL_TEXT_BRIGHT, TR("Pins","Fixadas"));
+        int pw=38,px=rx-pw;pi_draw(PI_PUSH_PIN,px+19,TOPBAR_H/2,27,COL_TEXT_BRIGHT);
         s_pin_btn_x0 = px; s_pin_btn_x1 = px + pw;
         rx = px;
         // Search (guild view).
         s_search_btn_x0 = s_search_btn_x1 = -1;
         if (s_have_open) {
-            int sw = ui_text_bold_w(FS_SMALL, TR("Search","Buscar")) + 16;
-            int sx = rx - sw - 8;
-            ui_rounded_rect(sx, 9, sw, 24, 8, COL_ELEVATED);
-            ui_text_bold(sx + 10, 14, FS_SMALL, COL_TEXT_BRIGHT, TR("Search","Buscar"));
+            int sw=38,sx=rx-sw;pi_draw(PI_MAGNIFYING_GLASS,sx+19,TOPBAR_H/2,27,COL_TEXT_BRIGHT);
             s_search_btn_x0 = sx; s_search_btn_x1 = sx + sw;
             rx = sx;
         }
         // Threads (text/announce).
         s_thr_btn_x0 = s_thr_btn_x1 = -1;
         if (c->type == CH_TEXT || c->type == CH_ANNOUNCE) {
-            int tw2 = ui_text_bold_w(FS_SMALL, TR("Threads","Tópicos")) + 20;
-            int tx2 = rx - tw2 - 8;
-            ui_rounded_rect(tx2, 9, tw2, 24, 8, COL_ELEVATED);
-            ui_text_bold(tx2 + 10, 14, FS_SMALL, COL_TEXT_BRIGHT, TR("Threads","Tópicos"));
+            int tw2=38,tx2=rx-tw2;pi_draw(PI_LIST,tx2+19,TOPBAR_H/2,27,COL_TEXT_BRIGHT);
             s_thr_btn_x0 = tx2; s_thr_btn_x1 = tx2 + tw2;
             rx = tx2;
         }
@@ -3809,7 +3788,7 @@ static void draw_topbar(const channel *cc, int msg_w)
         // Channel-column collapse arrow (far left): toggles the channel drawer,
         // mirroring the member arrow on the right.
         const char *cg = s_channels_collapsed ? "\xE2\x80\xBA" : "\xE2\x80\xB9";  // chevron
-        ui_text_bold(g_msg_x + 8, 11, FS_HEADER, COL_TEXT_MUTED, cg);
+        pi_draw(s_channels_collapsed?PI_CARET_RIGHT:PI_CARET_LEFT,g_msg_x+13,TOPBAR_H/2,24,COL_TEXT_MUTED);
         s_chtoggle_r[0] = g_msg_x; s_chtoggle_r[1] = 0; s_chtoggle_r[2] = 26; s_chtoggle_r[3] = TOPBAR_H;
 
         int base = g_msg_x + 26;  // content after the collapse arrow
@@ -3821,9 +3800,9 @@ static void draw_topbar(const channel *cc, int msg_w)
         } else {
             bool dm = (c->type == CH_DM || c->type == CH_GROUP_DM);
             if(dm){char u[256]="";if(c->recipient_id[0]&&c->avatar[0])snprintf(u,sizeof u,"https://cdn.discordapp.com/avatars/%s/%s.png?size=64",c->recipient_id,c->avatar);draw_avatar(base+17,TOPBAR_H/2,15,u,c->name,COL_BLURPLE);namex=base+37;}
-            else    ui_text(base + 6, 14, FS_HEADER, COL_TEXT_MUTED, "#");
+            else pi_draw(PI_HASH,base+12,TOPBAR_H/2,24,COL_TEXT_MUTED);
         }
-        ui_text_bold_clip(namex, 14, FS_HEADER, COL_TEXT_BRIGHT, c->name, rx - namex - 8);
+        if(rx>namex+8)ui_text_bold_clip(namex,11,FS_HEADER,COL_TEXT_BRIGHT,c->name,rx-namex-8);
         // Channel topic after the name (single line, clipped), like Discord.
         if (c->topic[0]) {
             int namew = ui_text_bold_w(FS_HEADER, c->name);
@@ -4261,13 +4240,10 @@ static void draw_messages(void)
     ui_rounded_rect(g_msg_x+5,cb_y,msg_w-10,cb_h,7,COL_ELEVATED);
     // Fluxer-style composer: plus at left, tools at right, larger editable area.
     int cy=cb_y+cb_h/2;
-    ui_rect(g_msg_x+19,cy-1,16,2,COL_TEXT_MUTED);ui_rect(g_msg_x+26,cy-8,2,16,COL_TEXT_MUTED);
-    ui_text_bold(msg_right-94,cy-10,FS_BODY,COL_TEXT_MUTED,"@");
-    ui_rounded_rect(msg_right-64,cy-9,21,18,3,COL_TEXT_MUTED);
-    ui_rect(msg_right-62,cy-7,17,14,COL_ELEVATED);
-    vita2d_draw_fill_circle(msg_right-56,cy-3,2,COL_TEXT_MUTED);
-    ui_rect(msg_right-60,cy+3,13,3,COL_TEXT_MUTED);
-    ui_draw_emoji(k_react[0],msg_right-33,cy-11,22);
+    pi_draw(PI_PLUS,g_msg_x+26,cy,28,COL_TEXT_MUTED);
+    pi_draw(PI_AT,msg_right-85,cy,26,COL_TEXT_MUTED);
+    pi_draw(PI_IMAGE,msg_right-54,cy,26,COL_TEXT_MUTED);
+    pi_draw(PI_SMILEY,msg_right-22,cy,26,COL_TEXT_MUTED);
     if(c){char ph[128];bool dm=c->type==CH_DM||c->type==CH_GROUP_DM;
         snprintf(ph,sizeof ph,TR("Message %s%s","Enviar mensagem para %s%s"),dm?"@":"#",c->name);
         ui_text_clip(g_msg_x+44,cb_y+10,FS_BODY,COL_TEXT_MUTED,ph,msg_w-151);
@@ -4570,13 +4546,13 @@ static void draw_settings(void)
     ui_text_bold_clip(60,15,FS_BODY,COL_TEXT_BRIGHT,store_me_name(),SETTINGS_NAV_W-70);
     ui_text_clip(60,36,FS_SMALL,COL_TEXT_MUTED,TR("Settings","Configurações"),SETTINGS_NAV_W-70);
     const char *lab[]={TR("Account","Conta"),TR("Data and privacy","Dados e privacidade"),TR("Voice & video","Voz e vídeo"),TR("Appearance","Aparência"),TR("Accessibility","Acessibilidade"),TR("System","Sistema"),TR("Language and time","Idioma e horário"),TR("Developer","Desenvolvedor"),TR("Log out","Sair")};
-    const char *ico[]={"@","!","\xE2\x99\xAA","\xE2\x97\x8F","A","\xE2\x9A\x99","Aa","<>","X"};
+    const phosphor_icon ico[]={PI_USER,PI_SHIELD,PI_MICROPHONE,PI_PAINT_BRUSH,PI_TEXT_AA,PI_MONITOR,PI_TRANSLATE,PI_CODE,PI_SIGN_OUT};
     ui_text(14,84,FS_TINY,COL_TEXT_MUTED,TR("USER SETTINGS","CONFIGURAÇÕES DE USUÁRIO"));
     ui_text(14,188,FS_TINY,COL_TEXT_MUTED,TR("EXPERIENCE","EXPERIÊNCIA"));
     ui_rect(12,416,SETTINGS_NAV_W-24,1,COL_DIVIDER);
     for(int i=0;i<9;i++){int yy=s_settings_nav_y[i];if(i==s_settings_page)ui_rounded_rect(8,yy,SETTINGS_NAV_W-16,36,8,COL_SELECTED);
         unsigned col=i==8?COL_RED:i==s_settings_page?COL_TEXT_BRIGHT:COL_TEXT_MUTED;
-        ui_text_bold(20,yy+8,FS_BODY,col,ico[i]);ui_text_clip(49,yy+8,FS_BODY,col,lab[i],SETTINGS_NAV_W-57);
+        pi_draw(ico[i],29,yy+18,27,col);ui_text_clip(49,yy+8,FS_BODY,col,lab[i],SETTINGS_NAV_W-57);
     }
     const int cx=SETTINGS_NAV_W+30,cw=SCREEN_W-cx-40;
     int y=88;
@@ -4585,7 +4561,7 @@ static void draw_settings(void)
     memset(s_set_av_r,0,sizeof s_set_av_r);memset(s_set_name_r,0,sizeof s_set_name_r);memset(s_set_sw_r,0,sizeof s_set_sw_r);
     s_set_lo_y=s_set_eb_y=-1000;
     ui_text_bold(cx,26,FS_TITLE,COL_TEXT_BRIGHT,lab[s_settings_page]);
-    ui_rounded_rect(SCREEN_W-42,12,30,30,15,COL_ELEVATED);ui_text_bold(SCREEN_W-33,17,FS_BODY,COL_TEXT_BRIGHT,"X");
+    ui_rounded_rect(SCREEN_W-42,12,30,30,15,COL_ELEVATED);pi_draw(PI_X,SCREEN_W-27,27,25,COL_TEXT_BRIGHT);
     ui_rect(cx,67,cw,1,COL_DIVIDER);
     if(s_settings_page==0){
         ui_rounded_rect(cx,y,cw,78,10,COL_ELEVATED);draw_avatar(cx+42,y+39,29,u,store_me_name(),COL_BLURPLE);
@@ -4610,11 +4586,12 @@ static void draw_settings(void)
         ui_text_bold(cx,y,FS_HEADER,COL_TEXT_BRIGHT,TR("Voice status","Estado da voz"));y+=36;
         ui_text_clip(cx,y,FS_BODY,COL_TEXT,voice_active()?voice_status():TR("No active call","Nenhuma chamada ativa"),cw);y+=32;
         ui_text_clip(cx,y,FS_BODY,COL_TEXT,voice_audio_mic_available()?voice_audio_muted()?TR("Microphone muted","Microfone silenciado"):TR("Microphone enabled","Microfone ativado"):TR("Microphone unavailable","Microfone indisponível"),cw);y+=38;
+        ui_rounded_rect(cx,y,cw,42,8,COL_ELEVATED);pi_draw(PI_SPEAKER_HIGH,cx+24,y+21,28,COL_TEXT_BRIGHT);ui_text_bold(cx+48,y+9,FS_BODY,COL_TEXT_BRIGHT,TR("Test sound","Testar som"));y+=56;
         ui_text_wrapped(cx,y,FS_SMALL,COL_TEXT_MUTED,TR("Voice is experimental. The microphone starts muted; use the call controls to enable it. Video is not supported yet.","A voz é experimental. O microfone começa silenciado; use os controles da chamada para ativá-lo. Vídeo ainda não é suportado."),cw,21);return;
     }
     if(s_settings_page==7){ui_text_bold(cx,y,FS_HEADER,COL_TEXT_BRIGHT,"VitaDiscord " CL_VERSION);ui_text(cx,y+35,FS_SMALL,COL_TEXT_MUTED,"Log: ux0:data/cordless/log.txt");return;}
     if(s_settings_page==8){ui_text_wrapped(cx,y,FS_BODY,COL_TEXT,TR("Sign out of the current account?","Sair da conta atual?"),cw,24);y+=66;s_set_lo_y=y;ui_rounded_rect(cx,y,cw,SET_BTN_H,8,COL_RED);ui_text_bold(cx+14,y+8,FS_BODY,COL_WHITE,TR("Log Out","Sair da conta"));return;}
-    const char *names[]={TR("Theme","Tema"),TR("Accent","Cor de destaque"),TR("Font Size","Tamanho da fonte"),TR("Density","Densidade"),TR("Clock","Relógio"),TR("Open To","Abrir em"),TR("Low Battery","Economia de bateria"),TR("Language","Idioma")};
+    const char *names[]={TR("Theme","Tema"),TR("Accent","Cor de destaque"),TR("UI scale","Escala da interface"),TR("Density","Densidade"),TR("Clock","Relógio"),TR("Open To","Abrir em"),TR("Low Battery","Economia de bateria"),TR("Language","Idioma")};
     const char *fs[]={TR("Small","Pequena"),TR("Medium","Média"),TR("Large","Grande")};
     const char *val[]={g_settings.theme?TR("Light","Claro"):TR("Dark","Escuro"),"",fs[g_settings.font_size%3],g_settings.density?TR("Compact","Compacto"):TR("Cozy","Confortável"),g_settings.clock_24h?TR("24-hour","24 horas"):TR("12-hour","12 horas"),g_settings.open_last?TR("Last channel","Último canal"):TR("Home","Início"),g_settings.low_battery?TR("On","Sim"):TR("Off","Não"),g_settings.language?"English":"Português (BR)"};
     for(int i=0;i<SET_NAPP;i++){
@@ -5276,7 +5253,7 @@ static void discover_touch(int x,int y,int dy,bool tap){
 static void discover_draw(void){
     ui_rect(0,0,SCREEN_W,SCREEN_H,COL_CHAT);
     ui_rect(0,0,194,SCREEN_H,COL_SIDEBAR);
-    ui_text_bold(12,14,FS_HEADER,COL_TEXT_BRIGHT,"<");
+    pi_draw(PI_CARET_LEFT,25,25,28,COL_TEXT_BRIGHT);
     ui_text_bold(42,14,FS_TITLE,COL_TEXT_BRIGHT,TR("Discover","Descubra"));
     ui_rounded_rect(8,65,178,42,8,COL_SELECTED);ui_text_bold(20,78,FS_BODY,COL_TEXT_BRIGHT,TR("Servers","Servidores"));
     ui_text(20,124,FS_BODY,COL_TEXT_MUTED,TR("Join by invite","Entrar por convite"));

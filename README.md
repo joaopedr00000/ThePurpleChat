@@ -24,6 +24,13 @@ Voice (sound) channels are still in progress and untested. The code is there but
 stays off behind `VOICE_JOIN_ENABLE`, since non-stage voice now needs Discord's
 DAVE end-to-end encryption, and none of it has been exercised on hardware yet.
 
+## Beta 14 changes
+- Original Phosphor SVGs (same icon library as Fluxer), rasterized via NanoSVG, licensed notices bundled. Replaces primary navigation/settings/header/composer glyph substitutes.
+- Larger sidebar rows and controls, larger default text profile for new installs, Settings > Accessibility > UI scale. Existing preference preserved.
+- Independent local join/leave cues and Voice & video sound test; diagnostic logs for assignment and audio output. Remote voice interoperability remains unverified.
+- Upstream icons: https://github.com/phosphor-icons/core (2b75f3ad12b420c9504ef05df8d2564a28f8500e). NanoSVG: https://github.com/memononen/nanosvg.
+- Authentication unchanged.
+
 ## Beta 13 changes
 - Desktop-style dark layout directly based on the supplied screenshots, scaled to 960x544: narrower rail/sidebar, fixed account strip, quick navigation, rounded composer, DM avatar header and empty conversation presentation.
 - Full-screen settings with category rail, preserving actual account, appearance, accessibility, system and language actions. Privacy and voice pages report limitations rather than pretending to implement unsupported controls.

@@ -60,7 +60,7 @@ static const unsigned ACCENTS[] = {
 static const int FS_TABLE[3][R_COUNT] = {
     // TINY SMALL CHANNEL BODY HEADER TITLE
     {  11,  13,   14,     15,  16,    18 },  // small
-    {  12,  14,   16,     17,  18,    20 },  // medium
+    {  13,  15,   17,     18,  20,    22 },  // medium
     {  14,  16,   18,     20,  22,    24 },  // large
 };
 

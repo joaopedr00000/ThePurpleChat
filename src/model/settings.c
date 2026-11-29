@@ -18,7 +18,7 @@ static void defaults(void)
     memset(&g_settings, 0, sizeof g_settings);
     g_settings.theme       = 0;  // dark
     g_settings.accent      = 0;  // blurple
-    g_settings.font_size   = 1;  // medium
+    g_settings.font_size   = 2;  // large, Vita accessibility default
     g_settings.density     = 0;  // cozy
     g_settings.clock_24h   = 0;  // 12-hour
     g_settings.open_last   = 0;  // Home

@@ -104,7 +104,7 @@ static int rx_worker(SceSize sz, void *p)
     unsigned packets=0,outer=0,no_key=0,inner=0,decoded=0,outfail=0,ticks=0;
     while (s_run) {
         memset(mix, 0, sizeof mix);
-        // Local join cue: two short gentle tones, independent of Discord voice.
+        // Local join cue remains available when transport is ready.
         if(ticks<8){unsigned period=ticks<4?80:60;for(unsigned i=0;i<VA_FRAME_SAMPLES;i++){int phase=(i+ticks*VA_FRAME_SAMPLES)%period;int v=(phase<(int)period/2?phase:(int)period-phase)*160-1600;mix[i*2]=mix[i*2+1]=(int16_t)v;}}
         for (int guard = 0; guard < 64 && s_run; guard++) {  // drain this tick's packets
             // Dedicated UDP socket; do not queue real-time audio behind HTTPS.
@@ -279,7 +279,7 @@ int voice_audio_start(int udp_fd, unsigned ssrc, const unsigned char secret_key[
 #endif
     if(nb<0){int fl=fcntl(s_udp,F_GETFL,0);if(fl>=0)nb=fcntl(s_udp,F_SETFL,fl|O_NONBLOCK);}
     console_logf("[voice] UDP nonblocking result=%d",nb);
-    if(nb<0)return -1;
+    if(nb<0){console_logf("[voice] UDP setup failed before audio port");return -1;}
 
     s_aport = sceAudioOutOpenPort(SCE_AUDIO_OUT_PORT_TYPE_MAIN, VA_FRAME_SAMPLES,
                                   48000, SCE_AUDIO_OUT_MODE_STEREO);
@@ -339,4 +339,20 @@ void voice_audio_stop(void)
         sceAudioOutReleasePort(s_aport);s_aport=-1;s_played=0;
     }
     s_udp = -1;
+}
+
+void voice_audio_cue(int enter){
+    int port=sceAudioOutOpenPort(SCE_AUDIO_OUT_PORT_TYPE_MAIN,960,48000,SCE_AUDIO_OUT_MODE_STEREO);
+    if(port<0)port=sceAudioOutOpenPort(SCE_AUDIO_OUT_PORT_TYPE_BGM,960,48000,SCE_AUDIO_OUT_MODE_STEREO);
+    console_logf("[cue] %s port=%d",enter?"join":"leave",port);
+    if(port<0)return;
+    int vol[2]={SCE_AUDIO_VOLUME_0DB,SCE_AUDIO_VOLUME_0DB};
+    console_logf("[cue] volume=%d",sceAudioOutSetVolume(port,SCE_AUDIO_VOLUME_FLAG_L_CH|SCE_AUDIO_VOLUME_FLAG_R_CH,vol));
+    int16_t pcm[1920];int fail=0;
+    for(int j=0;j<10;j++){
+        int period=enter?(j<5?96:72):(j<5?72:96);
+        for(int i=0;i<960;i++){int q=(j*960+i)%period;int v=(q<period/2?q:period-q)*200-period*50;int gain=j==0?i:j==9?959-i:960;pcm[2*i]=pcm[2*i+1]=(int16_t)(v*gain/960);}
+        int r=sceAudioOutOutput(port,pcm);if(r<0){fail=r;break;}
+    }
+    sceAudioOutOutput(port,NULL);sceAudioOutReleasePort(port);console_logf("[cue] result=%d",fail);
 }

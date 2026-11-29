@@ -378,11 +378,12 @@ static int worker(SceSize argsz, void *argp)
     // wait for the main gateway to deliver the voice server assignment
     int64_t start = now_ms();
     while(s_run&&(!__atomic_load_n(&s_have_server,__ATOMIC_ACQUIRE)||!__atomic_load_n(&s_have_state,__ATOMIC_ACQUIRE))){
-        if (now_ms() - start > 10000) { console_logf("[voice] no server update"); goto done; }
+        if (now_ms() - start > 10000) { console_logf("[voice] assignment timeout: state=%d server=%d",s_have_state,s_have_server);s_status="Voice assignment timeout"; goto done; }
         sceKernelDelayThread(30 * 1000);
     }
     if (!s_run) goto done;
     console_logf("[voice] state and server received");
+    voice_audio_cue(1);
     if(s_ring_private){int r=discord_ring_call(s_chan,s_token,s_cacert);console_logf("[voice] private ring HTTP=%d",r);s_ring_private=0;}
 
     // build a wss URL from the endpoint (may arrive as bare host[:port])
@@ -615,4 +616,5 @@ void voice_leave(void)
     s_active=0;s_connected=0;s_have_server=s_have_state=s_media_ready=0;
     s_chan[0] = '\0';
     s_status = "Idle";
+    voice_audio_cue(0);
 }

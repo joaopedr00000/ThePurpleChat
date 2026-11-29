@@ -16,7 +16,7 @@ include("${VITASDK}/share/vita.cmake" REQUIRED)
 ## App identity ---------------------------------------------------------------
 set(VITA_APP_NAME  "VitaDiscord")
 set(VITA_TITLEID   "CRDL00001")
-set(VITA_VERSION   "01.13")
+set(VITA_VERSION   "01.14")
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_CXX_STANDARD 17)
@@ -63,6 +63,7 @@ add_executable(${PROJECT_NAME}
   src/ui/photo.c
   src/ui/camera.c
   src/ui/theme.c
+  src/ui/phosphor.c
   src/ui/ui.c
   src/ui/browser.c
   src/ui/imagecache.c
@@ -70,7 +71,20 @@ add_executable(${PROJECT_NAME}
   third_party/stb_impl.c
 )
 
+# Embed original SVG paths into a generated C string array.
+set(PI_NAMES chat-circle users compass notepad plus gear microphone microphone-slash phone phone-disconnect push-pin magnifying-glass caret-left caret-right hash user shield paint-brush monitor translate code sign-out smiley image at x list text-aa arrow-down speaker-slash speaker-high)
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/phosphor_data.h" "static const char *const pi_svg[] = {\n")
+foreach(PI IN LISTS PI_NAMES)
+  file(READ "${CMAKE_SOURCE_DIR}/third_party/phosphor/${PI}.svg" SVG)
+  string(REPLACE "currentColor" "#ffffff" SVG "${SVG}")
+  string(REPLACE "\n" "" SVG "${SVG}")
+  string(REPLACE "\r" "" SVG "${SVG}")
+  string(REPLACE "\"" "\\\"" SVG "${SVG}")
+  file(APPEND "${CMAKE_CURRENT_BINARY_DIR}/phosphor_data.h" "\"${SVG}\",\n")
+endforeach()
+file(APPEND "${CMAKE_CURRENT_BINARY_DIR}/phosphor_data.h" "};\n")
 target_include_directories(${PROJECT_NAME} PRIVATE
+  ${CMAKE_CURRENT_BINARY_DIR}
   src
   third_party
   third_party/mbedtls/include
@@ -152,4 +166,6 @@ vita_create_vpk(${PROJECT_NAME}.vpk ${VITA_TITLEID} ${PROJECT_NAME}.self
   FILE    assets/fonts/Inter-Regular.ttf   data/fonts/Inter-Regular.ttf
   FILE    assets/fonts/Inter-SemiBold.ttf  data/fonts/Inter-SemiBold.ttf
   FILE    assets/emoji_atlas.png           data/emoji_atlas.png
+  FILE    third_party/licenses/Phosphor.txt data/licenses/Phosphor.txt
+  FILE    third_party/licenses/NanoSVG.txt data/licenses/NanoSVG.txt
 )
