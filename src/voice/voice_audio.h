@@ -28,6 +28,8 @@ void voice_audio_set_muted(int muted);
 int voice_audio_muted(void);
 int voice_audio_mic_available(void);
 unsigned voice_audio_received(void);
+int voice_audio_local_speaking(void);
+int voice_audio_remote_speaking(unsigned ssrc);
 
 // Play a local join (nonzero) or leave (zero) audio cue.
 void voice_audio_cue(int enter);
@@ -42,6 +44,7 @@ int voice_mic_test_level(void);
 typedef struct {
     int (*my_key)(uint8_t generation, uint8_t key[16]);
     int (*sender_key)(unsigned ssrc, uint8_t generation, uint8_t key[16]);
+    unsigned (*revision)(void); // zero while media keys are not ready
 } voice_dave_hooks;
 void voice_audio_set_dave(const voice_dave_hooks *h);
 #endif

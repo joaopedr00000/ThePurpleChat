@@ -5330,8 +5330,11 @@ static void draw_call_panel(void){
     for(int i=0;i<n;i++){
         int x=24+(i%4)*232,y=96+(i/4)*120;char name[80];
         store_lock();const char *nick=!strcmp(peers[i].id,store_me_id())?store_me_name():store_member_nick(peers[i].id);snprintf(name,sizeof name,"%s",nick&&nick[0]?nick:peers[i].id);store_unlock();
+        int speaking=voice_peer_speaking(peers[i].id);
+        if(speaking)ui_rounded_rect(x-2,y-2,220,112,12,RGBA8(35,165,90,255));
         ui_rounded_rect(x,y,216,108,10,COL_ELEVATED);
         draw_avatar(x+108,y+34,24,"",name,COL_BLURPLE);
+        if(speaking)pi_draw(PI_MICROPHONE,x+194,y+18,22,RGBA8(35,165,90,255));
         ui_text_clip(x+12,y+64,FS_BODY,COL_TEXT_BRIGHT,name,192);
         if(peers[i].streaming||peers[i].video)ui_text_clip(x+12,y+88,FS_TINY,COL_GREEN,peers[i].streaming?TR("Streaming (view unsupported)","Ao vivo (sem player)"):TR("Camera on","Câmera ligada"),192);
     }

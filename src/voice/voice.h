@@ -4,6 +4,7 @@
 typedef struct {char id[24];char channel[24];int streaming;int video;} voice_peer;
 void voice_peer_update(const char *id,const char *channel,int streaming,int video);
 int voice_peers(const char *channel,voice_peer *out,int max);
+int voice_peer_speaking(const char *id);
 void voice_incoming_update(const char *channel,int ringing);
 int voice_incoming(char *channel);
 int voice_accept(const char *channel,const char *token,const char *ca);

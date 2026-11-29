@@ -48,6 +48,7 @@ static char s_guild[24], s_chan[24], s_token[128], s_cacert[256];
 
 // Server assignment from the main gateway (VOICE_SERVER_UPDATE + STATE_UPDATE).
 static volatile int s_have_server,s_have_state,s_media_ready;
+static unsigned s_key_revision=1;
 static int s_ring_private;
 static char s_vtoken[256], s_endpoint[128], s_session[64], s_user[24];
 
@@ -90,6 +91,9 @@ static uint64_t str_to_u64(const char *s)
 // ssrc <-> user_id map, learned from incoming op5 Speaking events.
 #define VOICE_SSRC_MAP_N 16
 static struct { unsigned ssrc; char uid[24]; } s_ssrc_map[VOICE_SSRC_MAP_N];
+static unsigned dave_key_revision(void){return __atomic_load_n(&s_media_ready,__ATOMIC_ACQUIRE)?__atomic_load_n(&s_key_revision,__ATOMIC_ACQUIRE):0;}
+static void dave_media_pause(void){__atomic_store_n(&s_media_ready,0,__ATOMIC_RELEASE);__atomic_add_fetch(&s_key_revision,1,__ATOMIC_ACQ_REL);}
+static void dave_media_resume(void){__atomic_store_n(&s_media_ready,1,__ATOMIC_RELEASE);}
 
 static void dave_note_speaker(json_t *d)
 {
@@ -98,7 +102,7 @@ static void dave_note_speaker(json_t *d)
     const char *uid = json_string_value(json_object_get(d, "user_id"));
     if (!ssrc || !uid) return;
     for (int i = 0; i < VOICE_SSRC_MAP_N; i++)
-        if (s_ssrc_map[i].ssrc == ssrc) { snprintf(s_ssrc_map[i].uid, 24, "%s", uid); return; }
+        if(s_ssrc_map[i].ssrc==ssrc){if(strcmp(s_ssrc_map[i].uid,uid)){snprintf(s_ssrc_map[i].uid,24,"%s",uid);__atomic_add_fetch(&s_key_revision,1,__ATOMIC_ACQ_REL);}return;}
     for (int i = 0; i < VOICE_SSRC_MAP_N; i++)
         if (!s_ssrc_map[i].ssrc) { s_ssrc_map[i].ssrc = ssrc; snprintf(s_ssrc_map[i].uid, 24, "%s", uid); return; }
 }
@@ -110,6 +114,17 @@ static const char *dave_uid_for_ssrc(unsigned ssrc)
     return NULL;
 }
 #endif  // VOICE_DAVE_ENABLE
+
+int voice_peer_speaking(const char *id){
+    if(!id||!id[0]||!s_active||!s_connected)return 0;
+    if(!strcmp(id,s_user))return voice_audio_local_speaking();
+#if VOICE_DAVE_ENABLE
+    unsigned ssrc=0;dave_lock();for(int i=0;i<VOICE_SSRC_MAP_N;i++)if(!strcmp(s_ssrc_map[i].uid,id)){ssrc=s_ssrc_map[i].ssrc;break;}dave_unlock();
+    return voice_audio_remote_speaking(ssrc);
+#else
+    return 0;
+#endif
+}
 
 static int64_t now_ms(void)
 {
@@ -200,7 +215,7 @@ static int dave_handle_json(ws_client *ws, int op, json_t *d)
     case DAVE_OP_EXECUTE_TRANSITION: {
         int tid = (int)json_integer_value(json_object_get(d, "transition_id"));
         console_logf("[dave] execute_transition tid=%d", tid);
-        if(s_dave_pending_tid==tid&&s_dave&&dave_established(s_dave)){s_dave_pending_tid=-1;s_media_ready=1;console_logf("[dave] media ready");}
+        if(s_dave_pending_tid==tid&&s_dave&&dave_established(s_dave)){s_dave_pending_tid=-1;dave_media_resume();console_logf("[dave] media ready");}
         return 1;
     }
     case DAVE_OP_PREPARE_EPOCH: {
@@ -260,11 +275,11 @@ static void dave_handle_binary(ws_client *ws, const uint8_t *msg, size_t n)
     case DAVE_OP_WELCOME:{
         if(pn<2){console_logf("[dave] missing transition id");break;}
         unsigned tid=((unsigned)pl[0]<<8)|pl[1];
-        s_media_ready=0;
+        dave_media_pause();
         int rc=op==DAVE_OP_WELCOME?dave_on_welcome(s_dave,pl+2,pn-2,NULL,0):dave_on_commit(s_dave,pl+2,pn-2);
         console_logf("[dave] transition %u apply=%d",tid,rc);
         if(rc==0&&dave_established(s_dave)){
-            if(tid==0){s_dave_pending_tid=-1;s_media_ready=1;console_logf("[dave] initial media keys ready");}
+            if(tid==0){s_dave_pending_tid=-1;dave_media_resume();console_logf("[dave] initial media keys ready");}
             else{s_dave_pending_tid=(int)tid;json_t *r=json_pack("{s:i,s:{s:i}}","op",DAVE_OP_READY_FOR_TRANSITION,"d","transition_id",tid);vws_send(ws,r);json_decref(r);}
         }else{
             json_t *r=json_pack("{s:i,s:{s:i}}","op",DAVE_OP_INVALID_COMMIT_WELCOME,"d","transition_id",tid);vws_send(ws,r);json_decref(r);
@@ -303,7 +318,7 @@ static int dave_peer_key(unsigned ssrc, uint8_t gen, uint8_t key[16])
     return r;
 }
 
-static const voice_dave_hooks s_dave_audio_hooks = { dave_my_key, dave_peer_key };
+static const voice_dave_hooks s_dave_audio_hooks = { dave_my_key, dave_peer_key, dave_key_revision };
 #endif
 
 static int udp_discover(const char *ip, int port, unsigned ssrc)
