@@ -12,6 +12,7 @@
 #include "auth/privatefile.h"
 #include <mbedtls/platform_util.h>
 #include <psp2/io/stat.h>
+#include <psp2/io/dirent.h>
 #include "media/video_player.h"
 #include "media/audio_player.h"
 #include "media/record.h"
@@ -1019,7 +1020,8 @@ void browser_ime_pump(void)
 
 static volatile int s_uploading;  // an upload is in flight
 static int          s_attach_open;  // attachment source sheet
-static int          s_attach_r[4][4];
+#define ATTACH_COUNT 5
+static int          s_attach_r[ATTACH_COUNT][4];
 static int s_attach_sel;  // [0]=library [1]=camera hit rects
 // an upload carries either a file path (photo library) or an in-memory
 // bytes/len buffer (camera JPEG)
@@ -1063,6 +1065,147 @@ static void attach_photo(void)
     snprintf(u->path, sizeof(u->path), "%s", path);
     start_upload(u);
 }
+
+/* Exclusive video picker/upload. No thumbnails or full-file buffers.
+ * The picker reads only the standard local media directories. */
+#define VIDEO_LIST_MAX 128
+#define VIDEO_ROWS 7
+typedef struct {char path[512];SceOff size;} video_item;
+static video_item s_videos[VIDEO_LIST_MAX];
+static int s_video_n,s_video_sel,s_video_scroll,s_video_scanned;
+static int s_video_mode,s_video_pct,s_video_http; /* 0 off, 1 picker, 2 sending, 3 success, 4 failure */
+static char s_video_name[256],s_video_cid[24];
+static int s_video_total,s_video_sent;
+bool browser_video_modal_active(void){return __atomic_load_n(&s_video_mode,__ATOMIC_ACQUIRE)!=0;}
+static void video_mode_set(int mode){__atomic_store_n(&s_video_mode,mode,__ATOMIC_RELEASE);}
+static const char *video_basename(const char *p){const char *b=strrchr(p,'/');return b?b+1:p;}
+static void video_scan(const char *root,int depth){
+    if(depth>4||s_video_n>=VIDEO_LIST_MAX||s_video_scanned>=4096)return;
+    SceUID fd=sceIoDopen(root);if(fd<0)return;
+    SceIoDirent ent;
+    while(s_video_n<VIDEO_LIST_MAX&&s_video_scanned<4096){
+        memset(&ent,0,sizeof ent);if(sceIoDread(fd,&ent)<=0)break;s_video_scanned++;
+        ent.d_name[sizeof ent.d_name-1]=0;
+        if(!ent.d_name[0]||!strcmp(ent.d_name,".")||!strcmp(ent.d_name,"..")||strpbrk(ent.d_name,"/:\\"))continue;
+        char full[512];int n=snprintf(full,sizeof full,"%s/%s",root,ent.d_name);if(n<0||n>=(int)sizeof full)continue;
+        if(SCE_S_ISDIR(ent.d_stat.st_mode)){video_scan(full,depth+1);continue;}
+        if(!SCE_S_ISREG(ent.d_stat.st_mode))continue;
+        size_t len=strlen(ent.d_name);
+        if(len<4||strcasecmp(ent.d_name+len-4,".mp4")||ent.d_stat.st_size<=0)continue;
+        video_item *v=&s_videos[s_video_n++];snprintf(v->path,sizeof v->path,"%s",full);v->size=ent.d_stat.st_size;
+    }
+    sceIoDclose(fd);
+}
+static void video_modal_close(void){
+    imagecache_pause(false);video_mode_set(0);
+    memset(s_videos,0,sizeof s_videos);s_video_n=0;s_video_name[0]=0;s_video_cid[0]=0;
+}
+static void video_upload_progress(int sent,int total){
+    int pct=total>0?(int)((long long)sent*100/total):0;if(pct>100)pct=100;
+    __atomic_store_n(&s_video_sent,sent,__ATOMIC_RELAXED);
+    __atomic_store_n(&s_video_total,total,__ATOMIC_RELAXED);
+    __atomic_store_n(&s_video_pct,pct,__ATOMIC_RELEASE);
+}
+static int video_upload_worker(SceSize sz,void *p){
+    (void)sz;struct upload *u=*(struct upload**)p;
+    int rc=discord_send_video(u->cid,u->path,u->token,u->ca,video_upload_progress);
+    memset(u->token,0,sizeof u->token);free(u);
+    __atomic_store_n(&s_video_http,rc,__ATOMIC_RELAXED);
+    __atomic_store_n(&s_uploading,0,__ATOMIC_RELEASE);
+    video_mode_set(rc>=200&&rc<300?3:4);
+    return sceKernelExitDeleteThread(0);
+}
+static void video_upload_start(void){
+    if(s_video_sel<0||s_video_sel>=s_video_n||__atomic_load_n(&s_uploading,__ATOMIC_ACQUIRE))return;
+    video_item *v=&s_videos[s_video_sel];
+    snprintf(s_video_name,sizeof s_video_name,"%s",video_basename(v->path));
+    __atomic_store_n(&s_video_http,-1,__ATOMIC_RELAXED);
+    if(v->size>DISCORD_VIDEO_UPLOAD_LIMIT){__atomic_store_n(&s_video_http,-2,__ATOMIC_RELAXED);video_mode_set(4);return;}
+    struct upload *u=calloc(1,sizeof *u);if(!u){video_mode_set(4);return;}
+    snprintf(u->cid,sizeof u->cid,"%s",s_video_cid);
+    snprintf(u->path,sizeof u->path,"%s",v->path);
+    snprintf(u->token,sizeof u->token,"%s",s_token);snprintf(u->ca,sizeof u->ca,"%s",s_cacert);
+    video_upload_progress(0,(int)v->size);
+    __atomic_store_n(&s_uploading,1,__ATOMIC_RELEASE);video_mode_set(2);
+    SceUID t=sceKernelCreateThread("vd_video_upload",video_upload_worker,0x60,0x40000,0,SCE_KERNEL_CPU_MASK_USER_1,NULL);
+    if(t>=0&&sceKernelStartThread(t,sizeof u,&u)>=0)return;
+    if(t>=0)sceKernelDeleteThread(t);memset(u->token,0,sizeof u->token);free(u);
+    __atomic_store_n(&s_uploading,0,__ATOMIC_RELEASE);video_mode_set(4);
+}
+static void attach_video(void){
+    if(!s_have_open||!s_open_ch.id[0]||__atomic_load_n(&s_uploading,__ATOMIC_ACQUIRE))return;
+    audio_player_close();
+    s_video_n=s_video_sel=s_video_scroll=s_video_scanned=0;
+    snprintf(s_video_cid,sizeof s_video_cid,"%s",s_open_ch.id);
+    imagecache_pause(true);
+    video_scan("ux0:video",0);video_scan("ux0:picture",0);
+    video_mode_set(1);
+}
+void browser_video_modal_input(unsigned pressed,int tap_x,int tap_y,bool tap){
+    int mode=__atomic_load_n(&s_video_mode,__ATOMIC_ACQUIRE);
+    if(mode==2)return; /* No interaction, including cancel, until HTTP completes. */
+    if(mode==3||mode==4){
+        if((pressed&(SCE_CTRL_CROSS|SCE_CTRL_CIRCLE))||(tap&&tap_y>=440))video_modal_close();
+        return;
+    }
+    if(mode!=1)return;
+    if(pressed&SCE_CTRL_CIRCLE){video_modal_close();return;}
+    if(pressed&SCE_CTRL_UP){if(s_video_sel>0)s_video_sel--;}
+    if(pressed&SCE_CTRL_DOWN){if(s_video_sel+1<s_video_n)s_video_sel++;}
+    if(pressed&SCE_CTRL_LTRIGGER){s_video_sel-=VIDEO_ROWS;if(s_video_sel<0)s_video_sel=0;}
+    if(pressed&SCE_CTRL_RTRIGGER){s_video_sel+=VIDEO_ROWS;if(s_video_sel>=s_video_n)s_video_sel=s_video_n?s_video_n-1:0;}
+    if(s_video_sel<s_video_scroll)s_video_scroll=s_video_sel;
+    if(s_video_sel>=s_video_scroll+VIDEO_ROWS)s_video_scroll=s_video_sel-VIDEO_ROWS+1;
+    if(tap&&tap_y>=100&&tap_y<100+VIDEO_ROWS*48&&tap_x>=40&&tap_x<920){
+        int i=s_video_scroll+(tap_y-100)/48;if(i<s_video_n)s_video_sel=i;
+        return;
+    }
+    if(tap&&tap_y>=458&&tap_x<320){video_modal_close();return;}
+    if((pressed&SCE_CTRL_CROSS)||(tap&&tap_y>=458&&tap_x>=640))video_upload_start();
+}
+void browser_video_modal_draw(void){
+    int mode=__atomic_load_n(&s_video_mode,__ATOMIC_ACQUIRE);
+    ui_rect(0,0,SCREEN_W,SCREEN_H,COL_CHAT);
+    if(mode==1){
+        ui_text_bold(40,25,FS_TITLE,COL_TEXT_BRIGHT,TR("Video library","Galeria de vídeos"));
+        ui_text_clip(40,62,FS_SMALL,COL_TEXT_MUTED,TR("MP4 only - up to 20 MB","Apenas MP4 - até 20 MB"),880);
+        if(!s_video_n)ui_text_wrapped(40,138,FS_BODY,COL_TEXT_MUTED,TR("No MP4 videos found in the local gallery.","Nenhum vídeo MP4 encontrado na galeria local."),880,FS_BODY+6);
+        for(int row=0;row<VIDEO_ROWS&&s_video_scroll+row<s_video_n;row++){
+            int i=s_video_scroll+row,y=100+row*48;video_item *v=&s_videos[i];
+            ui_rounded_rect(40,y,880,43,8,i==s_video_sel?COL_SELECTED:COL_ELEVATED);
+            pi_draw(PI_MONITOR,64,y+21,22,COL_TEXT_BRIGHT);
+            ui_text_clip(86,y+10,FS_SMALL,COL_TEXT_BRIGHT,video_basename(v->path),650);
+            char size[48];snprintf(size,sizeof size,"%.1f MB",(double)v->size/1000000.0);
+            ui_text_clip(768,y+10,FS_SMALL,v->size>DISCORD_VIDEO_UPLOAD_LIMIT?COL_RED:COL_TEXT_MUTED,size,140);
+        }
+        ui_rounded_rect(40,458,240,52,8,COL_ELEVATED);ui_text_bold_clip(56,472,FS_BODY,COL_TEXT_BRIGHT,TR("Back (O)","Voltar (O)"),208);
+        ui_rounded_rect(680,458,240,52,8,s_video_n?COL_BLURPLE:COL_ELEVATED);
+        ui_text_bold_clip(696,472,FS_BODY,COL_WHITE,TR("Send video (X)","Enviar vídeo (X)"),208);
+        return;
+    }
+    ui_text_bold(40,36,FS_TITLE,COL_TEXT_BRIGHT,TR("Video upload","Envio de vídeo"));
+    pi_draw(PI_MONITOR,480,142,64,COL_BLURPLE);
+    ui_text_clip(120,210,FS_BODY,COL_TEXT_BRIGHT,s_video_name,720);
+    if(mode==2){
+        int pct=__atomic_load_n(&s_video_pct,__ATOMIC_ACQUIRE);
+        int sent=__atomic_load_n(&s_video_sent,__ATOMIC_RELAXED),total=__atomic_load_n(&s_video_total,__ATOMIC_RELAXED);
+        char progress[96];snprintf(progress,sizeof progress,"%d%%   %.1f / %.1f MB",pct,(double)sent/1000000.0,(double)total/1000000.0);
+        ui_rounded_rect(120,272,720,22,11,COL_ELEVATED);
+        if(pct>0)ui_rounded_rect(120,272,720*pct/100,22,11,COL_BLURPLE);
+        ui_text(120,310,FS_BODY,COL_TEXT_BRIGHT,progress);
+        ui_text_wrapped(120,360,FS_BODY,COL_TEXT_MUTED,pct>=100?TR("Waiting for server confirmation...","Aguardando confirmação do servidor..."):TR("Uploading video. Navigation is paused.","Enviando vídeo. Navegação suspensa."),720,FS_BODY+6);
+    }else{
+        int rc=__atomic_load_n(&s_video_http,__ATOMIC_RELAXED);char detail[120];
+        if(mode==3)snprintf(detail,sizeof detail,"%s",TR("Video sent successfully.","Vídeo enviado com sucesso."));
+        else if(rc==-2||rc==413)snprintf(detail,sizeof detail,"%s",TR("Video exceeds the upload limit.","Vídeo excede o limite de envio."));
+        else if(rc>0)snprintf(detail,sizeof detail,TR("Upload failed (HTTP %d).","Falha no envio (HTTP %d)."),rc);
+        else snprintf(detail,sizeof detail,"%s",TR("Upload failed. Check the connection and try again.","Falha no envio. Confira a conexão e tente novamente."));
+        ui_text_wrapped(120,292,FS_BODY,mode==3?COL_GREEN:COL_RED,detail,720,FS_BODY+6);
+        ui_rounded_rect(320,444,320,62,10,COL_BLURPLE);
+        ui_text_bold_clip(340,462,FS_BODY,COL_WHITE,TR("Return to chat (X)","Voltar ao chat (X)"),280);
+    }
+}
+
 static void attach_camera(void)
 {
     const char *cid = s_have_open ? s_open_ch.id : NULL;
@@ -1104,7 +1247,7 @@ static void attach_poll(void){
     __atomic_store_n(&s_poll_busy,1,__ATOMIC_RELEASE);
     if(sceKernelStartThread(th,sizeof j,&j)<0){sceKernelDeleteThread(th);__atomic_store_n(&s_poll_busy,0,__ATOMIC_RELEASE);set_toast(TR("Could not start poll","Não foi possível criar enquete"));}
 }
-static void attachment_pick(int i){s_attach_open=0;if(i==0)attach_photo();else if(i==1)attach_camera();else if(i==2)attach_recording();else if(i==3)attach_poll();}
+static void attachment_pick(int i){s_attach_open=0;if(i==0)attach_photo();else if(i==1)attach_camera();else if(i==2)attach_recording();else if(i==3)attach_poll();else if(i==4)attach_video();}
 
 struct act { int kind; char cid[24], mid[24], text[1200], emoji[64]; int arg; };
 static int act_thread(SceSize sz, void *p)
@@ -2482,6 +2625,7 @@ static void call_control_activate(int id){
 }
 void browser_input(unsigned pressed, unsigned held, int ly)
 {
+    if(browser_video_modal_active())return;
     if(audio_player_visible()){char cid[24];if(voice_incoming(cid)||voice_active())audio_player_close();else{audio_player_input(pressed);return;}}
     char incoming[24];if(voice_incoming(incoming)){if(pressed&SCE_CTRL_CROSS){if(voice_accept(incoming,s_token,s_cacert)==0){s_call_panel=true;s_call_controls=false;s_call_hang_armed=0;s_pad_options=false;}else set_toast(TR("Use voice experimental build","Use a versão experimental de voz"));}else if(pressed&SCE_CTRL_CIRCLE)voice_incoming_update(incoming,0);return;}
     if(voice_active()&&g_settings.push_to_talk)pressed&=~SCE_CTRL_SELECT;
@@ -2535,7 +2679,7 @@ void browser_input(unsigned pressed, unsigned held, int ly)
     if(s_inbox_mode==1){notification_input(pressed);return;}
     if(s_inbox_mode==2){inbox_input(pressed);return;}
     // compose is modal: ignore app buttons while the inline keyboard is up
-    if(s_attach_open){if(pressed&SCE_CTRL_CIRCLE)s_attach_open=0;else if(pressed&SCE_CTRL_UP)s_attach_sel=(s_attach_sel+3)%4;else if(pressed&SCE_CTRL_DOWN)s_attach_sel=(s_attach_sel+1)%4;else if(pressed&SCE_CTRL_CROSS)attachment_pick(s_attach_sel);return;}
+    if(s_attach_open){if(pressed&SCE_CTRL_CIRCLE)s_attach_open=0;else if(pressed&SCE_CTRL_UP)s_attach_sel=(s_attach_sel+ATTACH_COUNT-1)%ATTACH_COUNT;else if(pressed&SCE_CTRL_DOWN)s_attach_sel=(s_attach_sel+1)%ATTACH_COUNT;else if(pressed&SCE_CTRL_CROSS)attachment_pick(s_attach_sel);return;}
     if(s_addserver_open){int *r[]={s_as_create_r,s_as_join_r,s_as_folder_r[0],s_as_folder_r[1],s_as_folder_r[2]};if(modal_rects(1,r,5,pressed))s_addserver_open=0;return;}
     if (s_compose_active) {
         if (pressed & SCE_CTRL_START) inlinekbd_request_finish(0);
@@ -2730,6 +2874,7 @@ void browser_input(unsigned pressed, unsigned held, int ly)
 
 void browser_touch(int x, int y, int dy, bool tap)
 {
+    if(browser_video_modal_active())return;
     if(audio_player_visible()){audio_player_touch(x,y,tap);return;}
     char incoming[24];if(voice_incoming(incoming)){if(tap&&y>=290&&y<350){if(x>=270&&x<470){if(voice_accept(incoming,s_token,s_cacert)==0){s_call_panel=true;s_call_controls=false;s_call_hang_armed=0;s_pad_options=false;}else set_toast(TR("Use voice experimental build","Use a versão experimental de voz"));}else if(x>=490&&x<690)voice_incoming_update(incoming,0);}return;}
     if(s_call_panel&&!voice_active()){s_call_panel=false;s_call_hang_armed=0;}
@@ -2966,6 +3111,7 @@ void browser_touch(int x, int y, int dy, bool tap)
             else if (IN_AR(s_attach_r[1])) { s_attach_open = 0; attach_camera(); }
             else if (IN_AR(s_attach_r[2])) { attachment_pick(2); }
             else if (IN_AR(s_attach_r[3])) { attachment_pick(3); }
+            else if (IN_AR(s_attach_r[4])) { attachment_pick(4); }
             else                             s_attach_open = 0;
             #undef IN_AR
         }
@@ -5659,11 +5805,11 @@ static void draw_attach_sheet(void)
 {
     if (!s_attach_open) return;
     ui_rect(0, 0, SCREEN_W, SCREEN_H, RGBA8(0, 0, 0, 0xB0));
-    int cw = 440, ch = 250, cx = (SCREEN_W - cw) / 2, cy = (SCREEN_H - ch) / 2;
+    int cw = 440, ch = 298, cx = (SCREEN_W - cw) / 2, cy = (SCREEN_H - ch) / 2;
     ui_rounded_rect(cx, cy, cw, ch, 12, COL_SIDEBAR);
     ui_text_bold(cx + 16, cy + 12, FS_BODY, COL_TEXT_BRIGHT, TR("Add attachment","Adicionar anexo"));
-    const char *labels[4]={TR("Photo library","Galeria de fotos"),TR("Camera","Câmera"),TR("Record audio","Gravar áudio"),TR("Create poll","Criar enquete")};
-    for (int i = 0; i < 4; i++) {
+    const char *labels[ATTACH_COUNT]={TR("Photo library","Galeria de fotos"),TR("Camera","Câmera"),TR("Record audio","Gravar áudio"),TR("Create poll","Criar enquete"),TR("Video library","Galeria de vídeos")};
+    for (int i = 0; i < ATTACH_COUNT; i++) {
         int bx = cx + 16, by = cy + 44 + i * 48, bw = cw - 32, bh = 40;
         ui_rounded_rect(bx, by, bw, bh, 8, i==s_attach_sel?COL_SELECTED:COL_ELEVATED);
         ui_text(bx + 14, by + 11, FS_BODY, COL_TEXT_BRIGHT, labels[i]);
