@@ -138,6 +138,7 @@ static discord_discovery_guild s_discover[DISC_MAX];
 static void discover_start(const char *query);
 static void discover_touch(int x,int y,int dy,bool tap);
 static void discover_draw(void);
+static void open_personal_note(void);
 static int  s_msg_scroll = 0;
 static bool s_want_bottom = true;
 static bool s_pending_open = true;  // open the default item on view entry
@@ -2076,6 +2077,7 @@ void browser_input(unsigned pressed, unsigned held, int ly)
         if(pressed&SCE_CTRL_CIRCLE)s_settings_open=false;
         if((pressed&SCE_CTRL_UP)&&s_settings_page>0)s_settings_page--;
         if((pressed&SCE_CTRL_DOWN)&&s_settings_page<8)s_settings_page++;
+        if(pressed&SCE_CTRL_CROSS){for(int i=0;i<SET_NAPP;i++)if(s_set_app_r[i][2]){browser_touch(s_set_app_r[i][0]+8,s_set_app_r[i][1]+8,0,true);break;}}
         return;
     }
     if(s_lightbox_open||s_prof_open||s_settings_open||s_friends_open){
@@ -2573,15 +2575,15 @@ void browser_touch(int x, int y, int dy, bool tap)
             }
         }
         // Attach "+" at the left of the compose bar -> attachment sheet.
-        if (y >= SCREEN_H - 46 && x >= g_msg_x + 14 && x < g_msg_x + 46 &&
-            selected_channel() && !s_uploading) { s_attach_open = 1; return; }
+        if (y >= SCREEN_H - 46 && ((x>=g_msg_x+5&&x<g_msg_x+42)||(x>=msg_right0-70&&x<msg_right0-38)) &&
+            s_have_open && !s_uploading) { s_attach_open = 1; return; }
         // Mention "@" button -> member picker.
-        if (y >= SCREEN_H - 46 && x >= g_msg_x + 46 && x < g_msg_x + 74 &&
-            selected_channel()) { open_mention_picker(); return; }
-        if(y>=SCREEN_H-46&&x>=g_msg_x+74&&x<g_msg_x+106&&s_have_open){s_emoji_compose=true;s_menu=3;s_menu_sel=0;s_emoji_scroll=0;return;}
+        if (y >= SCREEN_H - 46 && x >= msg_right0-100 && x < msg_right0-70 &&
+            s_have_open) { open_mention_picker(); return; }
+        if(y>=SCREEN_H-46&&x>=msg_right0-38&&x<msg_right0-5&&s_have_open){s_emoji_compose=true;s_menu=3;s_menu_sel=0;s_emoji_scroll=0;return;}
         // Compose bar at the bottom -> open the keyboard to type/send.
-        if (y >= SCREEN_H - 46 && x >= g_msg_x + 12 && x < msg_right0 - 12 &&
-            selected_channel()) { compose_message(); return; }
+        if (y >= SCREEN_H - 46 && x >= g_msg_x + 5 && x < msg_right0 - 5 &&
+            s_have_open) { compose_message(); return; }
         if (x >= g_msg_x && x < msg_right0 && y > TOPBAR_H && y < SCREEN_H - 52) {
             // Tapping a video card plays it fullscreen (hardware decode).
             for (int i = 0; i < s_nvidhit; i++)
@@ -2685,9 +2687,9 @@ void browser_touch(int x, int y, int dy, bool tap)
                 return;
             }
             if(home&&y>=TOPBAR_H&&y<LIST_TOP(true)){
-                if(y<TOPBAR_H+38)open_friends();
-                else if(y<TOPBAR_H+74)open_search();
-                else if(y<TOPBAR_H+104)discover_start("");
+                if(y<TOPBAR_H+35)open_friends();
+                else if(y<TOPBAR_H+67)open_personal_note();
+                else if(y<TOPBAR_H+99)discover_start("");
                 return;
             }
             // Home header "Friends" button.
@@ -2980,12 +2982,12 @@ static void draw_sidebar(guild *g, bool home)
     ui_rect(SIDE_X, TOPBAR_H, SIDE_W, 1, COL_GUILDBAR);
     s_friends_btn[2]=0;
     if(home){
-        const char *lab[]={TR("Friends","Amigos"),TR("Search messages","Buscar mensagens"),TR("Discover","Descubra")};
+        const char *lab[]={TR("Friends","Amigos"),TR("Personal notes","Notas pessoais"),TR("Discover","Descubra")};
         for(int i=0;i<3;i++){
             int yy=TOPBAR_H+3+i*32;
             ui_rounded_rect(SIDE_X+8,yy,SIDE_W-16,29,7,COL_ELEVATED);
             if(i==0)nav_symbol(SIDE_X+24,yy+14,1,COL_TEXT_MUTED,COL_ELEVATED);
-            else ui_text_bold(SIDE_X+16,yy+4,FS_BODY,COL_TEXT_MUTED,i==1?"?":"\xE2\x97\x87");
+            else ui_text_bold(SIDE_X+16,yy+4,FS_BODY,COL_TEXT_MUTED,i==1?"\xE2\x9C\x8E":"\xE2\x97\x87");
             ui_text_clip(SIDE_X+42,yy+5,FS_SMALL,COL_TEXT_BRIGHT,lab[i],SIDE_W-52);
         }
         ui_text_bold_clip(SIDE_X+10,top-17,FS_TINY,COL_TEXT_MUTED,TR("DIRECT MESSAGES","MENSAGENS DIRETAS"),SIDE_W-20);
@@ -4257,24 +4259,19 @@ static void draw_messages(void)
     int cb_y = SCREEN_H - 46, cb_h = 40;
     ui_rect(g_msg_x,cb_y-7,msg_w,47,COL_CHAT);
     ui_rounded_rect(g_msg_x+5,cb_y,msg_w-10,cb_h,7,COL_ELEVATED);
-    // attach "+" and mention "@" buttons
-    int ab_cx = g_msg_x + 30, ab_cy = cb_y + cb_h / 2;
-    vita2d_draw_fill_circle(ab_cx, ab_cy, 11, COL_SELECTED);
-    ui_text_bold(ab_cx - 6, ab_cy - 12, FS_BODY, COL_TEXT_BRIGHT, "+");
-    int at_cx = g_msg_x + 58;
-    vita2d_draw_fill_circle(at_cx, ab_cy, 11, COL_SELECTED);
-    ui_text_bold(at_cx - 5, ab_cy - 12, FS_BODY, COL_TEXT_BRIGHT, "@");
-    ui_draw_emoji(k_react[0],g_msg_x+78,cb_y+7,26);
-    if (c) {
-        bool dm = (c->type == CH_DM || c->type == CH_GROUP_DM);
-        char ph[128];
-        snprintf(ph, sizeof(ph), TR("Message %s%s","Enviar mensagem para %s%s"), dm ? "@" : "#", c->name);
-        ui_text_clip(g_msg_x + 110, cb_y + 10, FS_BODY, COL_TEXT_MUTED, ph, msg_w - 162);
+    // Fluxer-style composer: plus at left, tools at right, larger editable area.
+    int cy=cb_y+cb_h/2;
+    ui_rect(g_msg_x+19,cy-1,16,2,COL_TEXT_MUTED);ui_rect(g_msg_x+26,cy-8,2,16,COL_TEXT_MUTED);
+    ui_text_bold(msg_right-94,cy-10,FS_BODY,COL_TEXT_MUTED,"@");
+    ui_rounded_rect(msg_right-64,cy-9,21,18,3,COL_TEXT_MUTED);
+    ui_rect(msg_right-62,cy-7,17,14,COL_ELEVATED);
+    vita2d_draw_fill_circle(msg_right-56,cy-3,2,COL_TEXT_MUTED);
+    ui_rect(msg_right-60,cy+3,13,3,COL_TEXT_MUTED);
+    ui_draw_emoji(k_react[0],msg_right-33,cy-11,22);
+    if(c){char ph[128];bool dm=c->type==CH_DM||c->type==CH_GROUP_DM;
+        snprintf(ph,sizeof ph,TR("Message %s%s","Enviar mensagem para %s%s"),dm?"@":"#",c->name);
+        ui_text_clip(g_msg_x+44,cb_y+10,FS_BODY,COL_TEXT_MUTED,ph,msg_w-151);
     }
-    int scx = msg_right - 32, scy = cb_y + cb_h / 2;
-    vita2d_draw_fill_circle(scx, scy, 15, COL_BLURPLE);
-    ui_text_bold(scx - 6, scy - 12, FS_BODY, COL_WHITE, s_uploading ? "..." : ">");
-
 }
 
 // The message action menu / emoji picker popup. Also records its rect so touch
@@ -5225,6 +5222,20 @@ static void draw_inline_composer(void)
     inlinekbd_draw(hdr);
 }
 
+// Personal notes are explicitly local, per account, and saved only on confirmation.
+static void open_personal_note(void){
+    char uid[24],path[128],note[1024]={0},next[1024];
+    store_lock();snprintf(uid,sizeof uid,"%s",store_me_id());store_unlock();
+    if(!uid[0]||strspn(uid,"0123456789")!=strlen(uid))return;
+    snprintf(path,sizeof path,"ux0:data/cordless/notes-%s.txt",uid);
+    SceUID fd=sceIoOpen(path,SCE_O_RDONLY,0);
+    if(fd>=0){int n=sceIoRead(fd,note,sizeof note-1);if(n>0)note[n]=0;sceIoClose(fd);}
+    if(!ime_get_text(TR("Personal notes (local)","Notas pessoais (local)"),note,next,sizeof next))return;
+    fd=sceIoOpen(path,SCE_O_WRONLY|SCE_O_CREAT|SCE_O_TRUNC,0600);
+    if(fd<0){set_toast(TR("Could not save note","Não foi possível salvar a nota"));return;}
+    int n=sceIoWrite(fd,next,strlen(next));sceIoClose(fd);
+    set_toast(n==(int)strlen(next)?TR("Note saved on this Vita","Nota salva neste Vita"):TR("Could not save note","Não foi possível salvar a nota"));
+}
 static int discover_worker(SceSize sz,void *arg){
     (void)sz;(void)arg;static discord_discovery_guild rows[DISC_MAX];
     int n=discord_discover(s_discover_query,rows,DISC_MAX,s_token,s_cacert);
@@ -5246,13 +5257,13 @@ static void discover_touch(int x,int y,int dy,bool tap){
     if(y<44){if(x<58){s_discover_open=false;return;}if(x>SCREEN_W-230){char q[100];if(!s_discover_busy&&ime_get_text(TR("Find communities","Buscar comunidades"),s_discover_query,q,sizeof q))discover_start(q);return;}}
     if(x<194){if(y>=65&&y<111)discover_start("");else if(y>=111&&y<158) {s_addserver_open=1;}return;}
     if(s_discover_busy)return;
-    if(y>=44&&y<84){
-        const char *q[]={"","gaming","music","entertainment","technology","education"};int i=(x-200)/83;if(i>=0&&i<6)discover_start(q[i]);return;
+    if(y>=44&&y<84&&x>=204&&x<204+6*83){
+        const char *q[]={"","gaming","music","entertainment","technology","education"};int i=(x-204)/83;if(i>=0&&i<6)discover_start(q[i]);return;
     }
     int col=(x-204)/248,row=(y-286+s_discover_scroll)/204;
     if(x>=204&&y>=84&&y-286+s_discover_scroll>=0&&col>=0&&col<3&&row>=0){
         int i=row*3+col;
-        if(i<s_discover_n){
+        if(i<s_discover_n&&(x-204)%248<238&&(y-286+s_discover_scroll)%204<194){
             if(s_discover[i].invite[0]){
                 if(s_discover_sel!=i){s_discover_sel=i;set_toast(TR("Tap again to join","Toque novamente para entrar"));return;}
                 snprintf(s_join_code,sizeof s_join_code,"%s",s_discover[i].invite);
@@ -5270,7 +5281,7 @@ static void discover_draw(void){
     ui_rounded_rect(8,65,178,42,8,COL_SELECTED);ui_text_bold(20,78,FS_BODY,COL_TEXT_BRIGHT,TR("Servers","Servidores"));
     ui_text(20,124,FS_BODY,COL_TEXT_MUTED,TR("Join by invite","Entrar por convite"));
     int busy=__atomic_load_n(&s_discover_busy,__ATOMIC_ACQUIRE);
-    int max=((s_discover_n+2)/3)*204+286-SCREEN_H+12;if(max<0)max=0;if(s_discover_scroll>max)s_discover_scroll=max;if(s_discover_scroll<0)s_discover_scroll=0;
+    int max=((busy?0:s_discover_n+2)/3)*204+286-SCREEN_H+12;if(max<0)max=0;if(s_discover_scroll>max)s_discover_scroll=max;if(s_discover_scroll<0)s_discover_scroll=0;
     int hy=84-s_discover_scroll;
     if(hy+150>84){
         for(int i=0;i<40;i++){int r=35-i/2,g=60-i,b=120-i*2;ui_rect(194+i*20,hy,20,150,RGBA8(r,g,b,255));}

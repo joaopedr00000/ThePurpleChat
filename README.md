@@ -28,7 +28,7 @@ DAVE end-to-end encryption, and none of it has been exercised on hardware yet.
 - Desktop-style dark layout directly based on the supplied screenshots, scaled to 960x544: narrower rail/sidebar, fixed account strip, quick navigation, rounded composer, DM avatar header and empty conversation presentation.
 - Full-screen settings with category rail, preserving actual account, appearance, accessibility, system and language actions. Privacy and voice pages report limitations rather than pretending to implement unsupported controls.
 - Experimental native Discover page with real discoverable guild requests, bounded results, CDN covers/icons, search and explicit double-tap join when a public invite exists. Categories are keyword searches, not exact Discord category IDs.
-- DM message search enabled. No Nitro, billing, video, personal notes, app directory or favorites implementation in this build. Physical layout requires Vita testing.
+- DM message search enabled. Personal notes use a per-account local plaintext file (no cloud sync); composer has right-aligned attachment/mention/emoji controls. No Nitro, billing, video, app directory or favorites implementation in this build. Physical layout requires Vita testing.
 - No changes to authentication or voice crypto from Beta 12.
 
 ## Beta 12 changes
