@@ -31,6 +31,7 @@
 #include "auth/remoteauth.h"
 #include "auth/native_login.h"
 #include <psp2/gxm.h>
+#include <psp2/power.h>
 #include "auth/tokenstore.h"
 #include "api/discord.h"
 #include "gateway/gateway.h"
@@ -609,13 +610,16 @@ int main(void)
 
     // No in-app exit button: the render loop runs until the OS ends the process.
     int frame=0;
-    unsigned perf_drawn=0,perf_idle=0;
+    unsigned perf_drawn=0,perf_idle=0,overlay_fps10=0;
+    char overlay[160]="";
     unsigned long long perf_start=clock_ms(),perf_pump=0,perf_draw=0,perf_swap=0;
     for (;;) {
         unsigned long long loop_now=clock_ms();
         if(loop_now-perf_start>=5000){
             if(g_state==ST_HOME&&store_ready())console_dbgf("[perf] frames=%u idle=%u elapsed_ms=%llu fps_x10=%llu image_ms=%llu draw_ms=%llu swap_ms=%llu economy=%d",
                 perf_drawn,perf_idle,loop_now-perf_start,(unsigned long long)perf_drawn*10000/(loop_now-perf_start),perf_pump,perf_draw,perf_swap,g_settings.low_battery);
+            overlay_fps10=(unsigned)((unsigned long long)perf_drawn*10000/(loop_now-perf_start));
+            if(g_settings.perf_overlay){SceKernelFreeMemorySizeInfo mem={0};mem.size=sizeof mem;int rc=sceKernelGetFreeMemorySize(&mem);int t=scePowerGetBatteryTemp();char temp[24];if(t>=0)snprintf(temp,sizeof temp,"%d.%02d C",t/100,t%100);else snprintf(temp,sizeof temp,"--");if(rc>=0)snprintf(overlay,sizeof overlay,"FPS %u.%u | CPU %d MHz | GPU %d MHz | RAM livre %d MiB | VRAM livre %d MiB | BAT %s",overlay_fps10/10,overlay_fps10%10,scePowerGetArmClockFrequency(),scePowerGetGpuClockFrequency(),mem.size_user/1048576,mem.size_cdram/1048576,temp);else snprintf(overlay,sizeof overlay,"FPS %u.%u | CPU %d MHz | GPU %d MHz | BAT %s",overlay_fps10/10,overlay_fps10%10,scePowerGetArmClockFrequency(),scePowerGetGpuClockFrequency(),temp);}
             perf_start=loop_now;perf_drawn=perf_idle=0;perf_pump=perf_draw=perf_swap=0;
         }
         frame++;
@@ -882,6 +886,7 @@ int main(void)
             }
             default:       draw_loading(TR("Loading\xE2\x80\xA6","Carregando..."), frame); break;
         }
+        if(g_state==ST_HOME&&store_ready()&&g_settings.perf_overlay&&overlay[0]){ui_rounded_rect(68,SCREEN_H-23,SCREEN_W-72,22,4,RGBA8(0,0,0,210));ui_text_clip(74,SCREEN_H-20,FS_TINY,RGBA8(255,255,255,255),overlay,SCREEN_W-82);}
         vita2d_end_drawing();
         perf_draw+=clock_ms()-phase;phase=clock_ms();
         inlinekbd_present();
