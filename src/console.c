@@ -68,7 +68,7 @@ static void console_vlogf(const char *fmt, va_list ap)
         char line[700];
         int n = snprintf(line, sizeof(line), "%u.%03u %s\n", ms / 1000u, ms % 1000u, buf);
         if (n > 0) sceIoWrite(s_fd, line, n < (int)sizeof(line) ? (size_t)n : sizeof(line));
-        if (++s_n >= 16) { sceIoClose(s_fd); s_fd = -1; s_n = 0; }  // flush to card
+        if (++s_n >= 1) { sceIoClose(s_fd); s_fd = -1; s_n = 0; }  // flush to card
     }
 
     // Split on embedded newlines.

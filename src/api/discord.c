@@ -179,6 +179,7 @@ int discord_get_me(const char *token, const char *cacert_path,
 {
     char *resp = NULL;
     long code = rest_call("GET", DISCORD_API_BASE "/users/@me", NULL, token, cacert_path, &resp);
+    if (code == 200 && (!resp || !user)) code = -2;
     if (code == 200 && resp && user) {
         json_error_t err;
         json_t *root = json_loads(resp, 0, &err);
@@ -192,8 +193,9 @@ int discord_get_me(const char *token, const char *cacert_path,
             if (gn) snprintf(user->global_name, sizeof(user->global_name), "%s", gn);
             const char *av = json_string_value(json_object_get(root, "avatar"));
             if (av) snprintf(user->avatar, sizeof(user->avatar), "%s", av);
+            if (!user->id[0] || !user->username[0]) code = -2;
             json_decref(root);
-        }
+        } else { console_logf("[auth] user JSON parse failed at byte %d", err.position); code = -2; }
     }
     free(resp);
     return (int)code;

@@ -109,9 +109,7 @@ static int handle_pending_remote_init(ra_ctx *c, json_t *root)
     if (qr_encode(url, s->qr)) {
         s->have_qr = true;
         set_state(s, RA_WAIT_SCAN);
-        console_dbgf("[ra] fingerprint=%s", fp);
         console_dbgf("[ra] QR ready - scan with the Discord phone app");
-        qr_dump_ascii(s->qr);
     } else {
         return -1;
     }
@@ -136,7 +134,7 @@ static void handle_pending_ticket(ra_ctx *c, json_t *root)
             char *user = strtok_r(NULL, ":", &save);
             snprintf(s->user_display, sizeof(s->user_display), "%s (%s)",
                      user ? user : "?", id ? id : "?");
-            console_dbgf("[ra] scanned by %s", s->user_display);
+            console_logf("[ra] QR scanned");
         }
     }
     set_state(s, RA_WAIT_APPROVE);
@@ -183,10 +181,7 @@ static void exchange_token(ra_ctx *c, const char *ticket)
                            &out, &outlen, &code, 1 << 20);
     net_unlock();
     char *resp_p = (char *)out;
-    console_dbgf("[ra] login POST rc=%d http=%ld", rc, code);
-    if (code != 200 && resp_p) {
-        console_logf("[ra] resp: %.100s", resp_p);
-    }
+    console_logf("[ra] login POST rc=%d http=%ld", rc, code);
 
     if (rc == 0 && code == 200 && resp_p) {
         json_error_t err;
@@ -197,7 +192,7 @@ static void exchange_token(ra_ctx *c, const char *ticket)
             console_dbgf("[ra] encrypted_token b64 len=%d", (int)strlen(enc));
             unsigned char tok[256];
             int tn = ra_oaep_decrypt_b64(c->kp, enc, tok, sizeof(tok) - 1);
-            if (tn > 0) {
+            if (tn > 0 && (size_t)tn < sizeof s->token) {
                 tok[tn] = '\0';
                 snprintf(s->token, sizeof(s->token), "%s", (char *)tok);
                 set_state(s, RA_DONE);
@@ -257,22 +252,28 @@ static int worker(SceSize args, void *argp)
 {
     ra_ctx *c = *(ra_ctx **)argp;
     ra_session *s = c->s;
-    console_dbgf("[ra] worker thread started");
+    console_logf("[ra] worker: fetching session JSON");
+    set_state(s, RA_PREFLIGHT);
 
     // Warm up a client session: fetch a fingerprint + Cloudflare cookies.
     // Best-effort; on failure we still attempt the login.
     discord_auth_preflight(c->cacert, c->fingerprint, sizeof(c->fingerprint),
                            c->cookies, sizeof(c->cookies));
 
-    console_dbgf("[ra] connecting remote-auth gateway...");
+    if (s->cancel_requested) { set_state(s, RA_CANCELLED); return 0; }
+    set_state(s, RA_CONNECTING);
+    console_logf("[ra] connecting remote-auth gateway");
     c->ws = ws_open(RA_WSS, c->cacert, "https://discord.com", CORDLESS_UA);
     if (!c->ws) { fail(s, "remote-auth WS upgrade failed"); return 0; }
     set_state(s, RA_CONNECTING);
 
     int64_t last_hb = now_ms();
+    int64_t started = last_hb;
     char *frame = NULL; size_t fcap = 0;
     while (s->state != RA_DONE && s->state != RA_FAILED &&
            s->state != RA_CANCELLED) {
+        if (s->cancel_requested) { set_state(s, RA_CANCELLED); break; }
+        if (now_ms()-started > 180000) { fail(s, "QR login timed out; retry"); break; }
         int n = ws_recv_frame(c->ws, &frame, &fcap);
         if (n < 0) { fail(s, "ws closed"); break; }
         if (n > 0) process_message(c, frame);
@@ -318,7 +319,10 @@ int remoteauth_start(ra_session *s, const char *cacert_path)
     if (th < 0) { ra_keypair_free(c->kp); free(c); g_ctx = NULL;
                   fail(s, "thread create"); return -1; }
     c->thread = th;
-    sceKernelStartThread(th, sizeof(ra_ctx *), &c);
+    if (sceKernelStartThread(th, sizeof(ra_ctx *), &c) < 0) {
+        sceKernelDeleteThread(th); ra_keypair_free(c->kp); free(c); g_ctx = NULL;
+        fail(s, "thread start"); return -1;
+    }
     return 0;
 }
 

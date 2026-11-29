@@ -11,6 +11,7 @@
 
 typedef enum {
     RA_IDLE = 0,
+    RA_PREFLIGHT,
     RA_CONNECTING,  // opening WS, doing init/nonce handshake
     RA_WAIT_SCAN,  // QR is ready; waiting for the phone to scan
     RA_WAIT_APPROVE,  // phone scanned (user shown); waiting for Approve tap
@@ -22,6 +23,7 @@ typedef enum {
 
 typedef struct {
     volatile ra_state state;
+    volatile bool cancel_requested;
     char    fingerprint[128];
     uint8_t qr[qrcodegen_BUFFER_LEN_MAX];
     bool    have_qr;

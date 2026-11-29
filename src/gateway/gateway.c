@@ -1694,7 +1694,7 @@ int gateway_start(const char *token, const char *cacert_path)
     s_thread = sceKernelCreateThread("gw_worker", worker, 0x40, 0x100000, 0,
                                      SCE_KERNEL_CPU_MASK_USER_2, NULL);
     if (s_thread < 0) { s_run = false; return -1; }
-    sceKernelStartThread(s_thread, 0, NULL);
+    if (sceKernelStartThread(s_thread, 0, NULL) < 0) { sceKernelDeleteThread(s_thread); s_thread = -1; s_run = false; return -1; }
     return 0;
 }
 
@@ -1710,6 +1710,7 @@ void gateway_stop(void)
 }
 
 bool gateway_auth_failed(void) { return s_auth_failed; }
+const char *gateway_status(void) { return s_status; }
 
 void gateway_request_members(const char *guild_id, const char *channel_id)
 {

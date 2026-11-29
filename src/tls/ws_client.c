@@ -11,6 +11,8 @@
 #include <errno.h>
 #include <sys/socket.h>
 #include <netdb.h>
+#include <sys/time.h>
+#include <psp2/kernel/processmgr.h>
 
 #include <psp2/kernel/rng.h>
 #include <zlib.h>
@@ -115,6 +117,9 @@ ws_client *ws_open(const char *url, const char *cacert_path,
     if (getaddrinfo(host, port, &hints, &res) != 0 || !res) { free(w); return NULL; }
     w->fd = socket(res->ai_family, res->ai_socktype, res->ai_protocol);
     if (w->fd < 0) { freeaddrinfo(res); free(w); return NULL; }
+    struct timeval tv = {12, 0};
+    setsockopt(w->fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    setsockopt(w->fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
     if (connect(w->fd, res->ai_addr, res->ai_addrlen) < 0) {
         freeaddrinfo(res); close(w->fd); free(w); return NULL;
     }
@@ -142,8 +147,9 @@ ws_client *ws_open(const char *url, const char *cacert_path,
 
     // Handshake on a blocking socket; switched to non-blocking once established.
     int rc;
+    unsigned long long end = sceKernelGetProcessTimeWide() + 20000000ull;
     do { rc = mbedtls_ssl_handshake(&w->ssl); }
-    while (rc == MBEDTLS_ERR_SSL_WANT_READ || rc == MBEDTLS_ERR_SSL_WANT_WRITE);
+    while ((rc == MBEDTLS_ERR_SSL_WANT_READ || rc == MBEDTLS_ERR_SSL_WANT_WRITE) && sceKernelGetProcessTimeWide() < end);
     if (rc != 0) { console_logf("[ws] handshake %s rc=-0x%04x", host, -rc); goto fail; }
 
     // HTTP Upgrade.
@@ -179,7 +185,9 @@ ws_client *ws_open(const char *url, const char *cacert_path,
         if (rn >= 4 && resp[rn-4]=='\r' && resp[rn-3]=='\n' && resp[rn-2]=='\r' && resp[rn-1]=='\n') break;
     }
     resp[rn] = '\0';
-    if (strstr(resp, " 101") == NULL) { console_logf("[ws] upgrade not 101"); goto fail; }
+    int status = 0; sscanf(resp, "HTTP/%*d.%*d %d", &status);
+    if (status != 101 || rn < 4 || memcmp(resp+rn-4,"\r\n\r\n",4)) { console_logf("[ws] upgrade HTTP %d", status); goto fail; }
+    console_logf("[ws] %s upgrade HTTP 101", host);
 
     // Switch the socket to non-blocking for the poll-driven recv loop.
     int fl = fcntl(w->fd, F_GETFL, 0);

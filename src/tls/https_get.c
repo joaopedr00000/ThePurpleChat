@@ -8,6 +8,9 @@
 #include <unistd.h>  // close
 #include <sys/socket.h>
 #include <netdb.h>
+#include <sys/time.h>
+#include <stdarg.h>
+#include <psp2/kernel/processmgr.h>
 
 #include <mbedtls/ssl.h>
 #include <mbedtls/entropy.h>
@@ -66,17 +69,86 @@ static int dechunk(unsigned char *body, int len)
     return out;
 }
 
+// Bounded append: snprintf reports the length it would have written.
+static int append_header(char *buf, size_t cap, int *len, const char *fmt, ...)
+{
+    if (*len < 0 || (size_t)*len >= cap) return -1;
+    va_list ap; va_start(ap, fmt);
+    int n = vsnprintf(buf + *len, cap - (size_t)*len, fmt, ap);
+    va_end(ap);
+    if (n < 0 || (size_t)n >= cap - (size_t)*len) return -1;
+    *len += n; return 0;
+}
+
+static int header_length(const unsigned char *buf, int n)
+{
+    for (int i = 0; i + 3 < n; i++)
+        if (!memcmp(buf+i, "\r\n\r\n", 4)) return i+4;
+    return 0;
+}
+
+static long content_length(const unsigned char *buf, int hdr)
+{
+    for (int i = 0; i + 17 < hdr; i++)
+        if (buf[i] == '\n' && !strncasecmp((const char*)buf+i+1, "Content-Length:", 15)) {
+            const char *s = (const char*)buf+i+16;
+            while (*s == ' ' || *s == '\t') s++;
+            if (*s < '0' || *s > '9') return -1;
+            char *end; long v = strtol(s, &end, 10);
+            return v >= 0 && end <= (const char*)buf+hdr ? v : -1;
+        }
+    return -1;
+}
+
+// Parse complete chunk framing without consuming it. 1 complete, 0 incomplete, -1 malformed.
+static int chunks_complete(const unsigned char *b, int n)
+{
+    int i = 0;
+    while (i < n) {
+        unsigned long size = 0; int digits = 0;
+        while (i < n) {
+            unsigned c = b[i], v;
+            if (c >= '0' && c <= '9') v = c-'0';
+            else if (c >= 'a' && c <= 'f') v = c-'a'+10;
+            else if (c >= 'A' && c <= 'F') v = c-'A'+10;
+            else break;
+            if (++digits > 8 || size > 0x0FFFFFFFul) return -1;
+            size = size * 16 + v; i++;
+        }
+        if (i == n) return 0;
+        if (!digits) return -1;
+        if (b[i] != '\r' && b[i] != ';') return -1;
+        while (i < n && b[i] != '\r') i++;
+        if (i+1 >= n) return 0;
+        if (b[i+1] != '\n') return -1;
+        i += 2;
+        if (!size) {
+            if (i+1 < n && b[i]=='\r' && b[i+1]=='\n') return 1;
+            return header_length(b+i, n-i) ? 1 : 0;
+        }
+        if (size > (unsigned long)(n-i)) return 0;
+        i += (int)size;
+        if (i+1 >= n) return 0;
+        if (b[i]!='\r' || b[i+1]!='\n') return -1;
+        i += 2;
+    }
+    return 0;
+}
+
+static unsigned long long deadline_ms(void) { return sceKernelGetProcessTimeWide()/1000ull; }
+
 // Write the whole buffer; mbedtls_ssl_write may return partial. 0 on ok.
 static int ssl_write_all(mbedtls_ssl_context *ssl, const unsigned char *buf, int len)
 {
     int off = 0;
-    while (off < len) {
+    unsigned long long end = deadline_ms() + 20000;
+    while (off < len && deadline_ms() < end) {
         int r = mbedtls_ssl_write(ssl, buf + off, (size_t)(len - off));
         if (r == MBEDTLS_ERR_SSL_WANT_READ || r == MBEDTLS_ERR_SSL_WANT_WRITE) continue;
         if (r <= 0) return -1;
         off += r;
     }
-    return 0;
+    return off == len ? 0 : -1;
 }
 
 // Append each Set-Cookie name=value pair from the header block to `jar`, a
@@ -129,10 +201,14 @@ static int do_request(const char *method, const char *url, const char *cacert_pa
     struct addrinfo hints, *res = NULL;
     memset(&hints, 0, sizeof(hints));
     hints.ai_family = AF_INET; hints.ai_socktype = SOCK_STREAM;
-    if (getaddrinfo(host, port, &hints, &res) != 0 || !res) return -1;
+    console_logf("[https] %s %s: resolving", method, host);
+    if (getaddrinfo(host, port, &hints, &res) != 0 || !res) { console_logf("[https] DNS failed: %s", host); return -1; }
     int fd = socket(res->ai_family, res->ai_socktype, res->ai_protocol);
     if (fd < 0) { freeaddrinfo(res); return -1; }
-    if (connect(fd, res->ai_addr, res->ai_addrlen) < 0) { close(fd); freeaddrinfo(res); return -1; }
+    struct timeval tv = { 12, 0 };
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+    if (connect(fd, res->ai_addr, res->ai_addrlen) < 0) { console_logf("[https] connect failed: %s", host); close(fd); freeaddrinfo(res); return -1; }
     freeaddrinfo(res);
 
     mbedtls_ssl_context ssl;   mbedtls_ssl_config conf;
@@ -159,63 +235,72 @@ static int do_request(const char *method, const char *url, const char *cacert_pa
     if (mbedtls_ssl_setup(&ssl, &conf) != 0) goto done;
     mbedtls_ssl_set_hostname(&ssl, host);
     mbedtls_ssl_set_bio(&ssl, &fd, bio_send, bio_recv, NULL);
+    unsigned long long handshake_end = deadline_ms() + 20000;
     do { rc = mbedtls_ssl_handshake(&ssl); }
-    while (rc == MBEDTLS_ERR_SSL_WANT_READ || rc == MBEDTLS_ERR_SSL_WANT_WRITE);
+    while ((rc == MBEDTLS_ERR_SSL_WANT_READ || rc == MBEDTLS_ERR_SSL_WANT_WRITE) && deadline_ms() < handshake_end);
     if (rc != 0) { console_logf("[https] handshake %s rc=-0x%04x", host, -rc); goto done; }
 
     // Request line + headers.
-    char req[2048];
-    int rl = snprintf(req, sizeof(req), "%s %s HTTP/1.1\r\nHost: %s\r\n",
-                      method, path, host);
+    char req[4096];
+    int rl = 0;
+    if (append_header(req, sizeof req, &rl, "%s %s HTTP/1.1\r\nHost: %s\r\n", method, path, host)) goto done;
     int has_ua = 0, has_accept = 0;
     if (headers) for (int i = 0; headers[i]; i++) {
         if (strncasecmp(headers[i], "User-Agent:", 11) == 0) has_ua = 1;
-        if (strncasecmp(headers[i], "Accept:", 7) == 0)      has_accept = 1;
-        rl += snprintf(req + rl, sizeof(req) - rl, "%s\r\n", headers[i]);
+        if (strncasecmp(headers[i], "Accept:", 7) == 0) has_accept = 1;
+        if (append_header(req, sizeof req, &rl, "%s\r\n", headers[i])) goto done;
     }
-    // Default UA when the caller set none. Must match the JS navigator.userAgent in
-    // src/browser/dom_js.cpp (a header-vs-navigator mismatch is a bot signal).
-    if (!has_ua)
-        rl += snprintf(req + rl, sizeof(req) - rl,
-                       "User-Agent: Mozilla/5.0 (Linux; Android 10; PlayStation Vita) "
-                       "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/119.0.0.0 Mobile "
-                       "Safari/537.36\r\n");
-    if (!has_accept)
-        rl += snprintf(req + rl, sizeof(req) - rl,
-                       "Accept: text/html,application/json,*/*\r\n");
-    if (body && body_len > 0)
-        rl += snprintf(req + rl, sizeof(req) - rl, "Content-Length: %d\r\n", body_len);
-    rl += snprintf(req + rl, sizeof(req) - rl, "Connection: close\r\n\r\n");
-    if (rl <= 0 || rl >= (int)sizeof(req)) goto done;  // headers overflowed
+    if (!has_ua && append_header(req, sizeof req, &rl, "User-Agent: VitaDiscord\r\n")) goto done;
+    if (!has_accept && append_header(req, sizeof req, &rl, "Accept: text/html,application/json,*/*\r\n")) goto done;
+    if (body && body_len > 0 && append_header(req, sizeof req, &rl, "Content-Length: %d\r\n", body_len)) goto done;
+    if (append_header(req, sizeof req, &rl, "Accept-Encoding: identity\r\nConnection: close\r\n\r\n")) goto done;
     if (ssl_write_all(&ssl, (const unsigned char *)req, rl) != 0) goto done;
     if (body && body_len > 0 && ssl_write_all(&ssl, body, body_len) != 0) goto done;
 
-    // Read the whole response (we sent Connection: close).
-    int cap = 16384, n = 0;
-    unsigned char *resp = malloc(cap);
+    // Stop at the HTTP message boundary rather than waiting for TCP EOF.
+    int cap = 16384, n = 0, hdr_len = 0, chunked = 0, complete = 0;
+    long expected = -1, code = 0;
+    unsigned char *resp = malloc((size_t)cap + 1);
     if (!resp) goto done;
-    for (;;) {
+    unsigned long long read_end = deadline_ms() + 30000;
+    while (deadline_ms() < read_end) {
         if (n + 4096 > cap) {
-            if (cap >= max_bytes + 65536) break;  // body cap + header slack
-            cap *= 2; unsigned char *p = realloc(resp, cap);
-            if (!p) { free(resp); resp = NULL; goto done; }
-            resp = p;
+            if (cap >= max_bytes + 65536) break;
+            int next = cap * 2;
+            if (next > max_bytes + 65536) next = max_bytes + 65536;
+            unsigned char *q = realloc(resp, (size_t)next + 1);
+            if (!q) break;
+            resp = q; cap = next;
         }
         int r = mbedtls_ssl_read(&ssl, resp + n, cap - n);
         if (r == MBEDTLS_ERR_SSL_WANT_READ || r == MBEDTLS_ERR_SSL_WANT_WRITE) continue;
-        if (r <= 0) break;  // close_notify / EOF / error
-        n += r;
+        if (r <= 0) {
+            if (hdr_len && !chunked && expected < 0 && (r == 0 || r == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY)) complete = 1;
+            break;
+        }
+        n += r; resp[n] = 0;
+        if (!hdr_len) {
+            hdr_len = header_length(resp, n);
+            if (!hdr_len) { if (n > 65536) break; continue; }
+            if (sscanf((char*)resp, "HTTP/%*d.%*d %ld", &code) != 1) break;
+            if (http_code) *http_code = code;
+            expected = content_length(resp, hdr_len);
+            chunked = mem_ci_has((char*)resp, hdr_len, "transfer-encoding: chunked") ||
+                      mem_ci_has((char*)resp, hdr_len, "transfer-encoding:chunked");
+            if (code == 204 || code == 304 || !strcmp(method, "HEAD")) { complete = 1; n = hdr_len; break; }
+            if (!chunked && expected > max_bytes) break;
+        }
+        if (chunked) {
+            int q = chunks_complete(resp + hdr_len, n - hdr_len);
+            if (q < 0) break;
+            if (q > 0) { complete = 1; break; }
+        } else if (expected >= 0 && n-hdr_len >= expected) {
+            n = hdr_len+(int)expected; complete = 1; break;
+        }
     }
-    mbedtls_ssl_close_notify(&ssl);
-
-    // Parse status + headers.
-    long code = 0; sscanf((char *)resp, "HTTP/%*d.%*d %ld", &code);
-    if (http_code) *http_code = code;
-    unsigned char *hdr_end = NULL;
-    for (int i = 0; i + 3 < n; i++)
-        if (resp[i]=='\r'&&resp[i+1]=='\n'&&resp[i+2]=='\r'&&resp[i+3]=='\n') { hdr_end = resp+i+4; break; }
-    if (!hdr_end) { free(resp); goto done; }
-    int hdr_len = (int)(hdr_end - resp);
+    console_logf("[https] %s %s HTTP %ld bytes=%d complete=%d", method, host, code, n, complete);
+    if (!complete || !hdr_len) { free(resp); goto done; }
+    unsigned char *hdr_end = resp + hdr_len;
 
     collect_cookies((char *)resp, hdr_len, cookie_jar, cookie_cap);
 
@@ -237,14 +322,12 @@ static int do_request(const char *method, const char *url, const char *cacert_pa
     }
 
     int body_out = n - hdr_len;
-    int chunked = mem_ci_has((char *)resp, hdr_len, "transfer-encoding: chunked") ||
-                  mem_ci_has((char *)resp, hdr_len, "transfer-encoding:chunked");
     unsigned char *rbody = malloc(body_out > 0 ? body_out + 1 : 1);
     if (!rbody) { free(resp); goto done; }
     memcpy(rbody, hdr_end, (size_t)(body_out > 0 ? body_out : 0));
     free(resp);
     if (chunked) body_out = dechunk(rbody, body_out);
-    if (body_out > max_bytes) body_out = max_bytes;
+    if (body_out > max_bytes) { free(rbody); goto done; }
     if (body_out < 0) body_out = 0;
     rbody[body_out] = '\0';  // NUL-terminate for JSON callers
 

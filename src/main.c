@@ -78,7 +78,19 @@ static bool load_token_txt(char *out, size_t cap)
 }
 
 // 200 keeps the token, 401 clears it, anything else retries.
-static int g_validate_tries;  // consecutive attempts on the current token
+static int g_validate_tries;
+static SceUID g_validate_thread = -1;
+static int g_validate_result, g_validate_done;
+static bool g_validate_cancel;
+static bool g_manual_pending;
+static unsigned long long g_validate_next, g_gateway_started;
+static unsigned long long clock_ms(void) { return sceKernelGetProcessTimeWide()/1000ull; }
+static int validation_worker(SceSize args, void *arg) {
+    (void)args; (void)arg;
+    g_validate_result = discord_get_me(g_token, g_cacert, &g_me);
+    __atomic_store_n(&g_validate_done, 1, __ATOMIC_RELEASE);
+    return 0;
+}  // consecutive attempts on the current token
 
 // Mount photo0: and load the shutter-sound PRX for the import dialogs.
 static void media_import_init(void)
@@ -95,9 +107,21 @@ static void media_import_init(void)
 
 static void validate_token(void)
 {
-    g_validate_tries++;
-    int code = discord_get_me(g_token, g_cacert, &g_me);
-    console_dbgf("[app] /users/@me -> HTTP %d (try %d)", code, g_validate_tries);
+    if (g_validate_thread < 0) {
+        if (clock_ms() < g_validate_next) return;
+        g_validate_tries++;
+        __atomic_store_n(&g_validate_done, 0, __ATOMIC_RELAXED);
+        g_validate_thread = sceKernelCreateThread("login_validate", validation_worker, 0x40, 0x100000, 0, SCE_KERNEL_CPU_MASK_USER_1, NULL);
+        if (g_validate_thread >= 0 && sceKernelStartThread(g_validate_thread, 0, NULL) >= 0) return;
+        if (g_validate_thread >= 0) sceKernelDeleteThread(g_validate_thread);
+        g_validate_thread = -1; g_validate_tries = 0; begin_qr_login();
+        snprintf(g_msg, sizeof g_msg, "Login worker failed; retry."); return;
+    }
+    if (!__atomic_load_n(&g_validate_done, __ATOMIC_ACQUIRE)) return;
+    sceKernelWaitThreadEnd(g_validate_thread, NULL, NULL); sceKernelDeleteThread(g_validate_thread); g_validate_thread = -1;
+    int code = g_validate_result;
+    if (g_validate_cancel) { g_validate_cancel = false; g_validate_tries = 0; begin_qr_login(); return; }
+    console_logf("[app] /users/@me -> HTTP %d (try %d)", code, g_validate_tries);
 
     if (code == 200) {
         g_validate_tries = 0;
@@ -107,7 +131,8 @@ static void validate_token(void)
         snprintf(g_msg, sizeof(g_msg), "");
         if (!g_app_started) {
             store_set_me(g_me.username, g_me.global_name, g_me.id, g_me.avatar);
-            gateway_start(g_token, g_cacert);
+            if (gateway_start(g_token, g_cacert) != 0) { begin_qr_login(); snprintf(g_msg, sizeof g_msg, "Gateway worker failed; retry saved account."); return; }
+            g_gateway_started = clock_ms();
             browser_init(g_token, g_cacert);
             g_app_started = true;
         }
@@ -121,17 +146,17 @@ static void validate_token(void)
         g_token[0] = '\0';
         snprintf(g_msg, sizeof(g_msg), "Saved login expired - add a fresh token.");
         begin_qr_login();
-    } else if (g_validate_tries < 8) {
+    } else if (g_validate_tries < 3 && (code < 0 || code >= 500)) {
         // transient (no network yet / 429 / 403 / 5xx): keep the token and retry
         snprintf(g_msg, sizeof(g_msg), "Reaching Discord\xE2\x80\xA6 (%d)", g_validate_tries);
-        sceKernelDelayThread(1500 * 1000);
+        g_validate_next = clock_ms() + 1500;
         g_state = ST_VALIDATING;
     } else {
         // give up auto-login; keep the token and fall back to QR
         g_validate_tries = 0;
         console_logf("[app] auto-login gave up (%d); token kept on card", code);
-        snprintf(g_msg, sizeof(g_msg), "Can't reach Discord (%d). Saved login kept.", code);
         begin_qr_login();
+        snprintf(g_msg, sizeof(g_msg), "Login HTTP/result %d. Saved login kept.", code);
     }
 }
 
@@ -162,7 +187,7 @@ static void try_manual_token(void)
 // Log in / add an account via token (Triangle or the button). On cancel, the QR resumes.
 static void do_manual_token(void)
 {
-    if (g_login_active) { remoteauth_join(&g_login); g_login_active = false; }
+    if (g_login_active) { g_manual_pending = true; g_login.cancel_requested = true; return; }
     try_manual_token();
     if (g_state == ST_QR) begin_qr_login();  // cancelled: bring the QR back
 }
@@ -171,7 +196,7 @@ static void do_manual_token(void)
 static void pick_saved_account(int i)
 {
     if (i < 0 || i >= s_qr_nacct) return;
-    if (g_login_active) { remoteauth_join(&g_login); g_login_active = false; }
+    if (g_login_active) { g_login.cancel_requested = true; return; } // tap again after worker ends
     snprintf(g_token, sizeof(g_token), "%s", s_qr_accts[i].token);
     g_state = ST_VALIDATING;
 }
@@ -195,6 +220,7 @@ static void boot_after_network(void)
 static const char *ra_status(ra_state st)
 {
     switch (st) {
+        case RA_PREFLIGHT:    return "Fetching session JSON...";
         case RA_CONNECTING:   return "Connecting to Discord...";
         case RA_WAIT_SCAN:    return "Scan this QR with the Discord phone app";
         case RA_WAIT_APPROVE: return "Scanned - tap Approve on your phone";
@@ -273,7 +299,9 @@ static void draw_qr(void)
         s_qrtoken_btn[2] = bw; s_qrtoken_btn[3] = bh;
     }
 
-    ui_text(470, by + 46, FS_SMALL, COL_BLURPLE, ra_status(g_login.state));
+    ui_text(470, by + 46, FS_SMALL, COL_BLURPLE, g_login.cancel_requested && g_login_active ? "Stopping login..." : ra_status(g_login.state));
+    if (!g_login_active) ui_text(470, by + 88, FS_SMALL, COL_TEXT_MUTED, "X: retry QR | Triangle: manual login");
+    if (g_login.error[0]) ui_text_clip(470, by + 106, FS_SMALL, COL_RED, g_login.error, 470);
     if (g_login.user_display[0])
         ui_text(470, by + 66, FS_SMALL, COL_TEXT_MUTED, g_login.user_display);
 }
@@ -289,13 +317,15 @@ static void pump_qr_login(void)
         if (st == RA_DONE) snprintf(tok, sizeof(tok), "%s", g_login.token);
         remoteauth_join(&g_login);
         g_login_active = false;
+        if (g_manual_pending) { g_manual_pending = false; do_manual_token(); return; }
         if (st == RA_DONE) {
             snprintf(g_token, sizeof(g_token), "%s", tok);
             g_state = ST_VALIDATING;
         } else {
-            // QR expired / declined / dropped / cancelled: show a fresh QR.
-            console_dbgf("[app] login attempt ended (%d); refreshing QR", st);
-            begin_qr_login();
+            // Stop on failure; retry is explicit, and error remains visible.
+            g_login.have_qr = false;
+            console_logf("[app] login attempt ended (%d)", st);
+            snprintf(g_msg, sizeof g_msg, "Login ended. Press X to retry.");
         }
     }
 }
@@ -384,6 +414,8 @@ int main(void)
             case ST_QR: {
                 // Add an account / log in via token: Triangle or tap the button.
                 if (pressed & SCE_CTRL_TRIANGLE) { do_manual_token(); break; }
+                if ((pressed & SCE_CTRL_CROSS) && !g_login_active) { begin_qr_login(); break; }
+                if ((pressed & SCE_CTRL_CIRCLE) && g_login_active) g_login.cancel_requested = true;
                 SceTouchData td;
                 sceTouchPeek(SCE_TOUCH_PORT_FRONT, &td, 1);
                 bool qdown = td.reportNum > 0;
@@ -501,16 +533,24 @@ int main(void)
             }
         }
 
-        // Blocking one-shot validation; draw a frame first for feedback.
+        // Validation runs off the render thread, allowing cancel and diagnostics.
         if (g_state == ST_VALIDATING) {
             vita2d_start_drawing();
             vita2d_clear_screen();
-            draw_loading("Signing in\xE2\x80\xA6", frame);
+            if (pressed & SCE_CTRL_CIRCLE) g_validate_cancel = true;
+            if (g_validate_cancel && g_validate_thread < 0) { g_validate_cancel = false; g_validate_tries = 0; begin_qr_login(); continue; }
+            draw_loading(g_validate_cancel ? "Cancelling request..." : "Fetching account JSON... (Circle: cancel)", frame);
             ui_prime_glyphs();
             vita2d_end_drawing();
             vita2d_swap_buffers();
             validate_token();
             continue;
+        }
+
+        if (g_state == ST_HOME && !store_ready() && ((pressed & SCE_CTRL_CIRCLE) || (g_gateway_started && clock_ms()-g_gateway_started > 90000))) {
+            console_logf("[app] gateway READY not received; returning to login (%s)", gateway_status());
+            gateway_stop(); g_app_started = false; begin_qr_login();
+            snprintf(g_msg, sizeof g_msg, "Gateway not ready. Saved login kept."); continue;
         }
 
         // Idle skip: redraw home only on input, change, or animation.
@@ -542,7 +582,8 @@ int main(void)
                 // Show the loading screen until READY has populated the store.
                 if (store_ready()) browser_draw();
                 else {
-                    draw_loading("Connecting to Discord\xE2\x80\xA6", frame);
+                    char status[160]; snprintf(status, sizeof status, "Discord gateway: %s (Circle: return)", gateway_status());
+                    draw_loading(status, frame);
                     ui_prime_glyphs();  // warm the glyph atlas during the idle load
                 }
                 break;

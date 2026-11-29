@@ -24,6 +24,12 @@ Voice (sound) channels are still in progress and untested. The code is there but
 stays off behind `VOICE_JOIN_ENABLE`, since non-stage voice now needs Discord's
 DAVE end-to-end encryption, and none of it has been exercised on hardware yet.
 
+## Beta 3 changes
+
+- Bounded HTTP parsing, stop reading at Content-Length/chunk completion, log HTTP status without response payloads.
+- Login validation on a worker; retry/cancel controls, QR error persistence, and gateway READY timeout.
+- Preserve saved login on transient network failures. No hardware verification yet.
+
 ## Beta 2 changes
 
 - Inline IME now handles bounded UTF-8 to UTF-16 conversion, including emoji, with native CommonDialog fallback on open/update failure.
