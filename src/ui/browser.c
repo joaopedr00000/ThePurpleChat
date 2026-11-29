@@ -378,9 +378,9 @@ static char s_call_hit[12][24];
 static void call_gain_step(int delta){if(s_call_sel<0||s_call_sel>=s_call_hit_n||!s_call_hit[s_call_sel][0])return;const char *id=s_call_hit[s_call_sel];voice_peer_set_volume(id,voice_peer_volume(id)+delta);}
 static void password_edit(int remove){
     char old[256]={0},a[256]={0},b[256]={0};
-    if(settings_locked()&&(!ime_get_secret("Current password / Senha atual",old,sizeof old)||!settings_check_password(old)))goto cleanup;
+    if(settings_locked()&&(!ime_get_secret(TR("Current unlock password","Senha de desbloqueio atual"),old,sizeof old)||!settings_check_password(old)))goto cleanup;
     if(remove){settings_set_password(NULL);goto cleanup;}
-    if(ime_get_secret("New password (6+ characters)",a,sizeof a)&&strlen(a)>=6&&ime_get_secret("Confirm password / Confirmar senha",b,sizeof b)&&!strcmp(a,b))settings_set_password(a);
+    if(ime_get_secret(TR("New unlock password (6+ characters)","Nova senha de desbloqueio (6+ caracteres)"),a,sizeof a)&&strlen(a)>=6&&ime_get_secret(TR("Confirm unlock password","Confirme a senha de desbloqueio"),b,sizeof b)&&!strcmp(a,b))settings_set_password(a);
 cleanup:;
     volatile char *v=old,*w=a,*z=b;for(size_t i=0;i<sizeof old;i++){v[i]=0;w[i]=0;z[i]=0;}
 }
@@ -5137,7 +5137,7 @@ static void draw_settings(void){
         setting_button(SA_CUSTOM,cx,364,cw,48,s_me_custom[0]?s_me_custom:TR("Custom status","Status personalizado"),COL_ELEVATED,COL_TEXT_BRIGHT);
         int bw=(cw-16)/3;
         setting_button(SA_SWITCH,cx,432,bw,52,TR("Switch account","Trocar conta"),COL_ELEVATED,COL_TEXT_BRIGHT);
-        setting_button(SA_LOCK,cx+bw+8,432,bw,52,TR("App password","Senha de bloqueio"),COL_ELEVATED,COL_TEXT_BRIGHT);
+        setting_button(SA_LOCK,cx+bw+8,432,bw,52,TR("Unlock password","Senha de desbloqueio"),COL_ELEVATED,COL_TEXT_BRIGHT);
         setting_button(SA_LOGOUT,cx+2*(bw+8),432,cw-2*(bw+8),52,TR("Log out","Sair da conta"),COL_RED,COL_WHITE);
         return;
     }
@@ -5146,9 +5146,9 @@ static void draw_settings(void){
         pi_draw(PI_SHIELD,cx+40,130,40,COL_BLURPLE);
         ui_text_bold_clip(cx+78,96,FS_HEADER,COL_TEXT_BRIGHT,TR("App lock","Bloqueio do aplicativo"),cw-90);
         ui_text_clip(cx+78,132,FS_BODY,settings_locked()?COL_GREEN:COL_TEXT_MUTED,settings_locked()?TR("Enabled","Ativado"):TR("Disabled","Desativado"),cw-90);
-        setting_button(SA_LOCK_SET,cx,198,cw,54,settings_locked()?TR("Change password","Alterar senha"):TR("Set password","Definir senha"),COL_BLURPLE,COL_WHITE);
+        setting_button(SA_LOCK_SET,cx,198,cw,54,settings_locked()?TR("Change unlock password","Alterar senha de desbloqueio"):TR("Set unlock password","Definir senha de desbloqueio"),COL_BLURPLE,COL_WHITE);
         if(settings_locked())setting_button(SA_LOCK_REMOVE,cx,264,cw,54,TR("Disable lock","Desativar bloqueio"),COL_RED,COL_WHITE);
-        ui_text_wrapped(cx,342,FS_BODY,COL_TEXT_MUTED,TR("Password required when starting the app. Local protection only; does not encrypt account data.","Senha exigida ao iniciar o aplicativo. Proteção local; não criptografa dados da conta."),cw,FS_BODY+6);return;
+        ui_text_wrapped(cx,342,FS_BODY,COL_TEXT_MUTED,TR("Local unlock password only, not your Discord login password. Does not encrypt account data.","Senha local de desbloqueio, diferente da senha de login do Discord. Não criptografa dados da conta."),cw,FS_BODY+6);return;
     }
     if(s_settings_page==2){
         ui_rounded_rect(cx,76,cw,126,12,COL_ELEVATED);
