@@ -361,11 +361,15 @@ static volatile bool s_prof_loading;
 static bool     s_settings_open;
 static bool s_call_panel;
 static int s_call_sel,s_call_hang_armed;
+static bool s_call_controls,s_pad_options;
+static int s_call_control,s_pad_option_sel;
+static int s_call_control_rect[3][4],s_pad_option_rect[5][4];
 #define CALL_COMPACT_H 176
 static int s_call_compact_rect[4],s_call_compact_buttons[4][4];
 static int s_call_tiles[12][4],s_call_gains[12][4];
 static bool call_compact_touch(int x,int y,bool tap);
 static void draw_call_compact(int x,int w);
+static void draw_pad_options(void);
 static bool call_compact_visible(void);
 static int s_modal_kind,s_modal_sel;
 static int s_search_sel,s_thr_sel,s_pin_sel;
@@ -803,7 +807,7 @@ static void open_channel(const channel *c)
     store_lock();snapshot=*c;store_unlock();c=&snapshot;
     if (c->type == CH_VOICE) {
 #if VOICE_JOIN_ENABLE
-        if (voice_active() && strcmp(voice_channel_id(), c->id) == 0) voice_leave();
+        if (voice_active() && strcmp(voice_channel_id(), c->id) == 0) {s_call_panel=true;s_call_controls=false;s_call_hang_armed=0;}
         else if (voice_join(s_cur_guild_id, c->id, s_token, s_cacert) < 0)
             set_toast(TR("Voice join failed. See log.txt.","Falha ao entrar na chamada. Veja log.txt."));
 #else
@@ -910,7 +914,7 @@ static void thread_go_back(void)
 void browser_init(const char *token, const char *cacert_path)
 {
     audio_player_close();
-    s_call_panel=false;s_call_hang_armed=0;s_call_compact_rect[2]=0;
+    s_call_panel=false;s_call_hang_armed=0;s_call_compact_rect[2]=0;s_call_controls=false;s_pad_options=false;s_call_control=0;
     g_msg_x = SIDE_X + (s_channels_collapsed ? 0 : SIDE_W);
     store_lock();s_fetch_pending=false;store_set_open_channel("");store_clear_messages();store_set_msg_loading(false);
     for(int i=0;i<RECENT_CACHE_SLOTS;i++){free(s_recent[i].msgs);memset(&s_recent[i],0,sizeof s_recent[i]);}
@@ -1325,7 +1329,7 @@ bool browser_wants_redraw(void)
     char incoming[24];if(voice_incoming(incoming))return true;
     if(s_preview_until&&now_ms()<s_preview_until)return true;
     if(s_gain_dirty||__atomic_load_n(&s_send_done,__ATOMIC_ACQUIRE))return true;
-    if(s_inbox_mode||s_friends_open||s_discover_open||s_settings_open||s_compose_active||voice_active()||voice_mic_test_active()||s_call_panel)return true;
+    if(s_inbox_mode||s_friends_open||s_discover_open||s_settings_open||s_compose_active||voice_active()||voice_mic_test_active()||s_call_panel||s_pad_options)return true;
     store_lock();bool loading=store_msg_loading();store_unlock();if(loading)return true;
     if (s_menu)           return true;
     if (s_toast[0] && now_ms() < s_toast_until) return true;
@@ -2441,25 +2445,83 @@ static void menu_react(int idx)
     s_menu = 0;
 }
 
+/* PlayStation-style Options card: one selected action, X confirms, O backs out.
+ * No PS-button interception or DualSense-only controls. */
+static bool pad_has_call_option(void){
+    return voice_active()||(s_have_open&&(s_open_ch.type==CH_DM||s_open_ch.type==CH_GROUP_DM));
+}
+static int pad_options_count(void){return pad_has_call_option()?5:4;}
+static int pad_option_action(int row){return row+(pad_has_call_option()?0:1);}
+static void pad_options_open(void){s_pad_options=true;s_pad_option_sel=0;}
+static void pad_options_activate(int row){
+    if(row<0||row>=pad_options_count())return;
+    int action=pad_option_action(row);s_pad_options=false;
+    if(action==0){
+        if(voice_active()){s_call_panel=true;s_call_controls=false;s_call_hang_armed=0;}
+        else if(voice_join_private(s_open_ch.id,s_token,s_cacert)<0)
+            set_toast(TR("Private call unavailable","Chamada privada indisponível"));
+        else{s_call_panel=true;s_call_controls=false;s_call_hang_armed=0;s_want_bottom=true;}
+    }else if(action==1)open_settings();
+    else if(action==2)open_friends();
+    else if(action==3)inbox_open(1);
+    else if(action==4)s_channels_collapsed=!s_channels_collapsed;
+}
+static void call_control_activate(int id){
+    if(id==0){
+        if(voice_audio_mic_available()&&(!voice_audio_muted()||voice_media_ready()))
+            voice_set_muted(!voice_audio_muted());
+        s_call_hang_armed=0;
+    }else if(id==1){voice_set_deafened(!voice_deafened());s_call_hang_armed=0;}
+    else if(id==2){
+        if(s_call_hang_armed){voice_leave();s_call_panel=false;s_call_hang_armed=0;}
+        else s_call_hang_armed=1;
+    }
+}
 void browser_input(unsigned pressed, unsigned held, int ly)
 {
     if(audio_player_visible()){char cid[24];if(voice_incoming(cid)||voice_active())audio_player_close();else{audio_player_input(pressed);return;}}
-    char incoming[24];if(voice_incoming(incoming)){if(pressed&SCE_CTRL_CROSS){if(voice_accept(incoming,s_token,s_cacert)==0)s_call_panel=true;else set_toast(TR("Use voice experimental build","Use a versão experimental de voz"));}else if(pressed&SCE_CTRL_CIRCLE)voice_incoming_update(incoming,0);return;}
+    char incoming[24];if(voice_incoming(incoming)){if(pressed&SCE_CTRL_CROSS){if(voice_accept(incoming,s_token,s_cacert)==0){s_call_panel=true;s_call_controls=false;s_call_hang_armed=0;s_pad_options=false;}else set_toast(TR("Use voice experimental build","Use a versão experimental de voz"));}else if(pressed&SCE_CTRL_CIRCLE)voice_incoming_update(incoming,0);return;}
     if(voice_active()&&g_settings.push_to_talk)pressed&=~SCE_CTRL_SELECT;
     if(s_call_panel&&!voice_active()){s_call_panel=false;s_call_hang_armed=0;}
     if(s_call_panel){
-        if(pressed&SCE_CTRL_CIRCLE){s_call_hang_armed=0;s_call_panel=false;return;}
-        if(pressed&SCE_CTRL_START){if(s_call_hang_armed){s_call_hang_armed=0;voice_leave();s_call_panel=false;}else s_call_hang_armed=1;return;}
-        if(pressed)s_call_hang_armed=0;
-        if((pressed&SCE_CTRL_LEFT)&&s_call_sel>0)s_call_sel--;
-        else if((pressed&SCE_CTRL_RIGHT)&&s_call_sel+1<s_call_hit_n)s_call_sel++;
-        else if((pressed&SCE_CTRL_UP)&&s_call_sel>=4)s_call_sel-=4;
-        else if((pressed&SCE_CTRL_DOWN)&&s_call_sel+4<s_call_hit_n)s_call_sel+=4;
-        if(pressed&SCE_CTRL_LTRIGGER)call_gain_step(-5);
-        else if(pressed&SCE_CTRL_RTRIGGER)call_gain_step(5);
-        if((pressed&SCE_CTRL_CROSS)&&s_call_sel<s_call_hit_n&&s_call_hit[s_call_sel][0])voice_peer_set_volume(s_call_hit[s_call_sel],100);
-        else if(pressed&SCE_CTRL_TRIANGLE)voice_set_deafened(!voice_deafened());
-        else if((pressed&SCE_CTRL_SQUARE)&&voice_audio_mic_available()&&(!voice_audio_muted()||voice_media_ready()))voice_set_muted(!voice_audio_muted());
+        if(pressed&SCE_CTRL_CIRCLE){s_call_hang_armed=0;s_call_panel=false;s_call_controls=false;return;}
+        if(pressed&SCE_CTRL_START){s_call_controls=true;s_call_control=0;s_call_hang_armed=0;return;}
+        if(pressed&SCE_CTRL_SQUARE){call_control_activate(0);return;}
+        if(pressed&SCE_CTRL_TRIANGLE){call_control_activate(1);return;}
+        if(pressed&(SCE_CTRL_UP|SCE_CTRL_DOWN|SCE_CTRL_LEFT|SCE_CTRL_RIGHT)){
+            s_call_hang_armed=0;
+            if(s_call_controls){
+                if((pressed&SCE_CTRL_UP)&&s_call_hit_n>0)s_call_controls=false;
+                else if((pressed&SCE_CTRL_LEFT)&&s_call_control>0)s_call_control--;
+                else if((pressed&SCE_CTRL_RIGHT)&&s_call_control<2)s_call_control++;
+            }else{
+                if((pressed&SCE_CTRL_LEFT)&&s_call_sel>0)s_call_sel--;
+                else if((pressed&SCE_CTRL_RIGHT)&&s_call_sel+1<s_call_hit_n)s_call_sel++;
+                else if((pressed&SCE_CTRL_UP)&&s_call_sel>=4)s_call_sel-=4;
+                else if(pressed&SCE_CTRL_DOWN){
+                    if(s_call_sel+4<s_call_hit_n)s_call_sel+=4;
+                    else{s_call_controls=true;s_call_control=0;}
+                }
+            }
+            return;
+        }
+        if(!s_call_controls&&(pressed&SCE_CTRL_LTRIGGER)){call_gain_step(-5);return;}
+        if(!s_call_controls&&(pressed&SCE_CTRL_RTRIGGER)){call_gain_step(5);return;}
+        if(pressed&SCE_CTRL_CROSS){
+            if(s_call_controls)call_control_activate(s_call_control);
+            else if(s_call_sel>=0&&s_call_sel<s_call_hit_n&&s_call_hit[s_call_sel][0]){
+                /* Select participant, then adjust via shoulder buttons. */
+                char v[100];snprintf(v,sizeof v,TR("L/R: adjust participant volume (%d%%)","L/R: ajustar volume do participante (%d%%)"),voice_peer_volume(s_call_hit[s_call_sel]));set_toast(v);
+            }
+        }
+        return;
+    }
+    if(s_pad_options){
+        if(pressed&(SCE_CTRL_CIRCLE|SCE_CTRL_START)){s_pad_options=false;return;}
+        int n=pad_options_count();if(s_pad_option_sel>=n)s_pad_option_sel=n-1;
+        if((pressed&SCE_CTRL_UP)&&s_pad_option_sel>0)s_pad_option_sel--;
+        else if((pressed&SCE_CTRL_DOWN)&&s_pad_option_sel+1<n)s_pad_option_sel++;
+        else if(pressed&SCE_CTRL_CROSS)pad_options_activate(s_pad_option_sel);
         return;
     }
     int nr=__atomic_exchange_n(&s_note_result,0,__ATOMIC_ACQ_REL);if(nr)set_toast(nr>=200&&nr<300?TR("Note synced","Nota sincronizada"):TR("Note not saved; retry","Nota não salva; tente novamente"));
@@ -2611,8 +2673,17 @@ void browser_input(unsigned pressed, unsigned held, int ly)
         return;
     }
 
-    // Left/right cycle the server rail (home is -1); SELECT opens friends,
-    // START opens settings, Square opens the last visible message's actions.
+    // PS-style contextual options; navigation and action shortcuts are exclusive.
+    if(pressed&SCE_CTRL_START){pad_options_open();return;}
+    if(pressed&SCE_CTRL_SELECT){open_friends();return;}
+    if(pressed&SCE_CTRL_CIRCLE){
+        if(s_guild>=0){s_guild=-1;s_chan_sel=0;s_side_scroll=0;s_pending_open=true;s_channels_collapsed=false;}
+        else if(s_channels_collapsed)s_channels_collapsed=false;
+        return;
+    }
+    // Attachment chord takes precedence over the standalone shoulder/triangle.
+    if(((pressed&SCE_CTRL_TRIANGLE)&&(held&SCE_CTRL_LTRIGGER))||((pressed&SCE_CTRL_LTRIGGER)&&(held&SCE_CTRL_TRIANGLE))){s_attach_open=1;s_attach_sel=0;return;}
+    // Left/right cycle the server rail (home is -1).
     if(pressed&(SCE_CTRL_LEFT|SCE_CTRL_RIGHT)){
         rail_compute_order(gs,gcount);int at=-1;for(int i=0;i<s_rail_order_n;i++)if(s_rail_order[i]==s_guild)at=i;
         at+=(pressed&SCE_CTRL_RIGHT)?1:-1;if(at>=s_rail_order_n)at=-1;if(at< -1)at=s_rail_order_n-1;
@@ -2620,22 +2691,19 @@ void browser_input(unsigned pressed, unsigned held, int ly)
         if(next>=0){store_lock();const guild_folder_entry *e=effective_folder(gs[next].id);char fid[32]="";if(e)snprintf(fid,32,"%s",e->folder_id);store_unlock();if(fid[0]&&!folder_open(fid))folder_toggle(fid);}
         if(next!=s_guild){s_guild=next;s_chan_sel=0;s_side_scroll=0;s_pending_open=true;s_channels_collapsed=false;return;}
     }
-    if(pressed&SCE_CTRL_SELECT){open_friends();return;}
-    if(pressed&SCE_CTRL_START){open_settings();return;}
-    if((pressed&SCE_CTRL_CIRCLE)&&voice_active()){s_call_panel=true;s_call_hang_armed=0;return;}
     if((pressed&SCE_CTRL_SQUARE)&&s_have_open&&s_nmhit>0){
         msg_hit *hb=&s_mhit[s_nmhit-1];snprintf(s_act_msg,sizeof s_act_msg,"%s",hb->id);
         s_act_own=hb->own;s_menu=1;s_menu_sel=0;s_menu_x=SCREEN_W/2;s_menu_y=SCREEN_H/3;return;
     }
-    // L toggles the channel list, R toggles the member list
-    if ((pressed & SCE_CTRL_LTRIGGER)&&!(held&SCE_CTRL_TRIANGLE)) s_channels_collapsed = !s_channels_collapsed;
+    // L toggles the channel list, R opens notifications.
+    if (pressed & SCE_CTRL_LTRIGGER) {s_channels_collapsed = !s_channels_collapsed;return;}
     if (pressed & SCE_CTRL_RTRIGGER) {inbox_open(1);return;}
 
     if (pressed & SCE_CTRL_UP)   { if (s_chan_sel > 0) s_chan_sel--; }
     if (pressed & SCE_CTRL_DOWN) { if (s_chan_sel < s_sel_count - 1) s_chan_sel++; }
 
-    if (pressed & SCE_CTRL_CROSS) open_channel(selected_channel());
-    if (pressed & SCE_CTRL_TRIANGLE) {if(held&SCE_CTRL_LTRIGGER){s_attach_open=1;s_attach_sel=0;}else compose_message();}
+    if (pressed & SCE_CTRL_CROSS) {open_channel(selected_channel());return;}
+    if (pressed & SCE_CTRL_TRIANGLE) {compose_message();return;}
 
     // left stick scrolls messages
     if (ly > 40 || ly < -40) { s_msg_scroll += ly / 12; s_want_unread = false; s_pin_anchor[0] = '\0'; }
@@ -2661,21 +2729,19 @@ void browser_input(unsigned pressed, unsigned held, int ly)
 void browser_touch(int x, int y, int dy, bool tap)
 {
     if(audio_player_visible()){audio_player_touch(x,y,tap);return;}
-    char incoming[24];if(voice_incoming(incoming)){if(tap&&y>=290&&y<350){if(x>=270&&x<470){if(voice_accept(incoming,s_token,s_cacert)==0)s_call_panel=true;else set_toast(TR("Use voice experimental build","Use a versão experimental de voz"));}else if(x>=490&&x<690)voice_incoming_update(incoming,0);}return;}
+    char incoming[24];if(voice_incoming(incoming)){if(tap&&y>=290&&y<350){if(x>=270&&x<470){if(voice_accept(incoming,s_token,s_cacert)==0){s_call_panel=true;s_call_controls=false;s_call_hang_armed=0;s_pad_options=false;}else set_toast(TR("Use voice experimental build","Use a versão experimental de voz"));}else if(x>=490&&x<690)voice_incoming_update(incoming,0);}return;}
     if(s_call_panel&&!voice_active()){s_call_panel=false;s_call_hang_armed=0;}
     if(s_call_panel){
         if(tap){
             if(y<64&&x>SCREEN_W-84){s_call_panel=false;s_call_hang_armed=0;return;}
             if(y>=SCREEN_H-65){
-                if(x>SCREEN_W-180){if(s_call_hang_armed){voice_leave();s_call_panel=false;s_call_hang_armed=0;}else s_call_hang_armed=1;}
-                else if(x>=190&&x<384)voice_set_deafened(!voice_deafened());
-                else if(x<180&&voice_audio_mic_available()&&(!voice_audio_muted()||voice_media_ready()))voice_set_muted(!voice_audio_muted());
+                for(int i=0;i<3;i++){int *r=s_call_control_rect[i];if(x>=r[0]&&x<r[0]+r[2]&&y>=r[1]&&y<r[1]+r[3]){s_call_controls=true;s_call_control=i;call_control_activate(i);break;}}
                 return;
             }
             for(int i=0;i<s_call_hit_n;i++){
                 int *r=s_call_tiles[i],*g=s_call_gains[i];
                 if(x>=r[0]&&x<r[0]+r[2]&&y>=r[1]&&y<r[1]+r[3]){
-                    s_call_sel=i;
+                    s_call_sel=i;s_call_controls=false;s_call_hang_armed=0;
                     if(s_call_hit[i][0]&&g[2]>0&&y>=g[1]-8&&y<g[1]+g[3]+8){
                         int gain=(x-g[0])*200/g[2];voice_peer_set_volume(s_call_hit[i],gain);
                     }
@@ -2685,6 +2751,7 @@ void browser_touch(int x, int y, int dy, bool tap)
         }
         return;
     }
+    if(s_pad_options){if(tap){for(int i=0;i<pad_options_count();i++){int *r=s_pad_option_rect[i];if(x>=r[0]&&x<r[0]+r[2]&&y>=r[1]&&y<r[1]+r[3]){pad_options_activate(i);return;}}s_pad_options=false;}return;}
     if(!s_menu&&!s_prof_open&&!s_lightbox_open&&!s_compose_active&&!s_attach_open&&call_compact_touch(x,y,tap))return;
     if(s_inbox_mode==1){notification_touch(x,y,dy,tap);return;}
     if(s_inbox_mode==2){inbox_touch(x,y,dy,tap);return;}
@@ -3039,7 +3106,7 @@ void browser_touch(int x, int y, int dy, bool tap)
             s_channels_collapsed = !s_channels_collapsed; return;
         }
         if(y<TOPBAR_H&&s_call_x0>=0&&x>=s_call_x0&&x<s_call_x1&&s_have_open&&(s_open_ch.type==CH_DM||s_open_ch.type==CH_GROUP_DM)){
-            if(voice_active()&&!strcmp(voice_channel_id(),s_open_ch.id))voice_leave();
+            if(voice_active()&&!strcmp(voice_channel_id(),s_open_ch.id)){s_call_panel=true;s_call_controls=false;s_call_hang_armed=0;}
             else if(voice_join_private(s_open_ch.id,s_token,s_cacert)<0)set_toast(TR("Private call unavailable","Chamada privada indisponível"));
             else {s_call_panel=false;s_call_hang_armed=0;s_want_bottom=true;}
             return;
@@ -6118,7 +6185,7 @@ static void draw_call_panel(void){
         int top=large?126:96+(i/4)*120;
         int *r=s_call_tiles[i];r[0]=left;r[1]=top;r[2]=w;r[3]=h;
         snprintf(s_call_hit[i],24,"%s",tiles[i].self||!tiles[i].joined?"":tiles[i].id);
-        if(i==s_call_sel)ui_rounded_rect(left,top,w,h,12,RGBA8(30,30,36,255));
+        if(i==s_call_sel&&!s_call_controls){ui_rounded_rect(left,top,w,h,12,RGBA8(30,30,36,255));focus_outline(r);}
         int rr=large?58:25;if(w<160)rr=42;
         call_avatar_tile(&tiles[i],left+w/2,top+(large?94:32),rr,w-8,1);
         if(s_call_hit[i][0]){
@@ -6129,8 +6196,8 @@ static void draw_call_panel(void){
         }
     }
     if(!n)call_center_text(SCREEN_W/2,196,FS_BODY,COL_TEXT_MUTED,TR("Waiting for voice states","Aguardando participantes"),SCREEN_W-48);
-    ui_text_clip(24,456,FS_TINY,COL_TEXT_MUTED,TR("D-pad: select | L/R: volume | X: reset | O: minimize | SELECT: PTT","Direcional: selecionar | L/R: volume | X: restaurar | O: minimizar | SELECT: PTT"),912);
-    ui_text_clip(410,SCREEN_H-44,FS_TINY,COL_TEXT_MUTED,TR("Square: mic | Triangle: deafen","Quadrado: mic | Triângulo: áudio"),345);
+    ui_text_clip(24,456,FS_TINY,COL_TEXT_MUTED,TR("D-pad: select | X: confirm | O: back | L/R: volume | START: controls","Direcional: selecionar | X: confirmar | O: voltar | L/R: volume | START: controles"),912);
+    ui_text_clip(410,SCREEN_H-44,FS_TINY,COL_TEXT_MUTED,g_settings.push_to_talk?TR("SELECT: PTT | Square: mic","SELECT: PTT | Quadrado: mic"):TR("Square: mic | Triangle: deafen","Quadrado: mic | Triângulo: áudio"),345);
     ui_rounded_rect(20,SCREEN_H-60,156,48,10,voice_audio_muted()?COL_RED:COL_ELEVATED);
     pi_draw(voice_audio_muted()?PI_MICROPHONE_SLASH:PI_MICROPHONE,42,SCREEN_H-36,26,COL_WHITE);
     ui_text_clip(62,SCREEN_H-46,FS_SMALL,COL_WHITE,voice_audio_muted()?TR("Unmute","Ativar mic"):TR("Mute","Silenciar"),106);
@@ -6138,7 +6205,10 @@ static void draw_call_panel(void){
     pi_draw(voice_deafened()?PI_HEADPHONES_SLASH:PI_HEADPHONES,213,SCREEN_H-36,26,COL_WHITE);
     ui_text_clip(234,SCREEN_H-46,FS_SMALL,COL_WHITE,voice_deafened()?TR("Undeafen","Ativar áudio"):TR("Deafen","Silenciar tudo"),142);
     ui_rounded_rect(SCREEN_W-176,SCREEN_H-60,156,48,10,COL_RED);
-    ui_text_bold_clip(SCREEN_W-164,SCREEN_H-46,FS_SMALL,COL_WHITE,s_call_hang_armed?TR("START again","START de novo"):TR("START: Leave","START: desligar"),136);
+    ui_text_bold_clip(SCREEN_W-164,SCREEN_H-46,FS_SMALL,COL_WHITE,s_call_hang_armed?TR("Confirm leave","Confirmar saída"):TR("Leave call","Sair da chamada"),136);
+    int rects[3][4]={{20,SCREEN_H-60,156,48},{190,SCREEN_H-60,194,48},{SCREEN_W-176,SCREEN_H-60,156,48}};memcpy(s_call_control_rect,rects,sizeof rects);
+    if(s_call_controls)focus_outline(s_call_control_rect[s_call_control]);
+    draw_toast();
 }
 static void draw_incoming_call(const char *cid){
     char name[80],uid[24],av[40],url[256];
@@ -6153,6 +6223,25 @@ static void draw_incoming_call(const char *cid){
     ui_text_bold_clip(549,308,FS_BODY,COL_WHITE,TR("Dismiss (O)","Dispensar (O)"),130);
     call_center_text(480,378,FS_SMALL,COL_TEXT_MUTED,TR("Microphone starts muted","Microfone inicia silenciado"),860);
 }
+static void draw_pad_options(void){
+    ui_rect(0,0,SCREEN_W,SCREEN_H,COL_CHAT);
+    ui_rounded_rect(210,38,540,466,14,COL_ELEVATED);
+    ui_text_bold(238,57,FS_TITLE,COL_TEXT_BRIGHT,TR("Options","Opções"));
+    int n=pad_options_count();
+    if(s_pad_option_sel>=n)s_pad_option_sel=n-1;
+    const char *labels[]={voice_active()?TR("Voice chat card","Cartão da chamada"):TR("Start voice chat","Iniciar chamada de voz"),TR("Settings","Configurações"),TR("Friends","Amigos"),TR("Notifications","Notificações"),TR("Show / hide channels","Mostrar / ocultar canais")};
+    const phosphor_icon icons[]={PI_PHONE,PI_GEAR,PI_USERS,PI_CHAT_CIRCLE,PI_LIST};
+    memset(s_pad_option_rect,0,sizeof s_pad_option_rect);
+    for(int i=0;i<n;i++){
+        int action=pad_option_action(i),y=110+i*66;
+        int *r=s_pad_option_rect[i];r[0]=234;r[1]=y;r[2]=492;r[3]=54;
+        ui_rounded_rect(r[0],r[1],r[2],r[3],8,i==s_pad_option_sel?COL_SELECTED:COL_CHAT);
+        if(i==s_pad_option_sel)focus_outline(r);
+        pi_draw(icons[action],260,y+27,24,COL_TEXT_BRIGHT);
+        ui_text_clip(286,y+16,FS_BODY,COL_TEXT_BRIGHT,labels[action],426);
+    }
+    ui_text_clip(238,461,FS_SMALL,COL_TEXT_MUTED,TR("X: confirm | O: back","X: confirmar | O: voltar"),480);
+}
 void browser_draw(void)
 {
     s_call_compact_rect[2]=0;
@@ -6160,6 +6249,7 @@ void browser_draw(void)
     char incoming[24];if(voice_incoming(incoming)){audio_player_close();if(voice_mic_test_active())voice_mic_test_stop();draw_incoming_call(incoming);return;}
     if(!voice_active()){s_call_panel=false;s_call_hang_armed=0;}
     if(s_call_panel){draw_call_panel();return;}
+    if(s_pad_options){draw_pad_options();return;}
     imagecache_frame_begin();  // reset the "a GIF drew this frame" dirty signal
     ui_prime_glyphs();  // one-time; inside the draw frame (safe on Vita3K)
     icon_gc();  // free shaped-icon textures retired a couple frames ago
