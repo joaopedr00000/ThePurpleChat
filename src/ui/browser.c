@@ -691,7 +691,7 @@ static void maybe_load_older(void)
     if (!can) return;
     s_loading_older = true;
     store_lock();s_older_generation=store_open_generation();snprintf(s_older_cid,sizeof s_older_cid,"%s",cid);store_unlock();
-    SceUID th = sceKernelCreateThread("cl_older", older_worker, 0x40,
+    SceUID th = sceKernelCreateThread("cl_older", older_worker, 0x60,
                                       0x100000, 0, SCE_KERNEL_CPU_MASK_USER_1, NULL);
     if(th<0||sceKernelStartThread(th,0,NULL)<0){if(th>=0)sceKernelDeleteThread(th);s_loading_older=false;}
 }
@@ -728,7 +728,7 @@ static void mark_guild_read(void)
     store_unlock();
     store_touch();
     if (s_markn > 0) {
-        SceUID th = sceKernelCreateThread("cl_markrd", markread_worker, 0x40, 0x40000, 0, SCE_KERNEL_CPU_MASK_USER_1, NULL);
+        SceUID th = sceKernelCreateThread("cl_markrd", markread_worker, 0x60, 0x40000, 0, SCE_KERNEL_CPU_MASK_USER_1, NULL);
         if (th >= 0) sceKernelStartThread(th, 0, NULL);
     }
 }
@@ -810,7 +810,7 @@ static void open_channel(const channel *c)
     bool start=!s_fetch_running;if(start)s_fetch_running=true;
     store_unlock();
     if(start){
-        SceUID th=sceKernelCreateThread("gw_fetch",fetch_worker,0x40,0x100000,0,SCE_KERNEL_CPU_MASK_USER_1,NULL);
+        SceUID th=sceKernelCreateThread("gw_fetch",fetch_worker,0x60,0x100000,0,SCE_KERNEL_CPU_MASK_USER_1,NULL);
         if(th<0||sceKernelStartThread(th,0,NULL)<0){if(th>=0)sceKernelDeleteThread(th);store_lock();s_fetch_running=s_fetch_pending=false;store_set_msg_loading(false);s_fetch_http=-1;store_touch();store_unlock();}
     }
     if(s_open_gid[0])gateway_request_members(s_open_gid,c->id);
@@ -935,7 +935,7 @@ static int submit_message(const char *text)
     snprintf(j->token,sizeof j->token,"%s",s_token);
     snprintf(j->ca,sizeof j->ca,"%s",s_cacert);
     snprintf(j->text,sizeof j->text,"%s",text);
-    SceUID th=sceKernelCreateThread("cl_send",send_message_worker,0x40,0x100000,0,SCE_KERNEL_CPU_MASK_USER_1,NULL);
+    SceUID th=sceKernelCreateThread("cl_send",send_message_worker,0x60,0x100000,0,SCE_KERNEL_CPU_MASK_USER_1,NULL);
     if(th<0){free(j);return 0;}
     __atomic_store_n(&s_send_busy,1,__ATOMIC_RELEASE);
     if(sceKernelStartThread(th,sizeof j,&j)<0){sceKernelDeleteThread(th);free(j);__atomic_store_n(&s_send_busy,0,__ATOMIC_RELEASE);return 0;}
@@ -1006,7 +1006,7 @@ static void start_upload(struct upload *u)
 {
     snprintf(u->token,sizeof u->token,"%s",s_token);snprintf(u->ca,sizeof u->ca,"%s",s_cacert);
     s_uploading = 1;
-    SceUID th = sceKernelCreateThread("cl_upload", upload_thread, 0x40, 0x40000, 0, SCE_KERNEL_CPU_MASK_USER_1, NULL);
+    SceUID th = sceKernelCreateThread("cl_upload", upload_thread, 0x60, 0x40000, 0, SCE_KERNEL_CPU_MASK_USER_1, NULL);
     if(th>=0&&sceKernelStartThread(th,sizeof u,&u)>=0)return;
     if(th>=0)sceKernelDeleteThread(th);free(u->bytes);memset(u->token,0,sizeof u->token);free(u);s_uploading=0;
 }
@@ -1070,7 +1070,7 @@ static int act_thread(SceSize sz, void *p)
 }
 static void spawn_act(struct act *a)
 {
-    SceUID th = sceKernelCreateThread("cl_act", act_thread, 0x40, 0x40000, 0, SCE_KERNEL_CPU_MASK_USER_1, NULL);
+    SceUID th = sceKernelCreateThread("cl_act", act_thread, 0x60, 0x40000, 0, SCE_KERNEL_CPU_MASK_USER_1, NULL);
     if (th >= 0 && sceKernelStartThread(th, sizeof(a), &a)>=0)return;
     if(th>=0)sceKernelDeleteThread(th);free(a);set_toast(TR("Could not start action.","Não foi possível iniciar a ação."));
 }
@@ -1223,7 +1223,7 @@ static void profile_edit_note(void)
     store_lock(); store_set_note(s_prof_id, t); store_unlock();  // optimistic
     snprintf(s_note_uid, sizeof(s_note_uid), "%s", s_prof_id);
     snprintf(s_note_text, sizeof(s_note_text), "%s", t);
-    SceUID th = sceKernelCreateThread("cl_note", note_worker, 0x40, 0x40000, 0, SCE_KERNEL_CPU_MASK_USER_1, NULL);
+    SceUID th = sceKernelCreateThread("cl_note", note_worker, 0x60, 0x40000, 0, SCE_KERNEL_CPU_MASK_USER_1, NULL);
     if (th >= 0) sceKernelStartThread(th, 0, NULL);
 }
 static void profile_toggle_block(void)
@@ -1238,7 +1238,7 @@ static void profile_toggle_block(void)
     if (!b) return;
     snprintf(b->id, sizeof(b->id), "%s", s_prof_id);
     b->block = !blocked;
-    SceUID th = sceKernelCreateThread("cl_block", block_worker, 0x40, 0x40000, 0, SCE_KERNEL_CPU_MASK_USER_1, NULL);
+    SceUID th = sceKernelCreateThread("cl_block", block_worker, 0x60, 0x40000, 0, SCE_KERNEL_CPU_MASK_USER_1, NULL);
     if (th >= 0) sceKernelStartThread(th, sizeof(b), &b); else free(b);
 }
 
@@ -1332,7 +1332,7 @@ static int srv_invite_worker(SceSize sz, void *p)
 }
 static void srv_spawn(int (*fn)(SceSize, void *))
 {
-    SceUID th = sceKernelCreateThread("cl_srv", fn, 0x40, 0x40000, 0, SCE_KERNEL_CPU_MASK_USER_1, NULL);
+    SceUID th = sceKernelCreateThread("cl_srv", fn, 0x60, 0x40000, 0, SCE_KERNEL_CPU_MASK_USER_1, NULL);
     if (th >= 0) sceKernelStartThread(th, 0, NULL);
 }
 
@@ -1437,7 +1437,7 @@ static void add_server_join(void)
     clean[k] = '\0';
     if (!clean[0]) return;
     snprintf(s_join_code, sizeof(s_join_code), "%s", clean);
-    SceUID th = sceKernelCreateThread("cl_join", join_worker, 0x40, 0x40000, 0, SCE_KERNEL_CPU_MASK_USER_1, NULL);
+    SceUID th = sceKernelCreateThread("cl_join", join_worker, 0x60, 0x40000, 0, SCE_KERNEL_CPU_MASK_USER_1, NULL);
     if (th >= 0) sceKernelStartThread(th, 0, NULL);
 }
 // "Create My Own": name a new server, POST /guilds
@@ -1446,7 +1446,7 @@ static void add_server_create(void)
     char name[96];
     if (!ime_get_text(TR("Server name","Nome do servidor"), "", name, sizeof(name)) || !name[0]) return;
     snprintf(s_new_guild_name, sizeof(s_new_guild_name), "%s", name);
-    SceUID th = sceKernelCreateThread("cl_mkguild", create_guild_worker, 0x40, 0x40000, 0, SCE_KERNEL_CPU_MASK_USER_1, NULL);
+    SceUID th = sceKernelCreateThread("cl_mkguild", create_guild_worker, 0x60, 0x40000, 0, SCE_KERNEL_CPU_MASK_USER_1, NULL);
     if (th >= 0) sceKernelStartThread(th, 0, NULL);
 }
 
@@ -1528,7 +1528,7 @@ static struct inv_entry *inv_get(const char *code)
             struct inv_req *r = calloc(1, sizeof(*r));
             if (r) {
                 snprintf(r->code, sizeof(r->code), "%s", code);
-                SceUID th = sceKernelCreateThread("cl_inv", inv_worker, 0x40, 0x40000, 0, SCE_KERNEL_CPU_MASK_USER_1, NULL);
+                SceUID th = sceKernelCreateThread("cl_inv", inv_worker, 0x60, 0x40000, 0, SCE_KERNEL_CPU_MASK_USER_1, NULL);
                 if (th >= 0) sceKernelStartThread(th, sizeof(r), &r);
                 else { free(r); s_invites[i].state = 0; }
             }
@@ -1585,7 +1585,7 @@ static void open_profile(const char *id, const char *name, const char *avatar)
     s_prof_bio[0] = '\0'; s_prof_accent = 0;
     s_prof_nroles = 0; s_prof_nmut = 0; s_prof_mod_arm = 0;
     s_prof_open = true; s_prof_loading = true;
-    SceUID th = sceKernelCreateThread("cl_prof", prof_worker, 0x40, 0x100000, 0, SCE_KERNEL_CPU_MASK_USER_1, NULL);
+    SceUID th = sceKernelCreateThread("cl_prof", prof_worker, 0x60, 0x100000, 0, SCE_KERNEL_CPU_MASK_USER_1, NULL);
     if (th >= 0) sceKernelStartThread(th, 0, NULL); else s_prof_loading = false;
 }
 
@@ -1609,7 +1609,7 @@ static void open_settings(void)
     s_set_scroll=0;
     if(s_me_loading)return;
     s_me_bio[0] = '\0'; s_me_accent = 0; s_me_loading = true;
-    SceUID th = sceKernelCreateThread("cl_me", me_prof_worker, 0x40, 0x100000, 0, SCE_KERNEL_CPU_MASK_USER_1, NULL);
+    SceUID th = sceKernelCreateThread("cl_me", me_prof_worker, 0x60, 0x100000, 0, SCE_KERNEL_CPU_MASK_USER_1, NULL);
     if(th>=0&&sceKernelStartThread(th,0,NULL)>=0)return;
     if(th>=0)sceKernelDeleteThread(th);s_me_loading=false;
 }
@@ -1632,7 +1632,7 @@ static void settings_edit_name(void)
     char n[96];
     if (!ime_get_text(TR("Display name","Nome de exibição"), store_me_name(), n, sizeof(n)) || !n[0]) return;
     snprintf(s_new_name, sizeof(s_new_name), "%s", n);
-    SceUID th = sceKernelCreateThread("cl_setname", set_name_worker, 0x40, 0x40000, 0, SCE_KERNEL_CPU_MASK_USER_1, NULL);
+    SceUID th = sceKernelCreateThread("cl_setname", set_name_worker, 0x60, 0x40000, 0, SCE_KERNEL_CPU_MASK_USER_1, NULL);
     if (th >= 0) sceKernelStartThread(th, 0, NULL);
 }
 static void settings_change_avatar(void)
@@ -1640,7 +1640,7 @@ static void settings_change_avatar(void)
     char path[1024];
     if (!photo_pick(path, sizeof(path))) return;  // hardware-only dialog
     snprintf(s_new_avatar_path, sizeof(s_new_avatar_path), "%s", path);
-    SceUID th = sceKernelCreateThread("cl_setav", set_avatar_worker, 0x40, 0x40000, 0, SCE_KERNEL_CPU_MASK_USER_1, NULL);
+    SceUID th = sceKernelCreateThread("cl_setav", set_avatar_worker, 0x60, 0x40000, 0, SCE_KERNEL_CPU_MASK_USER_1, NULL);
     if (th >= 0) sceKernelStartThread(th, 0, NULL);
 }
 // main.c polls this each frame; returns true once, then clears the request
@@ -1706,7 +1706,7 @@ static void open_forum(const channel *c)
     snprintf(s_forum_id, sizeof(s_forum_id), "%s", c->id);
     snprintf(s_forum_gid, sizeof(s_forum_gid), "%s", s_cur_guild_id);
     if (s_forum_loading) {
-        SceUID th = sceKernelCreateThread("cl_forum", forum_worker, 0x40, 0x100000, 0, SCE_KERNEL_CPU_MASK_USER_1, NULL);
+        SceUID th = sceKernelCreateThread("cl_forum", forum_worker, 0x60, 0x100000, 0, SCE_KERNEL_CPU_MASK_USER_1, NULL);
         if (th >= 0) sceKernelStartThread(th, 0, NULL); else s_forum_loading = false;
     }
 }
@@ -1738,7 +1738,7 @@ static void np_submit(void)
         s_np_open = false;
         snprintf(s_forum_status, sizeof(s_forum_status), TR("Post created","Publicação criada"));
         s_forum_n = 0; s_forum_loading = true;  // refresh the post list
-        SceUID th = sceKernelCreateThread("cl_forum", forum_worker, 0x40, 0x100000, 0, SCE_KERNEL_CPU_MASK_USER_1, NULL);
+        SceUID th = sceKernelCreateThread("cl_forum", forum_worker, 0x60, 0x100000, 0, SCE_KERNEL_CPU_MASK_USER_1, NULL);
         if (th >= 0) sceKernelStartThread(th, 0, NULL); else s_forum_loading = false;
     } else {
         snprintf(s_forum_status, sizeof(s_forum_status), TR("Failed (%d)","Falhou (%d)"), code);
@@ -1784,7 +1784,7 @@ static void refresh_friends(void)
 {
     if(__atomic_load_n(&s_friends_loading,__ATOMIC_ACQUIRE))return;
     __atomic_store_n(&s_friend_result_ready,0,__ATOMIC_RELEASE);__atomic_store_n(&s_friends_loading,true,__ATOMIC_RELEASE);
-    SceUID th = sceKernelCreateThread("cl_friends", friends_worker, 0x40, 0x40000, 0, SCE_KERNEL_CPU_MASK_USER_1, NULL);
+    SceUID th = sceKernelCreateThread("cl_friends", friends_worker, 0x60, 0x40000, 0, SCE_KERNEL_CPU_MASK_USER_1, NULL);
     if(th>=0&&sceKernelStartThread(th,0,NULL)>=0)return;
     if(th>=0)sceKernelDeleteThread(th);__atomic_store_n(&s_friends_loading,false,__ATOMIC_RELEASE);
 }
@@ -1833,7 +1833,7 @@ static void friend_act(int kind, const char *id, const char *username)
     if (id) snprintf(a->id, sizeof(a->id), "%s", id);
     if (username) snprintf(a->username, sizeof(a->username), "%s", username);
     __atomic_store_n(&s_friends_loading,true,__ATOMIC_RELEASE);
-    SceUID th = sceKernelCreateThread("cl_friendact", friend_act_worker, 0x40, 0x40000, 0, SCE_KERNEL_CPU_MASK_USER_1, NULL);
+    SceUID th = sceKernelCreateThread("cl_friendact", friend_act_worker, 0x60, 0x40000, 0, SCE_KERNEL_CPU_MASK_USER_1, NULL);
     if(th>=0&&sceKernelStartThread(th,sizeof a,&a)>=0)return;
     if(th>=0)sceKernelDeleteThread(th);free(a);__atomic_store_n(&s_friends_loading,false,__ATOMIC_RELEASE);
 }
@@ -1965,7 +1965,7 @@ static void open_search(void)
     snprintf(s_search_gid,sizeof s_search_gid,"%s",s_search_is_guild?s_open_gid:s_open_ch.id);
     collect_search_users(q);
     s_search_open = true; s_search_n = 0; s_search_loading = true; s_search_scroll = 0;
-    SceUID th = sceKernelCreateThread("cl_search", search_worker, 0x40, 0x100000, 0, SCE_KERNEL_CPU_MASK_USER_1, NULL);
+    SceUID th = sceKernelCreateThread("cl_search", search_worker, 0x60, 0x100000, 0, SCE_KERNEL_CPU_MASK_USER_1, NULL);
     if (th >= 0) sceKernelStartThread(th, 0, NULL); else s_search_loading = false;
 }
 static void jump_to_message(const char *cid, const char *mid)
@@ -2180,7 +2180,7 @@ static void open_threads(void)
     if (s_thr_loading) { s_thr_open = true; return; }
     snprintf(s_thr_cid, sizeof(s_thr_cid), "%s", s_open_ch.id);
     s_thr_open = true; s_thr_n = 0; s_thr_loading = true;
-    SceUID th = sceKernelCreateThread("cl_thr", thr_worker, 0x40, 0x100000, 0, SCE_KERNEL_CPU_MASK_USER_1, NULL);
+    SceUID th = sceKernelCreateThread("cl_thr", thr_worker, 0x60, 0x100000, 0, SCE_KERNEL_CPU_MASK_USER_1, NULL);
     if (th >= 0) sceKernelStartThread(th, 0, NULL); else s_thr_loading = false;
 }
 
@@ -2202,7 +2202,7 @@ static void open_pins(void)
     if (s_pins_loading) { s_pins_open = true; return; }  // fetch already running
     snprintf(s_pins_cid, sizeof(s_pins_cid), "%s", c->id);
     s_pins_open = true; s_pins_count = 0; s_pins_loading = true;
-    SceUID th = sceKernelCreateThread("cl_pins", pins_worker, 0x40, 0x100000, 0, SCE_KERNEL_CPU_MASK_USER_1, NULL);
+    SceUID th = sceKernelCreateThread("cl_pins", pins_worker, 0x60, 0x100000, 0, SCE_KERNEL_CPU_MASK_USER_1, NULL);
     if (th >= 0) sceKernelStartThread(th, 0, NULL); else s_pins_loading = false;
 }
 
@@ -2969,7 +2969,7 @@ void browser_touch(int x, int y, int dy, bool tap)
                                        s_pending_open = true; }
                     } else {  // join it
                         snprintf(s_join_code, sizeof(s_join_code), "%s", s_invhit[i].code);
-                        SceUID th = sceKernelCreateThread("cl_join", join_worker, 0x40, 0x40000, 0, SCE_KERNEL_CPU_MASK_USER_1, NULL);
+                        SceUID th = sceKernelCreateThread("cl_join", join_worker, 0x60, 0x40000, 0, SCE_KERNEL_CPU_MASK_USER_1, NULL);
                         if (th >= 0) sceKernelStartThread(th, 0, NULL);
                     }
                     return;
@@ -5640,7 +5640,7 @@ static void discover_start(const char *query){
     snprintf(s_discover_query,sizeof s_discover_query,"%s",query?query:"");
     s_discover_n=0;s_discover_http=0;
     __atomic_store_n(&s_discover_busy,1,__ATOMIC_RELEASE);
-    SceUID th=sceKernelCreateThread("cl_discover",discover_worker,0x40,0x80000,0,SCE_KERNEL_CPU_MASK_USER_1,NULL);
+    SceUID th=sceKernelCreateThread("cl_discover",discover_worker,0x60,0x80000,0,SCE_KERNEL_CPU_MASK_USER_1,NULL);
     if(th<0||sceKernelStartThread(th,0,NULL)<0){if(th>=0)sceKernelDeleteThread(th);s_discover_http=-1;__atomic_store_n(&s_discover_busy,0,__ATOMIC_RELEASE);}
 }
 static void discover_touch(int x,int y,int dy,bool tap){
@@ -5658,7 +5658,7 @@ static void discover_touch(int x,int y,int dy,bool tap){
             if(s_discover[i].invite[0]){
                 if(s_discover_sel!=i){s_discover_sel=i;set_toast(TR("Tap again to join","Toque novamente para entrar"));return;}
                 snprintf(s_join_code,sizeof s_join_code,"%s",s_discover[i].invite);
-                SceUID th=sceKernelCreateThread("cl_join",join_worker,0x40,0x40000,0,SCE_KERNEL_CPU_MASK_USER_1,NULL);
+                SceUID th=sceKernelCreateThread("cl_join",join_worker,0x60,0x40000,0,SCE_KERNEL_CPU_MASK_USER_1,NULL);
                 if(th>=0&&sceKernelStartThread(th,0,NULL)>=0){s_discover_open=false;s_discover_sel=-1;}else if(th>=0)sceKernelDeleteThread(th);
             }else set_toast(TR("No public invite available","Sem convite público disponível"));
         }
