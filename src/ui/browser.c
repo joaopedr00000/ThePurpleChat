@@ -2276,12 +2276,12 @@ static void draw_inbox(void){
     inbox_scan();ui_rect(0,0,SCREEN_W,SCREEN_H,COL_CHAT);ui_rect(0,0,SCREEN_W,60,COL_TOPBAR);
     ui_text_bold(24,14,FS_TITLE,COL_TEXT_BRIGHT,s_inbox_mode==1?TR("Inbox","Notificações"):TR("Favorites","Favoritos"));pi_draw(PI_X,930,30,26,COL_TEXT_MUTED);
     if(s_inbox_mode==1){ui_rounded_rect(20,65,448,40,8,s_inbox_filter?COL_ELEVATED:COL_BLURPLE);ui_rounded_rect(492,65,448,40,8,s_inbox_filter?COL_BLURPLE:COL_ELEVATED);ui_text(36,72,FS_BODY,COL_WHITE,TR("Unread","Não lidas"));ui_text(508,72,FS_BODY,COL_WHITE,TR("Mentions","Menções"));}
-    else ui_text_clip(24,72,FS_SMALL,COL_TEXT_MUTED,TR("Use the note icon in a conversation to add a favorite.","Use o ícone de nota na conversa para adicionar um favorito."),912);
+    else ui_text_clip(24,72,FS_SMALL,COL_TEXT_MUTED,TR("Use the star in a conversation to add a favorite.","Use a estrela na conversa para adicionar um favorito."),912);
     if(!inbox_n)ui_text(24,138,FS_BODY,COL_TEXT_MUTED,TR("Nothing here yet","Nada por aqui ainda"));
     for(int j=0;j<6;j++){int i=s_inbox_scroll+j;if(i>=inbox_n)break;inbox_row *r=&inbox_rows[i];int y=112+j*66;
         ui_rounded_rect(20,y,920,60,9,i==inbox_sel?COL_SELECTED:COL_ELEVATED);ui_text_bold_clip(36,y+4,FS_BODY,COL_TEXT_BRIGHT,r->name,710);ui_text_clip(36,y+31,FS_SMALL,COL_TEXT_MUTED,r->server,700);
         if(r->mentions>0){char b[16];snprintf(b,sizeof b,"%d",r->mentions);ui_text_bold(790,y+18,FS_BODY,COL_RED,b);}
-        pi_draw(PI_NOTEPAD,888,y+30,24,favorite_has(r->id)?COL_BLURPLE:COL_TEXT_MUTED);
+        pi_draw(favorite_has(r->id)?PI_STAR_FILL:PI_STAR,888,y+30,24,favorite_has(r->id)?COL_BLURPLE:COL_TEXT_MUTED);
     }
     ui_text_clip(24,514,FS_TINY,COL_TEXT_MUTED,TR("X: open  Square: favorite  Circle: close","X: abrir  Quadrado: favorito  Círculo: fechar"),912);
 }
@@ -3714,7 +3714,7 @@ static void draw_sidebar(guild *g, bool home)
         for(int i=0;i<3;i++){
             int yy=TOPBAR_H+3+i*38;
             ui_rounded_rect(SIDE_X+8,yy,SIDE_W-16,35,7,COL_ELEVATED);
-            pi_draw(i==0?PI_NOTEPAD:i==1?PI_COMPASS:PI_PUSH_PIN,SIDE_X+25,yy+17,26,COL_TEXT_MUTED);
+            pi_draw(i==0?PI_NOTEPAD:i==1?PI_COMPASS:PI_STAR,SIDE_X+25,yy+17,26,COL_TEXT_MUTED);
             ui_text_clip(SIDE_X+46,yy+7,FS_SMALL,COL_TEXT_BRIGHT,lab[i],SIDE_W-52);
         }
         ui_text_bold_clip(SIDE_X+10,top-21,FS_TINY,COL_TEXT_MUTED,TR("DIRECT MESSAGES","MENSAGENS DIRETAS"),SIDE_W-20);
@@ -4519,7 +4519,7 @@ static void draw_topbar(const channel *cc,int msg_w)
     }else if(c->type==CH_TEXT||c->type==CH_ANNOUNCE){
         rx-=slot;s_thr_btn_x0=rx;s_thr_btn_x1=rx+slot;pi_draw(PI_LIST,rx+slot/2,cy,22,COL_TEXT_BRIGHT);
     }
-    if(rx-lx>slot+120){rx-=slot;s_favorite_r[0]=rx;s_favorite_r[1]=0;s_favorite_r[2]=slot;s_favorite_r[3]=TOPBAR_H;favorites_load();pi_draw(PI_NOTEPAD,rx+slot/2,cy,22,favorite_has(c->id)?COL_BLURPLE:COL_TEXT_MUTED);}
+    if(rx-lx>slot+120){rx-=slot;s_favorite_r[0]=rx;s_favorite_r[1]=0;s_favorite_r[2]=slot;s_favorite_r[3]=TOPBAR_H;favorites_load();pi_draw(favorite_has(c->id)?PI_STAR_FILL:PI_STAR,rx+slot/2,cy,22,favorite_has(c->id)?COL_BLURPLE:COL_TEXT_MUTED);}
     int namex=lx+4;
     if(ch_is_thread(c->type)){
         s_back_r[0]=lx;s_back_r[1]=0;s_back_r[2]=slot;s_back_r[3]=TOPBAR_H;

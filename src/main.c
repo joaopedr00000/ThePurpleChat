@@ -557,7 +557,7 @@ int main(void)
         for(;;){
             vita2d_start_drawing();vita2d_clear_screen();
             vita2d_pgf_draw_text(g_font,32,100,1.0f,0xffffffff,"Storage setup failed / Falha no armazenamento.");
-            vita2d_pgf_draw_text(g_font,32,150,1.0f,0xffffffff,"Check ux0:data/discord and ux0:data/cordless.");
+            vita2d_pgf_draw_text(g_font,32,150,1.0f,0xffffffff,"Check free space and ux0:data/discord.");
             vita2d_pgf_draw_text(g_font,32,200,1.0f,0xffffffff,"Circle: exit and retry / Circulo: sair e tentar novamente.");
             vita2d_end_drawing();vita2d_swap_buffers();
             sceCtrlPeekBufferPositive(0,&pad,1);

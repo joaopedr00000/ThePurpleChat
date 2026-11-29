@@ -81,7 +81,7 @@ add_executable(${PROJECT_NAME}
 )
 
 # Embed original SVG paths into a generated C string array.
-set(PI_NAMES chat-circle users compass notepad plus gear microphone microphone-slash phone phone-disconnect push-pin magnifying-glass caret-left caret-right hash user shield paint-brush monitor translate code sign-out smiley image at x list text-aa arrow-down speaker-slash speaker-high headphones headphones-slash)
+set(PI_NAMES chat-circle users compass notepad plus gear microphone microphone-slash phone phone-disconnect push-pin magnifying-glass caret-left caret-right hash user shield paint-brush monitor translate code sign-out smiley image at x list text-aa arrow-down speaker-slash speaker-high headphones headphones-slash star star-fill)
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/phosphor_data.h" "static const char *const pi_svg[] = {\n")
 foreach(PI IN LISTS PI_NAMES)
   file(READ "${CMAKE_SOURCE_DIR}/third_party/phosphor/${PI}.svg" SVG)

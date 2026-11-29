@@ -4,11 +4,11 @@
 
 ## 1. Instalação e novo armazenamento (bloqueador)
 - [ ] Fazer backup privado da pasta antiga, se precisar preservar dados; instalar o VPK correto sem desinstalar desnecessariamente.
-- [ ] Abrir com a pasta antiga presente: confirmar que somente ux0:data/cordless foi removida.
+- [ ] Abrir com a pasta antiga presente: confirmar que ux0:data/cordless permanece intacta (o teste anterior de exclusão não se aplica à distribuição).
 - [ ] Conferir no VitaShell ux0:data/discord e subpastas account, logs, cache/images, media/sounds, settings e updates.
 - [ ] Confirmar que a galeria e arquivos de outros aplicativos continuam intactos.
-- [ ] Confirmar tela de login do zero, sem contas ou preferências antigas.
-- [ ] Fechar e abrir novamente; confirmar que os dados novos permanecem e a limpeza não é repetida.
+- [ ] Em instalação sem dados novos, confirmar login inicial sem importar contas ou preferências legadas.
+- [ ] Fechar e abrir novamente; confirmar que os dados novos e antigos permanecem.
 - [ ] Em aparelho de teste, verificar primeiro boot sem pasta antiga e falha de armazenamento sem iniciar login. Não provocar corrupção real do cartão.
 - [ ] Confirmar logs em ux0:data/discord/logs/log.txt e log.prev.txt após novo boot.
 
@@ -84,6 +84,8 @@
 - [ ] Confirmar versão e preservação dos dados novos após update. Recursos incompatíveis devem exigir instalação manual.
 
 ## 10. Critério de publicação
+- [ ] Confirmar estrela vazada/preenchida ao adicionar/remover favoritos, inclusive no menu de navegação.
+- [ ] Confirmar que a distribuição preserva a pasta legada, inclusive se contiver arquivos de atualização. 
 - [ ] Nenhum crash reproduzível, perda de sessão/dados novos, vazamento entre contas, microfone ativado indevidamente ou falha de autenticação crítica.
 - [ ] Fluxos essenciais de instalação, login, chat, teclado e voz aprovados em hardware.
 - [ ] Todas as falhas restantes documentadas; testes em outro aparelho/firmware quando possível.
