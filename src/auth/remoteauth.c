@@ -14,6 +14,7 @@
 #include <jansson.h>
 #include <psp2/kernel/threadmgr.h>
 #include <psp2/rtc.h>
+#include <psp2/kernel/processmgr.h>
 
 #define RA_WSS "wss://remote-auth-gateway.discord.gg/?v=2"
 #define RA_LOGIN_URL "https://discord.com/api/v10/users/@me/remote-auth/login"
@@ -27,6 +28,7 @@ typedef struct {
     ws_client   *ws;
     SceUID       thread;
     int          heartbeat_ms;
+    int64_t      deadline_ms;
     // Session identity (fingerprint + cookies) from the pre-login /experiments handshake.
     char         fingerprint[64];
     char         cookies[600];
@@ -60,9 +62,7 @@ static int ws_recv_frame(ws_client *ws, char **buf, size_t *cap)
 
 static int64_t now_ms(void)
 {
-    SceRtcTick t;
-    sceRtcGetCurrentTick(&t);
-    return (int64_t)(t.tick / 1000);  // tick is microseconds
+    return (int64_t)(sceKernelGetProcessTimeWide() / 1000ull);
 }
 
 
@@ -140,15 +140,48 @@ static void handle_pending_ticket(ra_ctx *c, json_t *root)
     set_state(s, RA_WAIT_APPROVE);
 }
 
+// Only report structured, non-secret error data. Never log raw response
+// bodies, ticket, cookies, captcha payloads, or account credentials.
+static void report_exchange_failure(ra_session *s, int rc, long http,
+                                    const unsigned char *body, int len)
+{
+    json_t *root = body && len > 0 ? json_loadb((const char *)body, (size_t)len, 0, NULL) : NULL;
+    json_t *jc = json_is_object(root) ? json_object_get(root, "code") : NULL;
+    long api = json_is_integer(jc) ? (long)json_integer_value(jc) : 0;
+    int captcha = json_is_object(root) &&
+        (json_object_get(root, "captcha_key") || json_object_get(root, "captcha_sitekey") ||
+         json_object_get(root, "captcha_service"));
+    int ticket_error = 0;
+    if (json_is_object(root)) {
+        json_t *errors = json_object_get(root, "errors");
+        ticket_error = json_is_object(errors) && json_object_get(errors, "ticket") != NULL;
+    }
+    console_logf("[ra] exchange error rc=%d http=%ld api=%ld json=%d captcha=%d ticket_field=%d bytes=%d",
+                 rc, http, api, json_is_object(root), captcha, ticket_error, len);
+    char msg[128];
+    if (rc != 0) snprintf(msg, sizeof msg, "Network error during QR approval (rc=%d)", rc);
+    else if (captcha) snprintf(msg, sizeof msg, "Discord requires CAPTCHA. Use official Discord to verify.");
+    else if (http == 429) snprintf(msg, sizeof msg, "Discord rate limited login. Try later.");
+    else if (ticket_error) snprintf(msg, sizeof msg, "QR ticket rejected (HTTP %ld, API %ld). New QR required.", http, api);
+    else if (api) snprintf(msg, sizeof msg, "Discord refused login (HTTP %ld, API %ld).", http, api);
+    else snprintf(msg, sizeof msg, "Discord refused login (HTTP %ld; %s).", http,
+                  json_is_object(root) ? "no API code" : "non-JSON response");
+    if (root) json_decref(root);
+    fail(s, msg);
+}
+
 // POST the ticket to exchange it for the (encrypted) token, then decrypt.
 static void exchange_token(ra_ctx *c, const char *ticket)
 {
     ra_session *s = c->s;
+    if (s->cancel_requested) { set_state(s, RA_CANCELLED); return; }
+    if (!ticket || !ticket[0]) { fail(s, "Missing QR ticket"); return; }
     set_state(s, RA_EXCHANGING);
-    console_dbgf("[ra] approved; exchanging ticket for token");
+    console_logf("[ra] approval received; exchanging QR ticket");
 
     char *body = NULL;
     json_t *req = json_pack("{s:s}", "ticket", ticket);
+    if (!req) { fail(s, "QR request allocation failed"); return; }
     body = json_dumps(req, JSON_COMPACT);
     json_decref(req);
     if (!body) { fail(s, "oom"); return; }
@@ -205,9 +238,7 @@ static void exchange_token(ra_ctx *c, const char *ticket)
         }
         if (jr) json_decref(jr);
     } else {
-        char m[96];
-        snprintf(m, sizeof(m), "login POST failed (rc=%d http=%ld)", rc, code);
-        fail(s, m);
+        report_exchange_failure(s, rc, code, out, outlen);
     }
 
     free(resp_p);
@@ -227,6 +258,10 @@ static void process_message(ra_ctx *c, const char *txt)
     if (strcmp(op, "hello") == 0) {
         json_t *hb = json_object_get(root, "heartbeat_interval");
         c->heartbeat_ms = hb ? (int)json_integer_value(hb) : 41250;
+        if (c->heartbeat_ms < 1000 || c->heartbeat_ms > 120000) c->heartbeat_ms = 41250;
+        json_t *timeout = json_object_get(root, "timeout_ms");
+        int64_t ttl = json_is_integer(timeout) ? json_integer_value(timeout) : 180000;
+        if (ttl > 0 && ttl <= 600000) c->deadline_ms = now_ms() + ttl;
         console_dbgf("[ra] hello (heartbeat=%dms); sending init", c->heartbeat_ms);
         if (send_init(c) != 0) fail(c->s, "init send failed");
     } else if (strcmp(op, "nonce_proof") == 0) {
@@ -268,16 +303,17 @@ static int worker(SceSize args, void *argp)
     set_state(s, RA_CONNECTING);
 
     int64_t last_hb = now_ms();
-    int64_t started = last_hb;
+    c->deadline_ms = last_hb + 180000;
     char *frame = NULL; size_t fcap = 0;
     while (s->state != RA_DONE && s->state != RA_FAILED &&
            s->state != RA_CANCELLED) {
         if (s->cancel_requested) { set_state(s, RA_CANCELLED); break; }
-        if (now_ms()-started > 180000) { fail(s, "QR login timed out; retry"); break; }
+        if (now_ms() >= c->deadline_ms) { fail(s, "QR expired; press X for a new code"); break; }
         int n = ws_recv_frame(c->ws, &frame, &fcap);
         if (n < 0) { fail(s, "ws closed"); break; }
         if (n > 0) process_message(c, frame);
 
+        if (s->state == RA_DONE || s->state == RA_FAILED || s->state == RA_CANCELLED) break;
         int64_t t = now_ms();
         if (c->heartbeat_ms > 0 && t - last_hb >= c->heartbeat_ms) {
             json_t *o = json_pack("{s:s}", "op", "heartbeat");

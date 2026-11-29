@@ -301,7 +301,11 @@ static void draw_qr(void)
 
     ui_text(470, by + 46, FS_SMALL, COL_BLURPLE, g_login.cancel_requested && g_login_active ? "Stopping login..." : ra_status(g_login.state));
     if (!g_login_active) ui_text(470, by + 88, FS_SMALL, COL_TEXT_MUTED, "X: retry QR | Triangle: manual login");
-    if (g_login.error[0]) ui_text_clip(470, by + 106, FS_SMALL, COL_RED, g_login.error, 470);
+    if (g_login.error[0]) {
+        // Reserve the bottom of the screen for the error, even with saved accounts.
+        ui_rect(16, SCREEN_H - 48, SCREEN_W - 32, 36, COL_ELEVATED);
+        ui_text_clip(26, SCREEN_H - 38, FS_SMALL, COL_RED, g_login.error, SCREEN_W - 52);
+    }
     if (g_login.user_display[0])
         ui_text(470, by + 66, FS_SMALL, COL_TEXT_MUTED, g_login.user_display);
 }

@@ -24,6 +24,12 @@ Voice (sound) channels are still in progress and untested. The code is there but
 stays off behind `VOICE_JOIN_ENABLE`, since non-stage voice now needs Discord's
 DAVE end-to-end encryption, and none of it has been exercised on hardware yet.
 
+## Beta 4 changes
+
+- QR exchange failures now display HTTP status and Discord numeric API error code where available; CAPTCHA requirements are reported explicitly, not bypassed.
+- Respect the remote gateway QR expiration interval and stop the heartbeat after an approved or failed exchange.
+- No raw auth response, QR ticket, cookie or credential is written to diagnostics. Login success remains unverified on hardware; HTTP 400 alone does not establish the cause.
+
 ## Beta 3 changes
 
 - Bounded HTTP parsing, stop reading at Content-Length/chunk completion, log HTTP status without response payloads.
