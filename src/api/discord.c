@@ -775,6 +775,30 @@ int discord_get_user_profile(const char *user_id, const char *guild_id,
 
 // Search messages guild-wide (guild_scope) or in one channel. Fills out with
 // each group's hit message. Returns the count, or <0 on error.
+int discord_discover(const char *query,discord_discovery_guild *out,int cap,const char *token,const char *ca)
+{
+    if(!out||cap<1)return -1;
+    char url[512],q[320],*resp=NULL;
+    if(query&&query[0]){url_encode(query,q,sizeof q);snprintf(url,sizeof url,DISCORD_API_BASE "/discoverable-guilds/search?limit=%d&query=%s",cap,q);}
+    else snprintf(url,sizeof url,DISCORD_API_BASE "/discoverable-guilds?limit=%d",cap);
+    long code=rest_call("GET",url,NULL,token,ca,&resp);int n=0;
+    if(code!=200||!resp){free(resp);console_logf("[discover] HTTP=%ld",code);return -1;}
+    json_t *root=json_loads(resp,0,NULL);free(resp);
+    json_t *arr=json_is_array(root)?root:json_object_get(root,"guilds");
+    if(!json_is_array(arr)){if(root)json_decref(root);return -1;}
+    for(size_t i=0;i<json_array_size(arr)&&n<cap;i++){
+        json_t *v=json_array_get(arr,i);const char *id=json_string_value(json_object_get(v,"id"));
+        if(!id||!id[0])continue;
+        discord_discovery_guild *g=&out[n++];memset(g,0,sizeof *g);
+        #define DCP(field,key) do{const char *s=json_string_value(json_object_get(v,key));snprintf(g->field,sizeof g->field,"%s",s?s:"");}while(0)
+        DCP(id,"id");DCP(name,"name");DCP(description,"description");DCP(icon,"icon");DCP(splash,"discovery_splash");DCP(invite,"vanity_url_code");
+        if(!g->splash[0])DCP(splash,"splash");
+        #undef DCP
+        g->online=(int)json_integer_value(json_object_get(v,"approximate_presence_count"));g->members=(int)json_integer_value(json_object_get(v,"approximate_member_count"));
+    }
+    json_decref(root);console_logf("[discover] loaded=%d",n);return n;
+}
+
 int discord_search_messages(int guild_scope, const char *scope_id, const char *query,
                             message *out, int max, const char *token,
                             const char *cacert_path)

@@ -24,6 +24,13 @@ Voice (sound) channels are still in progress and untested. The code is there but
 stays off behind `VOICE_JOIN_ENABLE`, since non-stage voice now needs Discord's
 DAVE end-to-end encryption, and none of it has been exercised on hardware yet.
 
+## Beta 13 changes
+- Desktop-style dark layout directly based on the supplied screenshots, scaled to 960x544: narrower rail/sidebar, fixed account strip, quick navigation, rounded composer, DM avatar header and empty conversation presentation.
+- Full-screen settings with category rail, preserving actual account, appearance, accessibility, system and language actions. Privacy and voice pages report limitations rather than pretending to implement unsupported controls.
+- Experimental native Discover page with real discoverable guild requests, bounded results, CDN covers/icons, search and explicit double-tap join when a public invite exists. Categories are keyword searches, not exact Discord category IDs.
+- DM message search enabled. No Nitro, billing, video, personal notes, app directory or favorites implementation in this build. Physical layout requires Vita testing.
+- No changes to authentication or voice crypto from Beta 12.
+
 ## Beta 12 changes
 
 - Serialize/coalesce channel history requests, reject stale results via open-view generation, fetch the latest 25 messages initially, and retain a bounded 3-channel/16-message RAM cache (cleared on account switch). Images yield to history requests. No disk message history.

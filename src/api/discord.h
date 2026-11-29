@@ -38,6 +38,11 @@ int discord_get_messages(const char *channel_id, const char *around_id,
 int discord_get_messages_before(const char *channel_id, const char *before_id,
                                 const char *token, const char *cacert_path,unsigned generation);
 int discord_ring_call(const char *channel_id,const char *token,const char *cacert_path);
+typedef struct {
+    char id[24],name[100],description[256],icon[64],splash[64],invite[64];
+    int online,members;
+} discord_discovery_guild;
+int discord_discover(const char *query,discord_discovery_guild *out,int cap,const char *token,const char *ca);
 
 int discord_send_message(const char *channel_id, const char *content,
                          const char *token, const char *cacert_path);
