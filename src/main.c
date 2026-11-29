@@ -377,21 +377,21 @@ static const char *ra_status(ra_state st)
 // Loading screen: wordmark, animated dot ring, status line.
 static void draw_loading(const char *msg, int frame)
 {
-    int cx = SCREEN_W / 2, cy = SCREEN_H / 2 - 10;
-    int tw = ui_text_bold_w(FS_TITLE, "Discord");
-    ui_text_bold(cx - tw / 2, cy - 66, FS_TITLE, COL_TEXT_BRIGHT, "Discord");
-    // spinner: 8 dots on a circle, brightness trailing a rotating head
-    static const int ox[8] = { 18, 13, 0, -13, -18, -13, 0, 13 };
-    static const int oy[8] = { 0, 13, 18, 13, 0, -13, -18, -13 };
-    int head = (frame / 5) % 8;
-    for (int i = 0; i < 8; i++) {
-        int dist = (head - i + 8) % 8;
-        int b = 255 - dist * 26; if (b < 45) b = 45;
-        vita2d_draw_fill_circle(cx + ox[i], cy + oy[i], 4, RGBA8(0x58, 0x65, 0xf2, b));
+    (void)frame;
+    int cx=SCREEN_W/2,cy=SCREEN_H/2-20;
+    static vita2d_texture *logo;
+    static bool tried;
+    if(!tried){tried=true;logo=vita2d_load_PNG_file("app0:data/discord-loading.png");}
+    if(logo){
+        float angle=(float)(clock_ms()%1800ULL)*(6.28318530718f/1800.0f);
+        vita2d_draw_texture_rotate(logo,cx,cy,angle);
+    }else{
+        int tw=ui_text_bold_w(FS_TITLE,"Discord");
+        ui_text_bold(cx-tw/2,cy-16,FS_TITLE,COL_TEXT_BRIGHT,"Discord");
     }
-    if (msg && msg[0]) {
-        int mw = ui_text_w(FS_BODY, msg);
-        ui_text(cx - mw / 2, cy + 52, FS_BODY, COL_TEXT_MUTED, msg);
+    if(msg&&msg[0]){
+        int mw=ui_text_w(FS_BODY,msg);
+        ui_text_clip(mw<SCREEN_W-48?cx-mw/2:24,cy+85,FS_BODY,COL_TEXT_MUTED,msg,SCREEN_W-48);
     }
 }
 
