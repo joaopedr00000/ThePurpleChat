@@ -143,7 +143,7 @@ static long rest_call(const char *method, const char *url, const char *body,
                               (const unsigned char *)body, body ? (int)strlen(body) : 0,
                               &out, &outlen, &code, 6 * 1024 * 1024);
         net_unlock();
-        if (r != 0) { free(out); console_logf("[api] %s transport err", method); return -1; }
+        if (r != 0) { free(out); console_logf("[api] transport error"); return -1; }
         if (code == 429 && attempt < 3) {
             double wait = parse_retry_after((const char *)out, outlen);
             free(out);
@@ -1084,7 +1084,7 @@ int discord_join_invite(const char *code, const char *token, const char *cacert_
     char *resp = NULL;
     long c = rest_call("POST", url, "{}", token, cacert_path, &resp);
     int captcha = (c == 400 && resp && strstr(resp, "captcha_key") != NULL);
-    if (c < 200 || c >= 300) console_logf("[api] join %ld: %.200s", c, resp ? resp : "(no body)");
+    if (c < 200 || c >= 300) console_logf("[api] join HTTP=%ld",c);
     free(resp);
     return captcha ? DISCORD_JOIN_CAPTCHA : (int)c;
 }
@@ -1298,7 +1298,7 @@ int discord_create_forum_post(const char *forum_id, const char *title,
 
     char *resp = NULL;
     long code = rest_call("POST", url, bs, token, cacert_path, &resp);
-    console_dbgf("[forum] create http=%ld resp=%.120s", code, resp ? resp : "(none)");
+    console_dbgf("[forum] create HTTP=%ld",code);
     free(resp); free(bs);
     return (int)code;
 }
@@ -1355,7 +1355,7 @@ int discord_set_global_name(const char *name, const char *token, const char *cac
 int discord_set_avatar(const char *file_path, const char *token, const char *cacert_path)
 {
     SceUID fd = sceIoOpen(file_path, SCE_O_RDONLY, 0);
-    if (fd < 0) { console_logf("[api] set_avatar open %s -> 0x%08X", file_path, (unsigned)fd); return -1; }
+    if (fd < 0) { console_logf("[api] set_avatar open -> 0x%08X",(unsigned)fd); return -1; }
     SceOff sz = sceIoLseek(fd, 0, SCE_SEEK_END);
     sceIoLseek(fd, 0, SCE_SEEK_SET);
     if (sz <= 0 || sz > 8LL * 1024 * 1024) { sceIoClose(fd); return -1; }
@@ -1603,7 +1603,7 @@ int discord_send_file(const char *channel_id, const char *content,
     // Read the file into memory via sceIo. Cap at 24 MB (under Discord's 25 MB
     // non-nitro limit).
     SceUID fd = sceIoOpen(file_path, SCE_O_RDONLY, 0);
-    if (fd < 0) { console_logf("[api] send_file: open failed %s (0x%08X)", file_path, (unsigned)fd); return -1; }
+    if (fd < 0) { console_logf("[api] send_file: open failed (0x%08X)",(unsigned)fd); return -1; }
     SceOff sz = sceIoLseek(fd, 0, SCE_SEEK_END);
     sceIoLseek(fd, 0, SCE_SEEK_SET);
     if (sz <= 0 || sz > 24LL * 1024 * 1024) { sceIoClose(fd); console_logf("[api] send_file: bad size %lld", (long long)sz); return -1; }

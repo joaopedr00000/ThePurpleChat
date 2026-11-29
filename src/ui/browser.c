@@ -41,7 +41,7 @@ static long long now_ms(void)
     return (long long)(t.tick / 1000);
 }
 
-#define CL_VERSION "1.14 beta"  // shown in Settings > About
+#define CL_VERSION "1.0.1 Beta 1"  // shown in Settings > About
 
 #define RAIL_W     64
 #define SIDE_X     RAIL_W
@@ -399,10 +399,10 @@ static int s_my_status=1;
 static char s_me_custom[128];
 static int s_set_scroll,s_settings_page,s_settings_focus;
 static int s_vault_mode=TOKENSTORE_AUTOMATIC;
-static const int s_settings_pages[]={0,2,3,4,5,6,8,7};
+static const int s_settings_pages[]={0,2,3,4,5,6,8,9,7};
 #define SETTINGS_PAGE_COUNT ((int)(sizeof s_settings_pages/sizeof s_settings_pages[0]))
 #define SETTINGS_NAV_STEP 48
-enum { SA_NAME=1,SA_AVATAR,SA_BIO,SA_CUSTOM,SA_SWITCH,SA_LOCK,SA_LOCK_SET,SA_LOCK_REMOVE,SA_LOGOUT,SA_MIC_TEST,SA_AUDIO_TEST,SA_MIC_GAIN,SA_OUT_GAIN,SA_MIC_SOURCE,SA_NOISE,SA_PTT,SA_SENS,SA_ECHO,SA_STATUS=20,SA_PREF=30,SA_SECURITY_MONITOR=50,SA_VAULT_TOGGLE,SA_VAULT_UNLOCK };
+enum { SA_NAME=1,SA_AVATAR,SA_BIO,SA_CUSTOM,SA_SWITCH,SA_LOCK,SA_LOCK_SET,SA_LOCK_REMOVE,SA_LOGOUT,SA_MIC_TEST,SA_AUDIO_TEST,SA_MIC_GAIN,SA_OUT_GAIN,SA_MIC_SOURCE,SA_NOISE,SA_PTT,SA_SENS,SA_ECHO,SA_STATUS=20,SA_PREF=30,SA_SECURITY_MONITOR=50,SA_VAULT_TOGGLE,SA_VAULT_UNLOCK,SA_DIAG_VERBOSE,SA_DIAG_PERF,SA_DIAG_EXPORT,SA_DIAG_CLEAR };
 typedef struct {int id,x,y,w,h;} setting_hit;
 static setting_hit s_setting_hits[24];
 static int s_setting_n;
@@ -5279,6 +5279,10 @@ static void settings_action(int id,int x,int tap){
     else if(id==SA_CUSTOM){char t[128];snprintf(t,sizeof t,"%s",s_me_custom);if(ime_get_text(TR("Custom status","Status personalizado"),s_me_custom,t,sizeof t)){snprintf(s_me_custom,sizeof s_me_custom,"%s",t);gateway_set_custom_status(t);}}
     else if(id==SA_SWITCH)open_accounts();
     else if(id==SA_LOCK)settings_select_page(1);
+    else if(id==SA_DIAG_VERBOSE){console_set_verbose(!console_verbose());}
+    else if(id==SA_DIAG_PERF){console_set_perf_logging(!console_perf_logging());}
+    else if(id==SA_DIAG_EXPORT){if(!console_request_export())set_toast(TR("Diagnostics busy or unavailable","Diagnóstico ocupado ou indisponível"));}
+    else if(id==SA_DIAG_CLEAR){if(!console_request_clear())set_toast(TR("Diagnostics busy or unavailable","Diagnóstico ocupado ou indisponível"));}
     else if(id==SA_SECURITY_MONITOR){g_settings.perf_overlay^=1;settings_save();}
     else if(id==SA_VAULT_TOGGLE)vault_settings_action(false);
     else if(id==SA_VAULT_UNLOCK)vault_settings_action(true);
@@ -5340,8 +5344,8 @@ static void draw_settings(void){
     if(uid[0]&&avatar[0])snprintf(u,sizeof u,"https://cdn.discordapp.com/avatars/%s/%s.png?size=128",uid,avatar);
     ui_text_bold_clip(18,18,FS_HEADER,COL_TEXT_BRIGHT,TR("Settings","Configurações"),SETTINGS_NAV_W-36);
     ui_text_clip(18,51,FS_TINY,COL_TEXT_MUTED,TR("Discord for PS Vita","Discord para PS Vita"),SETTINGS_NAV_W-36);
-    const char *lab[]={TR("Account","Conta"),TR("App lock","Bloqueio por senha"),TR("Voice & video","Voz e vídeo"),TR("Appearance","Aparência"),TR("Accessibility","Acessibilidade"),TR("System","Sistema"),TR("Language & time","Idioma e horário"),TR("Log out","Sair"),TR("Security & privacy","Segurança e privacidade")};
-    const phosphor_icon ico[]={PI_USER,PI_SHIELD,PI_MICROPHONE,PI_PAINT_BRUSH,PI_TEXT_AA,PI_MONITOR,PI_TRANSLATE,PI_SIGN_OUT,PI_SHIELD};
+    const char *lab[]={TR("Account","Conta"),TR("App lock","Bloqueio por senha"),TR("Voice & video","Voz e vídeo"),TR("Appearance","Aparência"),TR("Accessibility","Acessibilidade"),TR("System","Sistema"),TR("Language & time","Idioma e horário"),TR("Log out","Sair"),TR("Security & privacy","Segurança e privacidade"),TR("Diagnostics","Diagnóstico")};
+    const phosphor_icon ico[]={PI_USER,PI_SHIELD,PI_MICROPHONE,PI_PAINT_BRUSH,PI_TEXT_AA,PI_MONITOR,PI_TRANSLATE,PI_SIGN_OUT,PI_SHIELD,PI_CODE};
     for(int i=0;i<SETTINGS_PAGE_COUNT;i++){int page=s_settings_pages[i],y=88+i*SETTINGS_NAV_STEP,active=page==s_settings_page||(page==0&&s_settings_page==1);
         if(active){ui_rounded_rect(8,y,SETTINGS_NAV_W-16,48,9,COL_SELECTED);ui_rect(8,y+8,3,32,COL_BLURPLE);}
         unsigned col=page==7?COL_RED:active?COL_TEXT_BRIGHT:COL_TEXT_MUTED;
@@ -5439,6 +5443,16 @@ static void draw_settings(void){
 #endif
         setting_button(SA_SECURITY_MONITOR,cx,426,cw,48,g_settings.perf_overlay?TR("Security monitor: ON","Monitor de segurança: ligado"):TR("Security monitor: OFF","Monitor de segurança: desligado"),COL_ELEVATED,COL_TEXT_BRIGHT);
         return;
+    }
+    if(s_settings_page==9){
+        ui_text_wrapped(cx,82,FS_SMALL,COL_TEXT_MUTED,TR("Basic logging is local. Optional detail and performance logging reset on restart.","Logs básicos locais. Diagnóstico detalhado e desempenho desligam ao reiniciar."),cw,FS_SMALL+5);
+        setting_button(SA_DIAG_VERBOSE,cx,145,cw,48,console_verbose()?TR("Advanced diagnostics: ON","Diagnóstico avançado: ligado"):TR("Advanced diagnostics: OFF","Diagnóstico avançado: desligado"),COL_ELEVATED,COL_TEXT_BRIGHT);
+        setting_button(SA_DIAG_PERF,cx,204,cw,48,console_perf_logging()?TR("Performance logging: ON","Registro de desempenho: ligado"):TR("Performance logging: OFF","Registro de desempenho: desligado"),COL_ELEVATED,COL_TEXT_BRIGHT);
+        setting_button(SA_DIAG_EXPORT,cx,263,cw,48,TR("Export local diagnostic report","Exportar relatório local"),COL_BLURPLE,COL_WHITE);
+        setting_button(SA_DIAG_CLEAR,cx,322,cw,48,TR("Clear local logs","Limpar registros locais"),COL_RED,COL_WHITE);
+        int ds=console_request_status();ui_text_clip(cx,385,FS_SMALL,COL_TEXT_MUTED,ds==1?TR("Working...","Processando..."):ds==2?TR("Completed","Concluído"):ds<0?TR("Operation failed","Falha na operação"):TR("No pending operation","Nenhuma operação pendente"),cw);
+        ui_text_clip(cx,417,FS_TINY,COL_TEXT_MUTED,"ux0:data/discord/logs/diagnostics.txt",cw);
+        ui_text_wrapped(cx,447,FS_SMALL,COL_TEXT_MUTED,TR("Review the report before sharing. Nothing is sent automatically.","Revise o relatório antes de compartilhar. Nada é enviado automaticamente."),cw,FS_SMALL+4);return;
     }
     if(s_settings_page==7){ui_text_wrapped(cx,92,FS_BODY,COL_TEXT,TR("Sign out of the current account?","Sair da conta atual?"),cw,FS_BODY+6);setting_button(SA_LOGOUT,cx,170,cw,56,TR("Log out","Sair da conta"),COL_RED,COL_WHITE);return;}
     const char *names[]={TR("Theme","Tema"),TR("Accent","Cor de destaque"),TR("UI scale","Escala da interface"),TR("Density","Densidade"),TR("Clock","Relógio"),TR("Open To","Abrir em"),TR("Low Battery","Economia de bateria"),TR("Language","Idioma"),TR("Mute message sounds","Silenciar sons de mensagens"),TR("Performance monitor","Monitor de desempenho")};

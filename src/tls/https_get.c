@@ -217,14 +217,14 @@ static int do_request(const char *method, const char *url, const char *cacert_pa
     struct addrinfo hints, *res = NULL;
     memset(&hints, 0, sizeof(hints));
     hints.ai_family = AF_INET; hints.ai_socktype = SOCK_STREAM;
-    console_logf("[https] %s %s: resolving", method, host);
-    if (getaddrinfo(host, port, &hints, &res) != 0 || !res) { console_logf("[https] DNS failed: %s", host); return -1; }
+    console_dbgf("[https] resolving host");
+    if (getaddrinfo(host, port, &hints, &res) != 0 || !res) { console_logf("[https] DNS failed"); return -1; }
     int fd = socket(res->ai_family, res->ai_socktype, res->ai_protocol);
     if (fd < 0) { freeaddrinfo(res); return -1; }
     struct timeval tv = { 12, 0 };
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
     setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
-    if (connect(fd, res->ai_addr, res->ai_addrlen) < 0) { console_logf("[https] connect failed: %s", host); close(fd); freeaddrinfo(res); return -1; }
+    if (connect(fd, res->ai_addr, res->ai_addrlen) < 0) { console_logf("[https] connect failed"); close(fd); freeaddrinfo(res); return -1; }
     freeaddrinfo(res);
 
     mbedtls_ssl_context ssl;   mbedtls_ssl_config conf;
@@ -251,7 +251,7 @@ static int do_request(const char *method, const char *url, const char *cacert_pa
     unsigned long long handshake_end = deadline_ms() + 20000;
     do { rc = mbedtls_ssl_handshake(&ssl); }
     while ((rc == MBEDTLS_ERR_SSL_WANT_READ || rc == MBEDTLS_ERR_SSL_WANT_WRITE) && deadline_ms() < handshake_end);
-    if (rc != 0) { console_logf("[https] handshake %s rc=-0x%04x", host, -rc); goto done; }
+    if (rc != 0) { console_logf("[https] handshake rc=-0x%04x", -rc); goto done; }
 
     if (mbedtls_ssl_get_verify_result(&ssl) != 0) goto done;
 
@@ -325,7 +325,7 @@ static int do_request(const char *method, const char *url, const char *cacert_pa
             n = hdr_len+(int)expected; complete = 1; break;
         }
     }
-    console_logf("[https] %s %s HTTP %ld bytes=%d complete=%d", method, host, code, n, complete);
+    if(code>=400||!complete)console_logf("[https] HTTP %ld bytes=%d complete=%d",code,n,complete);else console_dbgf("[https] HTTP %ld bytes=%d complete=%d",code,n,complete);
     if (!complete || !hdr_len) { free(resp); goto done; }
     unsigned char *hdr_end = resp + hdr_len;
 

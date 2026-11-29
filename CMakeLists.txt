@@ -16,7 +16,7 @@ include("${VITASDK}/share/vita.cmake" REQUIRED)
 ## App identity ---------------------------------------------------------------
 set(VITA_APP_NAME  "Discord")
 set(VITA_TITLEID   "VDSC00001")
-set(VITA_VERSION   "01.14" CACHE STRING "Monotonic VPK APP_VER (NN.NN)")
+set(VITA_VERSION   "01.15" CACHE STRING "Monotonic VPK APP_VER (NN.NN)")
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_CXX_STANDARD 17)
@@ -39,6 +39,7 @@ add_executable(${PROJECT_NAME}
   src/update/notice.c
   src/update/notice_format.c
   src/console.c
+  src/log_format.c
   src/net_common.c
   src/tls/vita_mbedtls_port.c
   src/tls/https_get.c
@@ -106,7 +107,11 @@ target_include_directories(${PROJECT_NAME} PRIVATE
 )
 
 ## Pass the title ID to the app as APP_TITLEID.
-target_compile_definitions(${PROJECT_NAME} PRIVATE APP_TITLEID="${VITA_TITLEID}" APP_VERSION="${VITA_VERSION}")
+execute_process(COMMAND git -c safe.directory=${CMAKE_SOURCE_DIR} rev-parse --short=12 HEAD WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" OUTPUT_VARIABLE TPC_REVISION OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+if(NOT TPC_REVISION MATCHES "^[0-9a-f]+$")
+  set(TPC_REVISION "unknown")
+endif()
+target_compile_definitions(${PROJECT_NAME} PRIVATE APP_TITLEID="${VITA_TITLEID}" APP_VERSION="${VITA_VERSION}" APP_RELEASE="1.0.1-beta.1" APP_REVISION="${TPC_REVISION}")
 
 if(CORDLESS_AUTOEXIT)
   target_compile_definitions(${PROJECT_NAME} PRIVATE CORDLESS_AUTOEXIT=1)

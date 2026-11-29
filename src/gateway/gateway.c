@@ -346,7 +346,7 @@ static void parse_guild_create(json_t *d)
     char myroles[64][24]; int nmy = 0;
     int gate = my_roles_from_members(json_object_get(d, "members"), myroles, &nmy);
     populate_guild(g, d, id, myroles, nmy, gate);
-    console_dbgf("[gw] GUILD_CREATE %.8s '%s'", id, guild_name(d) ? guild_name(d) : "?");
+    console_dbgf("[gw] GUILD_CREATE");
 }
 
 // One protobuf field from [buf,end); advances *pos. Wire type 2 fills *dp/*dl,
@@ -1745,7 +1745,7 @@ static int run_connection(bool resuming)
             char *txt = json_dumps(p, JSON_COMPACT);
             json_decref(p);
             if (txt) { ws_send(ws, txt); free(txt); }
-            console_dbgf("[gw] presence -> %s custom='%s'", s_status_str, s_custom_status);
+            console_dbgf("[gw] presence changed");
         }
 
         if (s_want_voice) {

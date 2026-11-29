@@ -21,6 +21,7 @@ jobs:
       - run: bash tests/host_vault.sh
       - run: bash tests/host_i18n.sh
       - run: bash tests/host_notice.sh
+      - run: bash tests/host_logs.sh
   build:
     needs: vault-host
     runs-on: ubuntu-latest
@@ -110,3 +111,31 @@ jobs:
             build/discord
             build/sbom.cdx.json
           if-no-files-found: error
+
+  publish-beta:
+    # Explicit, one-time maintainer-requested release. Never publish PR builds.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[publish-beta-1]')
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: Discord-voice-experimental
+          path: release-assets
+      - name: Verify and publish public prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          cd release-assets
+          sha256sum -c Discord-voice-experimental.sha256
+          test -s build/sbom.cdx.json
+          cp build/sbom.cdx.json ThePurpleChat-1.0.1-beta.1.sbom.cdx.json
+          cp Discord-voice-experimental.vpk ThePurpleChat-1.0.1-beta.1.vpk
+          sha256sum ThePurpleChat-1.0.1-beta.1.vpk > ThePurpleChat-1.0.1-beta.1.sha256
+          gh release create v1.0.1-beta.1 ThePurpleChat-1.0.1-beta.1.vpk ThePurpleChat-1.0.1-beta.1.sha256 ThePurpleChat-1.0.1-beta.1.sbom.cdx.json --repo "$GITHUB_REPOSITORY" --target "$RELEASE_SHA" --title "ThePurpleChat — 1.0.1 Beta 1" --notes-file ../docs/releases/1.0.1-beta.1.md --prerelease

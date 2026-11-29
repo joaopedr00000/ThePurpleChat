@@ -28,8 +28,7 @@
 #include <vector>
 #include <utility>
 
-extern "C" void console_logf(const char *fmt, ...);
-extern "C" void console_dbgf(const char *fmt, ...);
+#include "console.h"
 
 namespace h = mlspp::hpke;
 using mlspp::bytes_ns::bytes;

@@ -239,7 +239,7 @@ static void dave_send_binary(ws_client *ws, int op, const uint8_t *payload, size
     int r = ws_send_binary(ws, frame, (int)(len + 1));
     net_unlock();
     free(frame);
-    console_logf("[dave] -> op%d (%u bytes)%s", op, (unsigned)len, r ? " SEND-FAIL" : "");
+    console_logf("[dave] -> op%d (%u bytes) result=%d",op,(unsigned)len,r);
 }
 
 // Returns 1 if consumed, 0 to pass the message to the normal handlers.

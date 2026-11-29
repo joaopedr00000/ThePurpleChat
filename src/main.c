@@ -12,6 +12,7 @@
 #include <psp2/sysmodule.h>
 #include <psp2/apputil.h>
 #include <psp2/kernel/clib.h>  // sceClibMspace*
+#include <psp2/kernel/modulemgr.h>
 #include <psp2/kernel/sysmem.h>  // sceKernelAllocMemBlock
 #include <jansson.h>
 
@@ -565,6 +566,10 @@ int main(void)
         }
     }
     console_init(g_font);
+    console_logf("[app] CPU MHz=%d GPU MHz=%d",scePowerGetArmClockFrequency(),scePowerGetGpuClockFrequency());
+    SceKernelSystemSwVersion fw={0};fw.size=sizeof fw;
+    if(sceKernelGetSystemSwVersion(&fw)>=0)console_logf("[app] firmware=0x%08X model=0x%X",(unsigned)fw.version,(unsigned)sceKernelGetModel());
+    else console_logf("[app] firmware unavailable model=0x%X",(unsigned)sceKernelGetModel());
     store_init();
 
     net_app_path(g_cacert, sizeof(g_cacert), "data/cacert.pem");
@@ -605,7 +610,7 @@ int main(void)
             sceKernelDelayThread(1000000u*failures);
         }
     }else console_logf("[vault] keyring unreadable; persistent storage unavailable");
-    console_dbgf(TR("Discord booting...","Iniciando Discord..."));
+    console_logf("[app] startup");
     // Bring up sceNet + net_lock before imagecache_init spawns its TLS worker.
     // ST_BOOT polls net_is_connected() while Wi-Fi associates.
     int net_mod_ok = (net_init() == 0);
@@ -667,13 +672,18 @@ int main(void)
             if(g_state==ST_HOME&&store_ready())console_dbgf("[perf] frames=%u idle=%u elapsed_ms=%llu fps_x10=%llu image_ms=%llu draw_ms=%llu swap_ms=%llu economy=%d",
                 perf_drawn,perf_idle,loop_now-perf_start,(unsigned long long)perf_drawn*10000/(loop_now-perf_start),perf_pump,perf_draw,perf_swap,g_settings.low_battery);
             overlay_fps10=(unsigned)((unsigned long long)perf_drawn*10000/(loop_now-perf_start));
-            if(g_settings.perf_overlay){
+            if(g_settings.perf_overlay||console_perf_logging()){
                 SceKernelSystemInfo sys={0};sys.size=sizeof sys;uint64_t tm=(uint64_t)sceKernelGetSystemTimeWide();
                 if(sceKernelGetSystemInfo(&sys)>=0){int loads[3]={-1,-1,-1};for(int k=0;k<3;k++){uint64_t idle=0;memcpy(&idle,&sys.cpuInfo[k].idleClock,sizeof idle);if(prev_cpu_time&&tm>prev_cpu_time&&idle>=prev_idle[k]){uint64_t elapsed=tm-prev_cpu_time,di=idle-prev_idle[k];if(di<=elapsed)loads[k]=(int)(100-(di*100/elapsed));}prev_idle[k]=idle;}
+                    if(console_perf_logging()&&loads[0]>=0&&loads[1]>=0&&loads[2]>=0)console_logf("[perf] CPU_core_percent=%d/%d/%d",loads[0],loads[1],loads[2]);
                     if(loads[0]>=0&&loads[1]>=0&&loads[2]>=0)snprintf(cpu_load,sizeof cpu_load,"%d/%d/%d%%",loads[0],loads[1],loads[2]);else snprintf(cpu_load,sizeof cpu_load,"--");prev_cpu_time=tm;
                 }else{prev_cpu_time=0;snprintf(cpu_load,sizeof cpu_load,"--");}
                 SceKernelFreeMemorySizeInfo mem={0};mem.size=sizeof mem;int rc=sceKernelGetFreeMemorySize(&mem);int t=scePowerGetBatteryTemp();char temp[24];if(t>=0)snprintf(temp,sizeof temp,"%d.%02d C",t/100,t%100);else snprintf(temp,sizeof temp,"--");if(rc>=0)snprintf(overlay,sizeof overlay,"FPS %u.%u | CPU %s (%d MHz) | GPU %d MHz | RAM %d MiB | VRAM %d MiB | BAT %s",overlay_fps10/10,overlay_fps10%10,cpu_load,scePowerGetArmClockFrequency(),scePowerGetGpuClockFrequency(),mem.size_user/1048576,mem.size_cdram/1048576,temp);else snprintf(overlay,sizeof overlay,"FPS %u.%u | CPU %s (%d MHz) | GPU %d MHz | BAT %s",overlay_fps10/10,overlay_fps10%10,cpu_load,scePowerGetArmClockFrequency(),scePowerGetGpuClockFrequency(),temp);}
-            if(!g_settings.perf_overlay)prev_cpu_time=0;
+            if(!g_settings.perf_overlay&&!console_perf_logging())prev_cpu_time=0;
+            if(console_perf_logging()){
+                SceKernelFreeMemorySizeInfo lm={0};lm.size=sizeof lm;
+                if(sceKernelGetFreeMemorySize(&lm)>=0)console_logf("[perf] fps_x10=%u RAM_free_MiB=%u VRAM_free_MiB=%u CPU_MHz=%d GPU_MHz=%d battery_temp_x100=%d",overlay_fps10,(unsigned)(lm.size_user/1048576),(unsigned)(lm.size_cdram/1048576),scePowerGetArmClockFrequency(),scePowerGetGpuClockFrequency(),scePowerGetBatteryTemp());
+            }
             perf_start=loop_now;perf_drawn=perf_idle=0;perf_pump=perf_draw=perf_swap=0;
         }
         frame++;

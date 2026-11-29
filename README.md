@@ -118,7 +118,7 @@ Startup update checks target this repository's GitHub Releases and do not use a 
 
 The feature is disabled without a trusted release public key. Signed, compatible releases must be published and consecutive updates tested on hardware. Direct replacement is limited to compatible executable/metadata changes; resource changes require manual VitaShell installation. Do not uninstall the existing app before updating. See [AUTOMATIC_UPDATES.md](docs/AUTOMATIC_UPDATES.md).
 
-## 9. Performance and stability
+## 9. Performance, diagnostics and stability
 
 - Native rendering via vita2d; reduced overdraw/MSAA cost and optional idle frame skipping.
 - Main/render thread affinity and prioritization of real-time voice workloads.
@@ -127,6 +127,8 @@ The feature is disabled without a trusted release public key. Signed, compatible
 - Synchronization of video-upload state across rendering and media workers.
 - Optional diagnostic overlay: FPS, CPU utilization/clock, GPU clock, available RAM/VRAM and temperature when supported, plus selected connection/voice/cache states.
 - Startup and keyboard lifecycle fixes.
+- **Settings > Diagnostics:** bounded background logging, two 2 MiB rotating log segments, optional detailed and performance logging (session-only), local report export and clear action. Text arguments are omitted; old-format logs are excluded from export. Review exported `ux0:data/discord/logs/diagnostics.txt` before sharing. Abrupt termination may lose recent records; native crash dumps are not captured. See [Diagnostics](docs/DIAGNOSTICS.md).
+- [First public beta release notes](docs/releases/1.0.1-beta.1.md).
 
 No universal FPS, memory usage or latency target is claimed without measurements on real devices.
 
