@@ -1,4 +1,5 @@
 #include "voice/voice_audio.h"
+#include "voice/voice.h"
 #include "media/sounds.h"
 #include "model/settings.h"
 #include "voice/voice_crypto.h"
@@ -235,8 +236,9 @@ static int rx_worker(SceSize sz, void *p)
         }
         int active=0;for(int k=0;k<VA_MAX_SPEAKERS;k++)if(s_spk[k].dec){
             memset(frame,0,sizeof frame);if(!playout(&s_spk[k],frame,&plc,&bad,&decoded))continue;
-            int64_t energy=0;for(int j=0;j<VA_FRAME_SAMPLES;j++){int v=frame[j];energy+=(int64_t)v*v;sum[j]+=v;}
-            if(energy/VA_FRAME_SAMPLES>90000)activity_mark(&s_activity_until[k]);active++;
+            int peer_gain=voice_ssrc_volume(s_spk[k].ssrc);
+            int64_t energy=0;for(int j=0;j<VA_FRAME_SAMPLES;j++){int v=frame[j];energy+=(int64_t)v*v;if(peer_gain)sum[j]+=gain_sample(v,peer_gain);}
+            if(energy/VA_FRAME_SAMPLES>90000)activity_mark(&s_activity_until[k]);if(peer_gain)active++;
         }
         __atomic_store_n(&s_decoded,decoded,__ATOMIC_RELAXED);
         int gain=__atomic_load_n(&g_settings.output_gain,__ATOMIC_RELAXED);
@@ -266,6 +268,9 @@ static OpusEncoder *s_enc;
 static int s_deafened;
 void voice_audio_set_deafened(int deafened){__atomic_store_n(&s_deafened,!!deafened,__ATOMIC_RELEASE);}
 int voice_audio_deafened(void){return __atomic_load_n(&s_deafened,__ATOMIC_ACQUIRE);}
+static int s_ptt_held;
+void voice_audio_ptt_set(int held){__atomic_store_n(&s_ptt_held,!!held,__ATOMIC_RELEASE);}
+int voice_audio_ptt_blocked(void){return __atomic_load_n(&g_settings.push_to_talk,__ATOMIC_RELAXED)&&!__atomic_load_n(&s_ptt_held,__ATOMIC_ACQUIRE);}
 static int s_muted = 1;  // explicit unmute required; default to privacy
 void voice_audio_set_muted(int muted) { __atomic_store_n(&s_muted, !!muted, __ATOMIC_RELAXED); }
 int voice_audio_muted(void) { return __atomic_load_n(&s_muted, __ATOMIC_RELAXED); }
@@ -300,10 +305,11 @@ static int tx_worker(SceSize sz,void *p){
     int16_t in16[VA_MIC_GRAIN],acc[VA_MIC_FRAME*3];int accn=0;
     uint8_t opus[1024];uint16_t seq=0;uint32_t ts=0,ctr=1;
     int speaking=0,quiet=0,prev_in=0,prev_hp=0,was_muted=1;
+    int noise_floor=100,atten=256;
     unsigned sent=0,errors=0,clips=0,captured=0,send_fail=0,key_wait=0;unsigned last_log=audio_ms();
     while(s_run){
         if(s_mic<0||!s_enc){sceKernelDelayThread(20000);continue;}
-        if(voice_audio_muted()){
+        if(voice_audio_muted()||voice_audio_ptt_blocked()){
             if(!was_muted){if(speaking&&s_on_speaking)s_on_speaking(0);speaking=quiet=accn=0;prev_in=prev_hp=0;opus_encoder_ctl(s_enc,OPUS_RESET_STATE);was_muted=1;}
             __atomic_store_n(&s_local_until,0,__ATOMIC_RELEASE);ts+=768;sceKernelDelayThread(16000);continue;
         }
@@ -318,12 +324,20 @@ static int tx_worker(SceSize sz,void *p){
         }
         while(accn>=VA_MIC_FRAME&&s_run){
             int64_t energy=0;for(int i=0;i<VA_MIC_FRAME;i++){int v=acc[i];energy+=(int64_t)v*v;}
-            int active=energy/VA_MIC_FRAME>2500;captured++;
+            int ms=(int)(energy/VA_MIC_FRAME);int sensitivity=__atomic_load_n(&g_settings.mic_sensitivity,__ATOMIC_RELAXED);if(sensitivity<0)sensitivity=0;if(sensitivity>100)sensitivity=100;
+            int threshold=20+(100-sensitivity)*2;int active=ms>threshold*threshold;captured++;
+            // Optional fixed-point adaptive soft gate, no FFT/model or extra buffers.
+            if(__atomic_load_n(&g_settings.noise_reduction,__ATOMIC_RELAXED)){
+                if(!active||ms<noise_floor*2)noise_floor=(noise_floor*31+ms)/32;
+                if(noise_floor<100)noise_floor=100;if(noise_floor>250000)noise_floor=250000;
+                int target=(ms<noise_floor*3&&!active)?80:256;
+                for(int i=0;i<VA_MIC_FRAME;i++){atten+=(target-atten)/16;if(atten!=target&&abs(target-atten)<16)atten=target;acc[i]=(int16_t)(acc[i]*atten/256);}
+            }else atten=256;
             if(active){activity_mark(&s_local_until);quiet=0;if(!speaking){speaking=1;if(s_on_speaking)s_on_speaking(1);}}
             else if(speaking&&++quiet>=25){speaking=0;if(s_on_speaking)s_on_speaking(0);}
             // Do not discard quiet speech before the Opus encoder. Mute still
             // prevents all capture transmission, and DAVE still fails closed.
-            if(!voice_audio_muted()){
+            if(!voice_audio_muted()&&!voice_audio_ptt_blocked()){
                 int n=opus_encode(s_enc,acc,VA_MIC_FRAME,opus,sizeof opus);
                 if(n>0){int rc=tx_send(opus,n,&seq,&ts,&ctr);if(rc==0)sent++;else if(rc==-2)send_fail++;else key_wait++;}else errors++;
             }
@@ -407,7 +421,7 @@ int voice_audio_start(int udp_fd, unsigned ssrc, const unsigned char secret_key[
 void voice_audio_stop(void)
 {
     voice_audio_set_muted(1);
-    s_run = 0;activity_clear();
+    s_run = 0;activity_clear();voice_audio_ptt_set(0);
     if (s_tx_thread >= 0) {
         sceKernelWaitThreadEnd(s_tx_thread, NULL, NULL);
         sceKernelDeleteThread(s_tx_thread);
