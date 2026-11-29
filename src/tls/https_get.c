@@ -184,13 +184,16 @@ static int do_request(const char *method, const char *url, const char *cacert_pa
                       int max_bytes, int depth, int follow, int only_200,
                       char *cookie_jar, size_t cookie_cap,https_update_progress progress)
 {
-    if (depth > 5) return -1;
+    if (depth > 5 || max_bytes <= 0 || max_bytes > 0x3FFFFFFF) return -1;
+    if (!url || strpbrk(url, "\r\n\t ")) return -1;
     if(progress&&!progress(0,0))return -1;
 
     // This client speaks TLS only: upgrade http:// to https://.
     char upgraded[4096];
     if (strncasecmp(url, "http://", 7) == 0) {
-        if(progress)return -1;
+        if(progress || body || cookie_jar) return -1;
+        if (headers) for (int i = 0; headers[i]; ++i)
+            if (!strncasecmp(headers[i], "Authorization:", 14) || !strncasecmp(headers[i], "Cookie:", 7)) return -1;
         snprintf(upgraded, sizeof(upgraded), "https://%s", url + 7);
         url = upgraded;
     }
@@ -199,8 +202,16 @@ static int do_request(const char *method, const char *url, const char *cacert_pa
     if (parse_url(url, host, sizeof(host), port, sizeof(port), path, sizeof(path)) != 0)
         return -1;
 
+    if (headers) for (int i = 0; headers[i]; ++i) {
+        if (strpbrk(headers[i], "\r\n")) return -1;
+        if (!strncasecmp(headers[i], "Authorization:", 14) ||
+            !strncasecmp(headers[i], "Cookie:", 7)) {
+            if (strcmp(port, "443") || strcasecmp(host, "discord.com")) return -1;
+            if (follow) return -1; /* never follow a credential-bearing redirect */
+        }
+    }
     if(progress&&(strcmp(port,"443")|| (strcmp(host,"github.com")&&strcmp(host,"api.github.com")&&strcmp(host,"release-assets.githubusercontent.com")&&strcmp(host,"objects.githubusercontent.com")&&strcmp(host,"github-releases.githubusercontent.com"))))return -1;
-    psa_crypto_init();
+    if (psa_crypto_init() != PSA_SUCCESS) return -1;
     struct addrinfo hints, *res = NULL;
     memset(&hints, 0, sizeof(hints));
     hints.ai_family = AF_INET; hints.ai_socktype = SOCK_STREAM;
@@ -223,8 +234,9 @@ static int do_request(const char *method, const char *url, const char *cacert_pa
     const char *pers = "cordless-https";
     if (mbedtls_ctr_drbg_seed(&drbg, mbedtls_entropy_func, &ent,
                               (const unsigned char *)pers, strlen(pers)) != 0) goto done;
-    mbedtls_ssl_config_defaults(&conf, MBEDTLS_SSL_IS_CLIENT,
-                                MBEDTLS_SSL_TRANSPORT_STREAM, MBEDTLS_SSL_PRESET_DEFAULT);
+    if (mbedtls_ssl_config_defaults(&conf, MBEDTLS_SSL_IS_CLIENT,
+                                MBEDTLS_SSL_TRANSPORT_STREAM, MBEDTLS_SSL_PRESET_DEFAULT) != 0) goto done;
+    mbedtls_ssl_conf_min_tls_version(&conf, MBEDTLS_SSL_VERSION_TLS1_2);
     // Require valid server certificate and hostname for all connections.
     mbedtls_x509_crt *ca = ca_bundle_get();
     if (!ca) { console_logf("[tls] CA unavailable; refusing connection"); goto done; }
@@ -238,6 +250,8 @@ static int do_request(const char *method, const char *url, const char *cacert_pa
     do { rc = mbedtls_ssl_handshake(&ssl); }
     while ((rc == MBEDTLS_ERR_SSL_WANT_READ || rc == MBEDTLS_ERR_SSL_WANT_WRITE) && deadline_ms() < handshake_end);
     if (rc != 0) { console_logf("[https] handshake %s rc=-0x%04x", host, -rc); goto done; }
+
+    if (mbedtls_ssl_get_verify_result(&ssl) != 0) goto done;
 
     // Request line + headers.
     char req[8192];
