@@ -12,11 +12,12 @@ static int field(char *dst,size_t cap,const char *s){
     if(!s||!*s||strlen(s)>=cap)return 0;
     memcpy(dst,s,strlen(s)+1);return 1;
 }
-static nl_result request(nl_session *s,const char *ca,const char *url,json_t *req){
+static nl_result request(nl_session *s,const char *ca,const char *url,json_t *req,int sms_send){
+    s->status[0]=0;s->http=0;s->api=0;s->retry_seconds=0;
     char *body=req?json_dumps(req,JSON_COMPACT):NULL;
     if(req)json_decref(req);
     if(!body){snprintf(s->status,sizeof s->status,"Out of memory");return NL_FAILED;}
-    const char *headers[]={"User-Agent: VitaDiscord/1.06 (PlayStation Vita)","Content-Type: application/json","Accept: application/json",NULL};
+    const char *headers[]={"User-Agent: VitaDiscord/1.07 (PlayStation Vita)","Content-Type: application/json","Accept: application/json",NULL};
     unsigned char *out=NULL;int n=0;long http=0;
     net_lock();
     int rc=https_request("POST",url,ca,headers,(unsigned char*)body,(int)strlen(body),&out,&n,&http,1024*1024);
@@ -26,31 +27,55 @@ static nl_result request(nl_session *s,const char *ca,const char *url,json_t *re
     nl_result r=NL_FAILED;
     long api=json_is_object(root)?(long)json_integer_value(json_object_get(root,"code")):0;
     int captcha=json_is_object(root)&&(json_object_get(root,"captcha_key")||json_object_get(root,"captcha_sitekey")||json_object_get(root,"captcha_service"));
-    console_logf("[native-auth] rc=%d HTTP=%ld API=%ld captcha=%d",rc,http,api,captcha);
+    s->http=http;s->api=api;
+    console_logf("[native-auth] rc=%d HTTP=%ld API=%ld captcha=%d json=%d",rc,http,api,captcha,json_is_object(root));
     if(rc!=0)snprintf(s->status,sizeof s->status,"Network/TLS failure. Check Vita clock and log.");
-    else if(captcha){r=NL_CAPTCHA;snprintf(s->status,sizeof s->status,"CAPTCHA required. Native challenge unavailable.");}
+    else if(captcha){r=NL_CAPTCHA;snprintf(s->status,sizeof s->status,"CAPTCHA required (HTTP %ld / API %ld).",http,api);}
+    else if(http==429){
+        double wait=json_is_object(root)?json_number_value(json_object_get(root,"retry_after")):0;
+        if(!(wait>0))wait=60;
+        if(wait>86400)wait=86400;
+        s->retry_seconds=(unsigned)wait+1;
+        snprintf(s->status,sizeof s->status,"Rate limited. Wait %u seconds.",s->retry_seconds);
+    }
+    else if(sms_send && (http==200||http==204)){r=NL_SMS_SENT;}
     else if(http==200 && json_is_object(root)){
         json_t *actions=json_object_get(root,"required_actions");
         if(json_is_array(actions)&&json_array_size(actions))snprintf(s->status,sizeof s->status,"Additional verification required by Discord.");
         else if(field(s->token,sizeof s->token,json_string_value(json_object_get(root,"token")))){r=NL_SUCCESS;}
         else if(json_is_true(json_object_get(root,"mfa"))&&field(s->ticket,sizeof s->ticket,json_string_value(json_object_get(root,"ticket")))){
             field(s->instance,sizeof s->instance,json_string_value(json_object_get(root,"login_instance_id")));
-            if(json_is_true(json_object_get(root,"totp"))){r=NL_TOTP;}
-            else snprintf(s->status,sizeof s->status,"This MFA method is not implemented.");
+            s->methods=0;
+            if(json_is_true(json_object_get(root,"totp")))s->methods|=NL_METHOD_TOTP;
+            if(json_is_true(json_object_get(root,"sms")))s->methods|=NL_METHOD_SMS;
+            if(json_is_true(json_object_get(root,"backup")))s->methods|=NL_METHOD_BACKUP;
+            if(s->methods)r=NL_MFA;
+            else snprintf(s->status,sizeof s->status,"Passkey/security key verification requires official Discord.");
         }else snprintf(s->status,sizeof s->status,"Invalid login response.");
-    } else snprintf(s->status,sizeof s->status,"Login rejected: HTTP %ld / API %ld",http,api);
+    } else if(api==70007)snprintf(s->status,sizeof s->status,"Phone verification required. Use official Discord (API %ld).",api);
+    else if(api==50035){
+        json_t *e=json_is_object(root)?json_object_get(root,"errors"):NULL;
+        const char *field_name=json_is_object(e)&&json_object_get(e,"login")?"login":json_is_object(e)&&json_object_get(e,"password")?"password":json_is_object(e)&&json_object_get(e,"code")?"2FA code":"request";
+        snprintf(s->status,sizeof s->status,"Invalid %s (HTTP %ld / API %ld).",field_name,http,api);
+    }else snprintf(s->status,sizeof s->status,"Login rejected: HTTP %ld / API %ld%s",http,api,json_is_object(root)?"":" (not JSON)");
     if(root)json_decref(root);
     return r;
 }
 nl_result nl_login(nl_session *s,const char *ca,const char *login,const char *password){
     nl_wipe(s,sizeof *s);
-    return request(s,ca,DISCORD_API_BASE "/auth/login",json_pack("{s:s,s:s}","login",login,"password",password));
+    return request(s,ca,DISCORD_API_BASE "/auth/login",json_pack("{s:s,s:s,s:b,s:n,s:n}","login",login,"password",password,"undelete",0,"login_source","gift_code_sku_id"),0);
 }
-nl_result nl_totp(nl_session *s,const char *ca,const char *code){
-    if(strlen(code)!=6||strspn(code,"0123456789")!=6){snprintf(s->status,sizeof s->status,"Enter six digits.");return NL_FAILED;}
-    json_t *j=json_pack("{s:s,s:s}","ticket",s->ticket,"code",code);
+nl_result nl_verify(nl_session *s,const char *ca,unsigned method,const char *code){
+    const char *path=method==NL_METHOD_TOTP?DISCORD_API_BASE "/auth/mfa/totp":method==NL_METHOD_SMS?DISCORD_API_BASE "/auth/mfa/sms":method==NL_METHOD_BACKUP?DISCORD_API_BASE "/auth/mfa/backup":NULL;
+    if(!path||!(s->methods&method)||!s->ticket[0])return NL_FAILED;
+    if(method!=NL_METHOD_BACKUP&&(strlen(code)!=6||strspn(code,"0123456789")!=6)){snprintf(s->status,sizeof s->status,"Enter six digits.");return NL_FAILED;}
+    json_t *j=json_pack("{s:s,s:s,s:n,s:n}","ticket",s->ticket,"code",code,"login_source","gift_code_sku_id");
     if(j&&s->instance[0])json_object_set_new(j,"login_instance_id",json_string(s->instance));
-    return request(s,ca,DISCORD_API_BASE "/auth/mfa/totp",j);
+    return request(s,ca,path,j,0);
+}
+nl_result nl_send_sms(nl_session *s,const char *ca){
+    if(!(s->methods&NL_METHOD_SMS)||!s->ticket[0])return NL_FAILED;
+    return request(s,ca,DISCORD_API_BASE "/auth/mfa/sms/send",json_pack("{s:s}","ticket",s->ticket),1);
 }
 // Import only an explicitly supplied, previously authorized native session.
 // Never read a browser profile, cookies or password. Never log file contents.

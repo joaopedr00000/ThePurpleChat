@@ -24,6 +24,13 @@ Voice (sound) channels are still in progress and untested. The code is there but
 stays off behind `VOICE_JOIN_ENABLE`, since non-stage voice now needs Discord's
 DAVE end-to-end encryption, and none of it has been exercised on hardware yet.
 
+## Beta 7 changes
+
+- Native login sends explicit normal-login fields, without spoofing another platform. All requests retain certificate verification.
+- MFA selection for authenticator, SMS (explicit user request), and backup codes when offered by the server. Cancellation discards late responses; rate-limit errors block immediate password retries.
+- Visible touch button for authorized session JSON import. HTTP/API codes displayed without recording response bodies or credentials.
+- CAPTCHA rendering and officially supported full-account session export remain unavailable. No claim of successful login on hardware.
+
 ## Beta 6 changes
 
 - QR stays default; Triangle opens native experimental login and masked password dialog. TOTP is supported at the request level, not hardware-tested. CAPTCHA and other MFA types remain unsupported; server-required verification stops the flow.

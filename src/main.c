@@ -53,7 +53,7 @@ static bool         g_login_active;
 static app_state    g_state;
 static char         g_msg[160];  // transient status line
 static bool         g_app_started;  // gateway + browser initialised
-static int          s_web_login_btn[4];
+static int          s_web_login_btn[4],s_import_btn[4];
 static int          s_qrtoken_btn[4];  // "Log in with token" button hit rect
 static account_t    s_qr_accts[ACCOUNTS_MAX];  // saved accounts on the login screen
 static int          s_qr_nacct;
@@ -89,6 +89,9 @@ static bool g_web_pending;
 static int g_alt_pending;
 static SceUID g_native_thread=-1;
 static int g_native_done,g_native_step;
+static unsigned g_mfa_method;
+static bool g_mfa_select,g_native_cancel;
+static unsigned long long g_native_retry_at;
 static nl_result g_native_result;
 static nl_session g_native;
 static char g_native_login[256],g_native_secret[1025];
@@ -224,14 +227,16 @@ static void open_official_login(void)
 static int native_worker(SceSize args,void *arg)
 {
     (void)args;(void)arg;
-    g_native_result=g_native_step==1?nl_login(&g_native,g_cacert,g_native_login,g_native_secret):nl_totp(&g_native,g_cacert,g_native_secret);
+    if(g_native_step==1)g_native_result=nl_login(&g_native,g_cacert,g_native_login,g_native_secret);
+    else if(g_native_step==3)g_native_result=nl_send_sms(&g_native,g_cacert);
+    else g_native_result=nl_verify(&g_native,g_cacert,g_mfa_method,g_native_secret);
     nl_wipe(g_native_secret,sizeof g_native_secret);nl_wipe(g_native_login,sizeof g_native_login);
     __atomic_store_n(&g_native_done,1,__ATOMIC_RELEASE);
     return 0;
 }
 static void start_native_worker(int step)
 {
-    g_native_step=step;__atomic_store_n(&g_native_done,0,__ATOMIC_RELAXED);
+    g_native_step=step;g_native_cancel=false;__atomic_store_n(&g_native_done,0,__ATOMIC_RELAXED);
     g_native_thread=sceKernelCreateThread("native_login",native_worker,0x40,0x100000,0,SCE_KERNEL_CPU_MASK_USER_1,NULL);
     if(g_native_thread>=0&&sceKernelStartThread(g_native_thread,0,NULL)>=0){
         snprintf(g_msg,sizeof g_msg,"Authenticating securely...");return;
@@ -243,6 +248,8 @@ static void start_native_worker(int step)
 static void alternate_login(int kind)
 {
     if(g_native_thread>=0)return;
+    if(kind==1&&clock_ms()<g_native_retry_at){snprintf(g_msg,sizeof g_msg,"Rate limited. Wait before retrying.");return;}
+    g_mfa_select=false;nl_wipe(&g_native,sizeof g_native);
     if(g_login_active){g_alt_pending=kind;g_login.cancel_requested=true;return;}
     g_login.have_qr=false;g_login.error[0]=0;
     if(kind==2){
@@ -255,18 +262,29 @@ static void alternate_login(int kind)
        ime_get_secret("Discord password",g_native_secret,sizeof g_native_secret))start_native_worker(1);
     else{nl_wipe(g_native_login,sizeof g_native_login);nl_wipe(g_native_secret,sizeof g_native_secret);snprintf(g_msg,sizeof g_msg,"Login cancelled. X: new QR.");}
 }
+static void enter_mfa_code(unsigned method)
+{
+    g_mfa_select=false;g_mfa_method=method;
+    if(method==NL_METHOD_SMS){start_native_worker(3);return;}
+    if(ime_get_secret(method==NL_METHOD_BACKUP?"Discord backup code":"Authenticator: six-digit code",g_native_secret,sizeof g_native_secret)){start_native_worker(2);return;}
+    g_mfa_select=true;
+}
 static void pump_native_login(void)
 {
     if(g_native_thread<0||!__atomic_load_n(&g_native_done,__ATOMIC_ACQUIRE))return;
     sceKernelWaitThreadEnd(g_native_thread,NULL,NULL);sceKernelDeleteThread(g_native_thread);g_native_thread=-1;
-    if(g_native_result==NL_TOTP){
-        if(ime_get_secret("Authenticator: six-digit code",g_native_secret,sizeof g_native_secret)){start_native_worker(2);return;}
-        snprintf(g_msg,sizeof g_msg,"2FA cancelled.");
+    if(g_native.retry_seconds)g_native_retry_at=clock_ms()+(unsigned long long)g_native.retry_seconds*1000;
+    if(g_native_cancel){g_native_cancel=false;g_mfa_select=false;snprintf(g_msg,sizeof g_msg,"Login cancelled.");nl_wipe(&g_native,sizeof g_native);return;}
+    if(g_native_result==NL_MFA||g_native_result==NL_TOTP){
+        g_mfa_select=true;snprintf(g_msg,sizeof g_msg,"Choose an available 2FA method.");return;
+    }else if(g_native_result==NL_SMS_SENT){
+        if(ime_get_secret("SMS: six-digit code",g_native_secret,sizeof g_native_secret)){start_native_worker(2);return;}
+        g_mfa_select=true;return;
     }else if(g_native_result==NL_SUCCESS){
         snprintf(g_token,sizeof g_token,"%s",g_native.token);
         g_validate_tries=0;g_validate_next=0;g_state=ST_VALIDATING;
     }else snprintf(g_msg,sizeof g_msg,"%s",g_native.status);
-    nl_wipe(&g_native,sizeof g_native);
+    g_mfa_select=false;nl_wipe(&g_native,sizeof g_native);
 }
 
 // Log straight into a saved account (accounts.bin) by its stored token.
@@ -333,6 +351,15 @@ static void draw_loading(const char *msg, int frame)
 
 static void draw_qr(void)
 {
+    if(g_mfa_select){
+        ui_text_bold(40,55,FS_TITLE,COL_TEXT_BRIGHT,"Two-factor authentication");
+        ui_text(40,115,FS_BODY,COL_TEXT,"Choose a method enabled on your Discord account.");
+        if(g_native.methods&NL_METHOD_TOTP)ui_text(40,180,FS_BODY,COL_TEXT_BRIGHT,"X - Authenticator code");
+        if(g_native.methods&NL_METHOD_SMS)ui_text(40,230,FS_BODY,COL_TEXT_BRIGHT,"Triangle - Send SMS");
+        if(g_native.methods&NL_METHOD_BACKUP)ui_text(40,280,FS_BODY,COL_TEXT_BRIGHT,"Square - Backup code");
+        ui_text(40,370,FS_BODY,COL_TEXT_MUTED,"Circle - Cancel");
+        return;
+    }
     // White card behind the QR (left), instructions (right).
     if (g_login.have_qr) {
         qr_draw(g_login.qr, 230, 285, 6);
@@ -373,17 +400,19 @@ static void draw_qr(void)
     ui_text_bold(470 + (bw-ui_text_bold_w(FS_BODY,web))/2, by+10, FS_BODY, COL_WHITE, web);
     s_web_login_btn[0]=470; s_web_login_btn[1]=by; s_web_login_btn[2]=bw; s_web_login_btn[3]=bh;
     ui_text(470, by+45, FS_SMALL, COL_TEXT_MUTED, "TOTP supported; CAPTCHA not yet supported.");
-    ui_text(470, by+64, FS_SMALL, COL_TEXT_MUTED, "SELECT: import authorized session JSON");
-    ui_rounded_rect(470, by+86, bw, 32, 8, COL_ELEVATED);
-    ui_text(484, by+94, FS_SMALL, COL_TEXT, "Advanced: existing token");
-    s_qrtoken_btn[0]=470; s_qrtoken_btn[1]=by+86; s_qrtoken_btn[2]=bw; s_qrtoken_btn[3]=32;
-    ui_text_clip(470, by+127, FS_SMALL, COL_BLURPLE,
+    ui_rounded_rect(470, by+64, bw, 32, 8, COL_ELEVATED);
+    ui_text(484,by+72,FS_SMALL,COL_TEXT_BRIGHT,"Import session JSON (SELECT)");
+    s_import_btn[0]=470;s_import_btn[1]=by+64;s_import_btn[2]=bw;s_import_btn[3]=32;
+    ui_rounded_rect(470, by+104, bw, 32, 8, COL_ELEVATED);
+    ui_text(484, by+112, FS_SMALL, COL_TEXT, "Advanced: existing token");
+    s_qrtoken_btn[0]=470; s_qrtoken_btn[1]=by+104; s_qrtoken_btn[2]=bw; s_qrtoken_btn[3]=32;
+    ui_text_clip(470, by+143, FS_SMALL, COL_BLURPLE,
         g_login.cancel_requested && g_login_active ? "Stopping login..." : ra_status(g_login.state), 440);
-    ui_text(470, by+147, FS_SMALL, COL_TEXT_MUTED, "X: QR | Triangle: account | Square: token");
-    if (g_login.error[0]) {
+    ui_text(470, by+163, FS_SMALL, COL_TEXT_MUTED, "X: QR | Triangle: account | Square: token");
+    if (g_login.error[0] || (!g_login.have_qr && g_msg[0])) {
         // Reserve the bottom of the screen for the error, even with saved accounts.
         ui_rect(16, SCREEN_H - 48, SCREEN_W - 32, 36, COL_ELEVATED);
-        ui_text_clip(26, SCREEN_H - 38, FS_SMALL, COL_RED, g_login.error, SCREEN_W - 52);
+        ui_text_clip(26, SCREEN_H - 38, FS_SMALL, COL_TEXT_BRIGHT, g_login.error[0]?g_login.error:g_msg, SCREEN_W - 52);
     }
     if (g_login.user_display[0] && !g_login.error[0])
         ui_text_clip(20, 470, FS_SMALL, COL_TEXT_MUTED, "Account recognized", 430);
@@ -498,7 +527,14 @@ int main(void)
         switch (g_state) {
             case ST_QR: {
                 // Add an account / log in via token: Triangle or tap the button.
-                if (g_native_thread>=0) break;
+                if(g_native_thread>=0){if(pressed&SCE_CTRL_CIRCLE)g_native_cancel=true;break;}
+                if(g_mfa_select){
+                    if(pressed&SCE_CTRL_CIRCLE){g_mfa_select=false;nl_wipe(&g_native,sizeof g_native);snprintf(g_msg,sizeof g_msg,"2FA cancelled.");}
+                    else if((pressed&SCE_CTRL_CROSS)&&(g_native.methods&NL_METHOD_TOTP))enter_mfa_code(NL_METHOD_TOTP);
+                    else if((pressed&SCE_CTRL_TRIANGLE)&&(g_native.methods&NL_METHOD_SMS))enter_mfa_code(NL_METHOD_SMS);
+                    else if((pressed&SCE_CTRL_SQUARE)&&(g_native.methods&NL_METHOD_BACKUP))enter_mfa_code(NL_METHOD_BACKUP);
+                    break;
+                }
                 if (pressed & SCE_CTRL_TRIANGLE) { alternate_login(1); break; }
                 if (pressed & SCE_CTRL_SELECT) { alternate_login(2); break; }
                 if (pressed & SCE_CTRL_SQUARE) { do_manual_token(); break; }
@@ -523,6 +559,7 @@ int main(void)
                         qy >= s_web_login_btn[1] && qy < s_web_login_btn[1]+s_web_login_btn[3]) {
                         alternate_login(1);
                     }
+                    if(g_state==ST_QR && s_import_btn[2] && qx>=s_import_btn[0] && qx<s_import_btn[0]+s_import_btn[2] && qy>=s_import_btn[1] && qy<s_import_btn[1]+s_import_btn[3])alternate_login(2);
                     // Tap the advanced token button.
                     if (g_state == ST_QR && s_qrtoken_btn[2] &&
                         qx >= s_qrtoken_btn[0] && qx < s_qrtoken_btn[0] + s_qrtoken_btn[2] &&
