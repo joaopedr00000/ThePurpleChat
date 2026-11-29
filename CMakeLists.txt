@@ -52,6 +52,7 @@ add_executable(${PROJECT_NAME}
   src/auth/remoteauth.c
   src/auth/native_login.c
   src/auth/tokenstore.c
+  src/auth/privatefile.c
   src/api/discord.c
   src/gateway/gateway.c
   src/voice/voice.c
@@ -193,7 +194,14 @@ foreach(SOUND mute unmute message join leave ring ringback)
     list(APPEND SOUND_VPK_FILES FILE "assets/sounds/${SOUND}.pcm" "data/sounds/${SOUND}.pcm")
   endif()
 endforeach()
-vita_create_self(${PROJECT_NAME}.self ${PROJECT_NAME} UNSAFE)
+option(VD_UNSAFE_VPK "Allow elevated Vita homebrew permissions" ON)
+if(VD_UNSAFE_VPK)
+  target_compile_definitions(${PROJECT_NAME} PRIVATE VD_UNSAFE_VPK=1)
+  vita_create_self(${PROJECT_NAME}.self ${PROJECT_NAME} UNSAFE)
+else()
+  target_compile_definitions(${PROJECT_NAME} PRIVATE VD_UNSAFE_VPK=0)
+  vita_create_self(${PROJECT_NAME}.self ${PROJECT_NAME})
+endif()
 vita_create_vpk(${PROJECT_NAME}.vpk ${VITA_TITLEID} ${PROJECT_NAME}.self
   VERSION ${VITA_VERSION}
   NAME    ${VITA_APP_NAME}
