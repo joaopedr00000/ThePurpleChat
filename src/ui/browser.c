@@ -363,7 +363,7 @@ static bool s_call_panel;
 static int s_call_sel,s_call_hang_armed;
 static bool s_call_controls,s_pad_options;
 static int s_call_control,s_pad_option_sel;
-static int s_call_control_rect[3][4],s_pad_option_rect[5][4];
+static int s_call_control_rect[3][4],s_pad_option_rect[6][4];
 #define CALL_COMPACT_H 176
 static int s_call_compact_rect[4],s_call_compact_buttons[4][4];
 static int s_call_tiles[12][4],s_call_gains[12][4];
@@ -2450,7 +2450,7 @@ static void menu_react(int idx)
 static bool pad_has_call_option(void){
     return voice_active()||(s_have_open&&(s_open_ch.type==CH_DM||s_open_ch.type==CH_GROUP_DM));
 }
-static int pad_options_count(void){return pad_has_call_option()?5:4;}
+static int pad_options_count(void){return (pad_has_call_option()?5:4)+(s_have_open?1:0);}
 static int pad_option_action(int row){return row+(pad_has_call_option()?0:1);}
 static void pad_options_open(void){s_pad_options=true;s_pad_option_sel=0;}
 static void pad_options_activate(int row){
@@ -2465,6 +2465,7 @@ static void pad_options_activate(int row){
     else if(action==2)open_friends();
     else if(action==3)inbox_open(1);
     else if(action==4)s_channels_collapsed=!s_channels_collapsed;
+    else if(action==5){s_attach_open=1;s_attach_sel=0;}
 }
 static void call_control_activate(int id){
     if(id==0){
@@ -2681,8 +2682,7 @@ void browser_input(unsigned pressed, unsigned held, int ly)
         else if(s_channels_collapsed)s_channels_collapsed=false;
         return;
     }
-    // Attachment chord takes precedence over the standalone shoulder/triangle.
-    if(((pressed&SCE_CTRL_TRIANGLE)&&(held&SCE_CTRL_LTRIGGER))||((pressed&SCE_CTRL_LTRIGGER)&&(held&SCE_CTRL_TRIANGLE))){s_attach_open=1;s_attach_sel=0;return;}
+    // Attachments are available in Options; no shoulder chord competes with navigation.
     // Left/right cycle the server rail (home is -1).
     if(pressed&(SCE_CTRL_LEFT|SCE_CTRL_RIGHT)){
         rail_compute_order(gs,gcount);int at=-1;for(int i=0;i<s_rail_order_n;i++)if(s_rail_order[i]==s_guild)at=i;
@@ -3245,7 +3245,7 @@ void browser_touch(int x, int y, int dy, bool tap)
             if (voice_active() && y >= sidebar_bottom()) {
                 if (x >= SIDE_X + SIDE_W - 50) voice_leave();
                 else if(x>=SIDE_X+SIDE_W-102){if(!voice_connected()||!voice_audio_mic_available())set_toast(TR("Microphone unavailable","Microfone indisponível"));else if(voice_audio_muted()&&!voice_media_ready())set_toast(TR("Waiting for encrypted audio","Aguardando áudio criptografado"));else voice_set_muted(!voice_audio_muted());}
-                else s_call_panel=true;
+                else{s_call_panel=true;s_call_controls=false;s_call_hang_armed=0;}
                 return;
             }
             if(home&&y>=TOPBAR_H&&y<LIST_TOP(true)){
@@ -4345,8 +4345,8 @@ static void draw_topbar(const channel *cc,int msg_w)
     if(dm){
         rx-=slot;s_call_x0=rx;s_call_x1=rx+slot;
         bool active=voice_active()&&!strcmp(voice_channel_id(),c->id);
-        ui_rounded_rect(rx+2,5,slot-4,TOPBAR_H-10,9,active?COL_RED:COL_ELEVATED);
-        pi_draw(active?PI_PHONE_DISCONNECT:PI_PHONE,rx+slot/2,cy,22,active?COL_WHITE:COL_GREEN);
+        ui_rounded_rect(rx+2,5,slot-4,TOPBAR_H-10,9,active?COL_BLURPLE:COL_ELEVATED);
+        pi_draw(PI_PHONE,rx+slot/2,cy,22,active?COL_WHITE:COL_GREEN);
     }else if(c->type==CH_TEXT||c->type==CH_ANNOUNCE){
         rx-=slot;s_thr_btn_x0=rx;s_thr_btn_x1=rx+slot;pi_draw(PI_LIST,rx+slot/2,cy,22,COL_TEXT_BRIGHT);
     }
@@ -6135,7 +6135,7 @@ static bool call_compact_touch(int x,int y,bool tap){
         if(x<r[0]||x>=r[0]+r[2]||y<r[1]||y>=r[1]+r[3])continue;
         if(i==0){if(voice_audio_mic_available()&&(!voice_audio_muted()||voice_media_ready()))voice_set_muted(!voice_audio_muted());}
         else if(i==1)voice_set_deafened(!voice_deafened());
-        else if(i==2){s_call_panel=true;s_call_hang_armed=0;}
+        else if(i==2){s_call_panel=true;s_call_controls=false;s_call_hang_armed=0;}
         else if(i==3){voice_leave();s_call_hang_armed=0;}
         break;
     }
@@ -6229,16 +6229,16 @@ static void draw_pad_options(void){
     ui_text_bold(238,57,FS_TITLE,COL_TEXT_BRIGHT,TR("Options","Opções"));
     int n=pad_options_count();
     if(s_pad_option_sel>=n)s_pad_option_sel=n-1;
-    const char *labels[]={voice_active()?TR("Voice chat card","Cartão da chamada"):TR("Start voice chat","Iniciar chamada de voz"),TR("Settings","Configurações"),TR("Friends","Amigos"),TR("Notifications","Notificações"),TR("Show / hide channels","Mostrar / ocultar canais")};
-    const phosphor_icon icons[]={PI_PHONE,PI_GEAR,PI_USERS,PI_CHAT_CIRCLE,PI_LIST};
+    const char *labels[]={voice_active()?TR("Voice chat card","Cartão da chamada"):TR("Start voice chat","Iniciar chamada de voz"),TR("Settings","Configurações"),TR("Friends","Amigos"),TR("Notifications","Notificações"),TR("Show / hide channels","Mostrar / ocultar canais"),TR("Attach file","Anexar arquivo")};
+    const phosphor_icon icons[]={PI_PHONE,PI_GEAR,PI_USERS,PI_CHAT_CIRCLE,PI_LIST,PI_IMAGE};
     memset(s_pad_option_rect,0,sizeof s_pad_option_rect);
     for(int i=0;i<n;i++){
-        int action=pad_option_action(i),y=110+i*66;
-        int *r=s_pad_option_rect[i];r[0]=234;r[1]=y;r[2]=492;r[3]=54;
+        int action=pad_option_action(i),y=110+i*56;
+        int *r=s_pad_option_rect[i];r[0]=234;r[1]=y;r[2]=492;r[3]=48;
         ui_rounded_rect(r[0],r[1],r[2],r[3],8,i==s_pad_option_sel?COL_SELECTED:COL_CHAT);
         if(i==s_pad_option_sel)focus_outline(r);
-        pi_draw(icons[action],260,y+27,24,COL_TEXT_BRIGHT);
-        ui_text_clip(286,y+16,FS_BODY,COL_TEXT_BRIGHT,labels[action],426);
+        pi_draw(icons[action],260,y+24,24,COL_TEXT_BRIGHT);
+        ui_text_clip(286,y+13,FS_BODY,COL_TEXT_BRIGHT,labels[action],426);
     }
     ui_text_clip(238,461,FS_SMALL,COL_TEXT_MUTED,TR("X: confirm | O: back","X: confirmar | O: voltar"),480);
 }
