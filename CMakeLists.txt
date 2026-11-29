@@ -159,6 +159,25 @@ target_link_libraries(${PROJECT_NAME}
   m
 )
 
+# A release signing key is public, never a private signing secret.
+set(VD_UPDATE_PUBLIC_KEY "" CACHE STRING "Ed25519 release public key (64 hex characters)")
+if(NOT VD_UPDATE_PUBLIC_KEY STREQUAL "")
+  string(LENGTH "${VD_UPDATE_PUBLIC_KEY}" VD_KEY_LEN)
+  if(NOT VD_KEY_LEN EQUAL 64 OR NOT VD_UPDATE_PUBLIC_KEY MATCHES "^[0-9a-fA-F]+$")
+    message(FATAL_ERROR "Invalid Ed25519 release public key")
+  endif()
+  find_library(VD_SODIUM_LIB sodium)
+  find_path(VD_SODIUM_INCLUDE sodium.h)
+  if(NOT VD_SODIUM_LIB OR NOT VD_SODIUM_INCLUDE)
+    message(FATAL_ERROR "Signed updates require the VitaSDK libsodium port")
+  endif()
+  target_include_directories(${PROJECT_NAME} PRIVATE ${VD_SODIUM_INCLUDE})
+  target_link_libraries(${PROJECT_NAME} ${VD_SODIUM_LIB})
+  target_compile_definitions(${PROJECT_NAME} PRIVATE VD_UPDATE_SIGNING_KEY="${VD_UPDATE_PUBLIC_KEY}")
+else()
+  message(STATUS "No release trust key: automatic updates disabled")
+endif()
+
 # Optional echo cancellation, using the VitaSDK portlib if present.
 find_library(SPEEXDSP_LIB speexdsp)
 if(SPEEXDSP_LIB)
