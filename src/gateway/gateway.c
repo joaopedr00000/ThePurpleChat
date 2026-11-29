@@ -1235,6 +1235,11 @@ static void parse_message_create(json_t *d)
         json_t *mentions=json_object_get(d,"mentions");
         if(json_is_array(mentions)){size_t i;json_t *u;json_array_foreach(mentions,i,u){const char *id=json_string_value(json_object_get(u,"id"));if(id&&!strcmp(id,me_id)){mention=1;break;}}}
         if(personal||mention||!strcmp(cid,store_open_channel()))sounds_play(SOUND_MESSAGE);
+        if((personal||mention)&&notify_ch&&!notify_ch->hidden&&strcmp(cid,store_open_channel())){
+            const char *name=json_string_value(json_object_get(author,"global_name"));if(!name||!*name)name=json_string_value(json_object_get(author,"username"));
+            const char *body=json_string_value(json_object_get(d,"content"));
+            store_notice_set(cid,mid,name,body&&*body?body:"[Attachment / message]");
+        }
     }
     if (strcmp(cid, store_open_channel()) == 0) {
         message msg;
