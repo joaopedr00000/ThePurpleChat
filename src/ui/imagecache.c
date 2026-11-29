@@ -9,6 +9,7 @@
 #include <string.h>
 
 #include <psp2/kernel/threadmgr.h>
+#include <psp2/kernel/processmgr.h>
 #include <psp2/io/fcntl.h>
 #include <psp2/io/stat.h>
 #include <psp2/io/dirent.h>
@@ -47,6 +48,7 @@ typedef struct {
     int             nframes;  // 1 for a static image
     int             total_ms;  // animation loop length
     unsigned        used;  // LRU tick
+    unsigned        retry_at;
     unsigned        seen_frame;  // render frame this was last requested
 } entry;
 
@@ -180,7 +182,8 @@ static int decode_to_rgba(entry *e, const unsigned char *bytes, int nb);  // fwd
 static int worker(SceSize a, void *ap)
 {
     (void)a; (void)ap;
-    disk_cache_prune();  // prune the on-disk cache once
+    disk_cache_prune();
+    unsigned fetched=0;
     while (s_run) {
         int idx = -1;
         char url[IMG_URL_CAP];
@@ -201,6 +204,7 @@ static int worker(SceSize a, void *ap)
 
         unsigned char *bytes = NULL; int n = 0;
         int ok = fetch(url, &bytes, &n);
+        if(++fetched%64==0)disk_cache_prune();
 
         // Decode on the worker. Wait until fewer than 3 decoded buffers are
         // pending before decoding another.
@@ -221,6 +225,7 @@ static int worker(SceSize a, void *ap)
         sceKernelLockMutex(s_mutex, 1, NULL);
         if (strcmp(s_cache[idx].url, url) == 0 && s_cache[idx].state == E_FETCHING) {
             s_cache[idx].state = (made > 0) ? E_DECODED : E_FAILED;
+            if(made<=0)s_cache[idx].retry_at=(unsigned)(sceKernelGetProcessTimeWide()/1000ULL)+60000;
         } else if (made > 0) {  // slot reused mid-decode: drop it
             free(s_cache[idx].rgba); s_cache[idx].rgba = NULL; s_cache[idx].rgba_n = 0;
         }
@@ -453,7 +458,7 @@ static entry *touch(const char *url)
     unsigned lru_used = 0xFFFFFFFF;
     for (int i = 0; i < CACHE_N; i++) {
         if (s_cache[i].state != E_EMPTY && strcmp(s_cache[i].url, url) == 0) {
-            found = i; break;
+            found = i; continue;
         }
         if (s_cache[i].state == E_QUEUED || s_cache[i].state == E_FETCHING ||
             s_cache[i].state == E_DECODED) pending++;
@@ -470,6 +475,7 @@ static entry *touch(const char *url)
     if (found >= 0) {
         s_cache[found].used = ++s_tick;
         s_cache[found].seen_frame = s_frame;
+        if(s_cache[found].state==E_FAILED&&pending<QUEUE_MAX&&(int)((unsigned)(sceKernelGetProcessTimeWide()/1000ULL)-s_cache[found].retry_at)>=0){s_cache[found].state=E_QUEUED;s_cache[found].retry_at=(unsigned)(sceKernelGetProcessTimeWide()/1000ULL)+60000;}
         if (s_cache[found].state == E_READY) ready = &s_cache[found];
     } else if (pending < QUEUE_MAX) {  // bounded queue
         int slot = (empty >= 0) ? empty : lru;
@@ -479,7 +485,7 @@ static entry *touch(const char *url)
             free(e->rgba); e->rgba = NULL; e->rgba_n = 0;
             e->total_ms = 0;
             snprintf(e->url, sizeof(e->url), "%s", url);
-            e->state = E_QUEUED; e->used = ++s_tick;
+            e->state = E_QUEUED;e->retry_at=0; e->used = ++s_tick;
             e->seen_frame = s_frame;
         }
     }

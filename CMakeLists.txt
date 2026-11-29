@@ -92,6 +92,7 @@ target_include_directories(${PROJECT_NAME} PRIVATE
   src
   third_party
   third_party/mbedtls/include
+  ${VITASDK}/arm-vita-eabi/include/freetype2
   # vendored mlspp headers plus bytes/tls/hpke helpers
   third_party/mlspp/include
   third_party/mlspp/lib/bytes/include

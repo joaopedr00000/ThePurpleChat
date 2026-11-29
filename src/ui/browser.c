@@ -2224,12 +2224,15 @@ static void menu_do(int sel)
     s_menu = 0;
 }
 
+static int emoji_recent[12],emoji_recent_n;
+static int emoji_index(int index){if(index<emoji_recent_n)return emoji_recent[index];int k=index-emoji_recent_n;for(int i=0;i<K_EMOJI_N;i++){bool seen=false;for(int j=0;j<emoji_recent_n;j++)if(emoji_recent[j]==i)seen=true;if(!seen&&k--==0)return i;}return 0;}
+static void emoji_remember(int idx){int k=0;for(;k<emoji_recent_n;k++)if(emoji_recent[k]==idx)break;if(k==emoji_recent_n){if(emoji_recent_n<12)emoji_recent_n++;else k=11;}memmove(emoji_recent+1,emoji_recent,k*sizeof *emoji_recent);emoji_recent[0]=idx;}
 static void menu_react(int idx)
 {
     const channel *c = s_have_open?&s_open_ch:NULL;
     const char *e = NULL;
     if (s_menu == 2 && idx >= 0 && idx < 6)               e = k_react[idx];
-    else if (s_menu == 3 && idx >= 0 && idx < K_EMOJI_N)  e = k_emoji[idx];
+    else if(s_menu==3&&idx>=0&&idx<K_EMOJI_N){int i=emoji_index(idx);e=k_emoji[i];emoji_remember(i);}
     if(s_emoji_compose){s_menu=0;s_emoji_compose=false;if(e)compose_with(e);return;}
     if (c && s_act_msg[0] && e) {
         struct act *a = calloc(1, sizeof(*a)); if (a) {
@@ -4541,7 +4544,7 @@ static void draw_action_menu(void)
             if (ey + cell < iy || ey > iy + ih) continue;
             int ecx = ix + cc * cell;
             if (i == s_menu_sel) ui_rounded_rect(ecx, ey, cell, cell, 6, COL_SELECTED);
-            ui_draw_emoji(k_emoji[i], ecx + (cell - 40) / 2, ey + (cell - 40) / 2, 40);
+            ui_draw_emoji(k_emoji[emoji_index(i)], ecx + (cell - 40) / 2, ey + (cell - 40) / 2, 40);
         }
         vita2d_disable_clipping();
         if (maxscroll > 0)

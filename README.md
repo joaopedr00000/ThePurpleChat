@@ -20,9 +20,7 @@ presence, typing indicators, friends, profile popouts, mentions, invite joins,
 blocking, multiple accounts, and permission-gated channel visibility and
 moderation.
 
-Voice (sound) channels are still in progress and untested. The code is there but
-stays off behind `VOICE_JOIN_ENABLE`, since non-stage voice now needs Discord's
-DAVE end-to-end encryption, and none of it has been exercised on hardware yet.
+The maintainer has confirmed stable call audio on physical hardware. The current voice-enabled test build retains DAVE encryption, mute/deafen and separate notification sounds. The standard build still disables voice; the planned 1.1 public release has not been published. New UI, headset routing, video transport and audio recording require hardware retesting.
 
 ## Beta 14 changes
 - Original Phosphor SVGs (same icon library as Fluxer), rasterized via NanoSVG, licensed notices bundled. Replaces primary navigation/settings/header/composer glyph substitutes.
