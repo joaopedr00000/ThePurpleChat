@@ -14,7 +14,7 @@ static char s_reg_path[256], s_semi_path[256];
 static vita2d_font *s_base_reg, *s_base_semi;
 static vita2d_pvf  *s_pad_pvf;
 
-#define FONT_MAX_SLOTS 32
+#define FONT_MAX_SLOTS 40
 static struct { int size; bool bold; vita2d_font *f; } s_fslots[FONT_MAX_SLOTS];
 static int s_nfslots;
 

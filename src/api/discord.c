@@ -1010,6 +1010,8 @@ int discord_get_relationships(discord_relationship *out, int max,
                 json_t *u = json_object_get(r, "user");
                 if (!u) continue;
                 out[n].type = (int)json_integer_value(json_object_get(r, "type"));
+                if(out[n].type!=1&&out[n].type!=3&&out[n].type!=4)continue;
+                snprintf(out[n].username,sizeof out[n].username,"%s",json_string_value(json_object_get(u,"username"))?:"");
                 snprintf(out[n].id, sizeof(out[n].id), "%s",
                          json_string_value(json_object_get(u, "id")) ?: "");
                 snprintf(out[n].name, sizeof(out[n].name), "%s", author_display(u) ?: "?");

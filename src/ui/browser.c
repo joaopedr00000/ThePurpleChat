@@ -39,13 +39,13 @@ static long long now_ms(void)
 
 #define RAIL_W     64
 #define SIDE_X     RAIL_W
-#define SIDE_W_LARGE 264
+#define SIDE_W_LARGE 266
 #define SIDE_W_NORMAL 230
 #define SIDE_W     (g_settings.font_size == 2 ? SIDE_W_LARGE : SIDE_W_NORMAL)
-#define MEMBER_W   190
+#define MEMBER_W   192
 #define TOPBAR_H   52
 #define NAV_H      58
-#define HOME_QUICK_H 134
+#define HOME_QUICK_H 130
 #define LIST_TOP(home) (TOPBAR_H+8+((home)?HOME_QUICK_H:0))
 #define SETTINGS_NAV_W 260
 #define VOICE_BAR_H 52
@@ -387,19 +387,24 @@ static int      s_suser_hit_y0[MAX_SUSERS], s_suser_hit_y1[MAX_SUSERS];
 static char     s_jump_to[24];  // if set, next open_channel loads around this msg
 static char     s_pin_anchor[24];  // pin this msg near the top each frame (search jump)
 
-#define MAX_FRIENDS 128
+#define FRIEND_PAGE_MAX 512
+#define FRIEND_ROW_H 58
 static int       s_friends_btn[4];
 static bool      s_friends_open;
 static int       s_confirm_open;
 static char      s_confirm_msg[120], s_confirm_fid[24], s_confirm_yes[24];
 static int       s_confirm_yes_r[4], s_confirm_no_r[4];
-static discord_relationship s_friends[MAX_FRIENDS];
+static discord_relationship s_friends[FRIEND_PAGE_MAX];
 static int       s_friends_n;
 static volatile bool s_friends_loading;
 static int       s_friends_scroll, s_friends_max;
-static int       s_friends_hit_y0[MAX_FRIENDS], s_friends_hit_y1[MAX_FRIENDS];
-static int       s_fbtn_a[MAX_FRIENDS][4], s_fbtn_b[MAX_FRIENDS][4];
-static int       s_friends_add_btn[4];
+static int       s_friends_hit_y0[FRIEND_PAGE_MAX], s_friends_hit_y1[FRIEND_PAGE_MAX];
+static int       s_fbtn_a[FRIEND_PAGE_MAX][4], s_fbtn_b[FRIEND_PAGE_MAX][4];
+static int s_friend_edit,s_friend_tab,s_friend_result,s_friend_result_ready;
+static char s_friend_query[128],s_friend_add_name[80];
+static int s_friend_hit_x0[FRIEND_PAGE_MAX],s_friend_hit_x1[FRIEND_PAGE_MAX];
+static bool istrstr(const char *hay,const char *needle);
+static void friend_act(int kind,const char *id,const char *username);
 
 #define MAX_THR 20
 static bool     s_thr_open;
@@ -427,7 +432,7 @@ static int   s_sel_count;
 // must match the row heights drawn in draw_sidebar
 static int sidebar_rowh(int r, bool home)
 {
-    return s_rows[r].is_cat ? 36 : (home ? 62 : 50);
+    return s_rows[r].is_cat ? 34 : (home ? 60 : 48);
 }
 static int sidebar_row_y(int upto, bool home)
 {
@@ -838,6 +843,7 @@ void browser_init(const char *token, const char *cacert_path)
     s_have_open=false;s_open_gid[0]=0;s_discover_open=false;
     snprintf(s_token,sizeof s_token,"%s",token);snprintf(s_cacert,sizeof s_cacert,"%s",cacert_path);store_unlock();
     s_compose_active=false;s_compose_reply[0]=0;
+    s_friend_edit=0;s_friends_open=false;s_friend_query[0]=s_friend_add_name[0]=0;
     s_restored = false;  // re-run the last-view restore for this login
 }
 
@@ -892,6 +898,18 @@ void browser_ime_pump(void)
     if(__atomic_exchange_n(&s_send_done,0,__ATOMIC_ACQ_REL)){
         int rc=__atomic_load_n(&s_send_result,__ATOMIC_RELAXED);
         if(rc<200||rc>=300)set_toast(TR("Message not sent. Check connection and retry.","Mensagem não enviada. Verifique a conexão."));
+    }
+    if(s_friend_edit){
+        int rc=inlinekbd_pump();
+        if(rc){
+            int mode=s_friend_edit;s_friend_edit=0;
+            if(rc==1){
+                const char *v=inlinekbd_text();
+                if(mode==1){snprintf(s_friend_query,sizeof s_friend_query,"%s",v);s_friends_scroll=0;}
+                else{snprintf(s_friend_add_name,sizeof s_friend_add_name,"%s",v);__atomic_store_n(&s_friend_result_ready,0,__ATOMIC_RELEASE);}
+            }
+        }
+        return;
     }
     if(!s_compose_active){
         if(inlinekbd_active())inlinekbd_pump(); // drain orphaned keyboard state
@@ -1183,7 +1201,7 @@ bool browser_wants_redraw(void)
 {
     char incoming[24];if(voice_incoming(incoming))return true;
     if(__atomic_load_n(&s_send_done,__ATOMIC_ACQUIRE))return true;
-    if(s_discover_open||s_settings_open||s_compose_active||voice_active()||voice_mic_test_active()||s_call_panel)return true;
+    if(s_friends_open||s_discover_open||s_settings_open||s_compose_active||voice_active()||voice_mic_test_active()||s_call_panel)return true;
     store_lock();bool loading=store_msg_loading();store_unlock();if(loading)return true;
     if (s_menu)           return true;
     if (s_toast[0] && now_ms() < s_toast_until) return true;
@@ -1660,9 +1678,9 @@ static int friend_group(int type) { return type == 3 ? 0 : type == 1 ? 1 : 2; }
 static int friends_worker(SceSize sz, void *p)
 {
     (void)sz; (void)p;
-    static discord_relationship tmp[MAX_FRIENDS];
-    int n = discord_get_relationships(tmp, MAX_FRIENDS, s_token, s_cacert);
-    if (n < 0) n = 0;
+    static discord_relationship tmp[FRIEND_PAGE_MAX];
+    int n = discord_get_relationships(tmp, FRIEND_PAGE_MAX, s_token, s_cacert);
+    if(n<0){__atomic_store_n(&s_friends_loading,false,__ATOMIC_RELEASE);return sceKernelExitDeleteThread(0);}
     // sort: group (incoming/friends/outgoing), then online-first, then name
     store_lock();
     for (int i = 1; i < n; i++) {
@@ -1677,17 +1695,19 @@ static int friends_worker(SceSize sz, void *p)
         }
         tmp[j + 1] = key;
     }
+    memcpy(s_friends,tmp,n*sizeof *tmp);s_friends_n=n;
     store_unlock();
-    for (int i = 0; i < n; i++) s_friends[i] = tmp[i];
-    s_friends_n = n;
-    s_friends_loading = false;
+    __atomic_store_n(&s_friends_loading,false,__ATOMIC_RELEASE);
     return sceKernelExitDeleteThread(0);
 }
 static void open_friends(void)
 {
-    s_friends_open = true; s_friends_n = 0; s_friends_loading = true; s_friends_scroll = 0;
+    s_friends_open=true;s_friend_tab=0;s_friend_query[0]=0;s_friends_scroll=0;
+    if(__atomic_load_n(&s_friends_loading,__ATOMIC_ACQUIRE))return;
+    s_friends_n=0;__atomic_store_n(&s_friend_result_ready,0,__ATOMIC_RELEASE);__atomic_store_n(&s_friends_loading,true,__ATOMIC_RELEASE);
     SceUID th = sceKernelCreateThread("cl_friends", friends_worker, 0x40, 0x40000, 0, SCE_KERNEL_CPU_MASK_USER_1, NULL);
-    if (th >= 0) sceKernelStartThread(th, 0, NULL); else s_friends_loading = false;
+    if(th>=0&&sceKernelStartThread(th,0,NULL)>=0)return;
+    if(th>=0)sceKernelDeleteThread(th);__atomic_store_n(&s_friends_loading,false,__ATOMIC_RELEASE);
 }
 // friend-request actions run off-thread, then refetch the list
 struct friend_act { int kind; char id[24]; char username[80]; };  // 0 accept 1 remove 2 add
@@ -1700,11 +1720,12 @@ static int friend_act_worker(SceSize sz, void *p)
     else if (a->kind == 1) code = discord_friend_remove(a->id, s_token, s_cacert);
     else if (a->kind == 2) code = discord_friend_add(a->username, s_token, s_cacert);
     console_dbgf("[ui] friend act %d -> %d", a->kind, code);
+    if(a->kind==2){__atomic_store_n(&s_friend_result,code,__ATOMIC_RELAXED);__atomic_store_n(&s_friend_result_ready,1,__ATOMIC_RELEASE);}
     free(a);
-    // refresh the list
-    static discord_relationship tmp[MAX_FRIENDS];
-    int n = discord_get_relationships(tmp, MAX_FRIENDS, s_token, s_cacert);
-    if (n < 0) n = 0;
+    // refresh the list; keep last known rows if the refresh fails
+    static discord_relationship tmp[FRIEND_PAGE_MAX];
+    int n = discord_get_relationships(tmp, FRIEND_PAGE_MAX, s_token, s_cacert);
+    if(n<0){__atomic_store_n(&s_friends_loading,false,__ATOMIC_RELEASE);return sceKernelExitDeleteThread(0);}
     store_lock();
     for (int i = 1; i < n; i++) {
         discord_relationship key = tmp[i];
@@ -1718,28 +1739,37 @@ static int friend_act_worker(SceSize sz, void *p)
         }
         tmp[j + 1] = key;
     }
+    memcpy(s_friends,tmp,n*sizeof *tmp);s_friends_n=n;
     store_unlock();
-    for (int i = 0; i < n; i++) s_friends[i] = tmp[i];
-    s_friends_n = n;
-    s_friends_loading = false;
+    __atomic_store_n(&s_friends_loading,false,__ATOMIC_RELEASE);
     return sceKernelExitDeleteThread(0);
 }
 static void friend_act(int kind, const char *id, const char *username)
 {
+    if(__atomic_load_n(&s_friends_loading,__ATOMIC_ACQUIRE))return;
     struct friend_act *a = calloc(1, sizeof(*a));
     if (!a) return;
     a->kind = kind;
     if (id) snprintf(a->id, sizeof(a->id), "%s", id);
     if (username) snprintf(a->username, sizeof(a->username), "%s", username);
-    s_friends_loading = true;
+    __atomic_store_n(&s_friends_loading,true,__ATOMIC_RELEASE);
     SceUID th = sceKernelCreateThread("cl_friendact", friend_act_worker, 0x40, 0x40000, 0, SCE_KERNEL_CPU_MASK_USER_1, NULL);
-    if (th >= 0) sceKernelStartThread(th, sizeof(a), &a); else { free(a); s_friends_loading = false; }
+    if(th>=0&&sceKernelStartThread(th,sizeof a,&a)>=0)return;
+    if(th>=0)sceKernelDeleteThread(th);free(a);__atomic_store_n(&s_friends_loading,false,__ATOMIC_RELEASE);
 }
-static void add_friend_prompt(void)
-{
-    char uname[80];
-    if (!ime_get_text(TR("Add friend by username","Adicionar amigo pelo usuário"), "", uname, sizeof(uname)) || !uname[0]) return;
-    friend_act(2, NULL, uname);
+static void friend_edit(int mode){
+    if(inlinekbd_active())return;
+    if(inlinekbd_open_login(mode==1?s_friend_query:s_friend_add_name,false,mode==1?100:72))s_friend_edit=mode;
+    else set_toast(TR("Keyboard unavailable","Teclado indisponível"));
+}
+static void add_friend_prompt(void){s_friend_tab=1;__atomic_store_n(&s_friend_result_ready,0,__ATOMIC_RELEASE);}
+static void friend_submit(void){
+    if(__atomic_load_n(&s_friends_loading,__ATOMIC_ACQUIRE))return;
+    char *u=s_friend_add_name;
+    while(*u==' '||*u=='@')u++;
+    if(!*u)return;
+    __atomic_store_n(&s_friend_result_ready,0,__ATOMIC_RELEASE);
+    friend_act(2,NULL,u);
 }
 // ask before removing a friend / cancelling / ignoring a request
 static void confirm_friend_remove(int idx)
@@ -2126,9 +2156,19 @@ void browser_input(unsigned pressed, unsigned held, int ly)
         if(pressed&SCE_CTRL_CROSS){if(s_settings_page==5&&s_set_app_r[8][2])browser_touch(s_set_app_r[8][0]+8,s_set_app_r[8][1]+8,0,true);else for(int i=0;i<SET_NAPP;i++)if(s_set_app_r[i][2]){browser_touch(s_set_app_r[i][0]+8,s_set_app_r[i][1]+8,0,true);break;}}
         return;
     }
-    if(s_lightbox_open||s_prof_open||s_settings_open||s_friends_open){
-        if(pressed&SCE_CTRL_CIRCLE){s_lightbox_open=false;s_prof_open=false;s_settings_open=false;s_friends_open=false;}
-        if(s_friends_open){if(pressed&SCE_CTRL_UP)s_friends_scroll-=42;if(pressed&SCE_CTRL_DOWN)s_friends_scroll+=42;if(s_friends_scroll<0)s_friends_scroll=0;if(s_friends_scroll>s_friends_max)s_friends_scroll=s_friends_max;}
+    if(s_friends_open){
+        if(s_confirm_open){if(pressed&SCE_CTRL_CIRCLE)s_confirm_open=0;return;}
+        if(pressed&SCE_CTRL_CIRCLE){if(s_friend_tab)s_friend_tab=0;else s_friends_open=false;}
+        else if(pressed&SCE_CTRL_TRIANGLE){s_friend_tab=!s_friend_tab;__atomic_store_n(&s_friend_result_ready,0,__ATOMIC_RELEASE);}
+        else if(pressed&SCE_CTRL_SQUARE)friend_edit(s_friend_tab?2:1);
+        else if((pressed&SCE_CTRL_CROSS)&&s_friend_tab)friend_submit();
+        if(pressed&SCE_CTRL_UP)s_friends_scroll-=FRIEND_ROW_H;
+        if(pressed&SCE_CTRL_DOWN)s_friends_scroll+=FRIEND_ROW_H;
+        if(s_friends_scroll<0)s_friends_scroll=0;if(s_friends_scroll>s_friends_max)s_friends_scroll=s_friends_max;
+        return;
+    }
+    if(s_lightbox_open||s_prof_open||s_settings_open){
+        if(pressed&SCE_CTRL_CIRCLE){s_lightbox_open=false;s_prof_open=false;s_settings_open=false;}
         return;
     }
     // action menu captures input while open
@@ -2320,35 +2360,35 @@ void browser_touch(int x, int y, int dy, bool tap)
         return;
     }
 
-    // Friends modal: action buttons, then row tap -> DM/profile; drag scrolls.
-    if (s_friends_open) {
-        if (tap) {
-            #define IN_R4(r) ((r)[2] && x>=(r)[0] && x<(r)[0]+(r)[2] && y>=(r)[1] && y<(r)[1]+(r)[3])
-            if (IN_R4(s_friends_add_btn)) { add_friend_prompt(); return; }
-            for (int i = 0; i < s_friends_n; i++) {
-                if (IN_R4(s_fbtn_a[i])) {
-                    if (s_friends[i].type == 3) { friend_act(0, s_friends[i].id, NULL); return; }  // accept: no confirm
-                    confirm_friend_remove(i);  // remove friend / cancel request -> confirm
-                    return;
-                }
-                if (IN_R4(s_fbtn_b[i])) {  // deny (incoming) -> confirm
-                    confirm_friend_remove(i);
+    // Full-screen friends page: fixed header, two-column scrollable list.
+    if(s_friends_open){
+        if(tap){
+            if(y<54&&x>=898){s_friends_open=false;return;}
+            if(y<54&&x>=684){s_friend_tab=!s_friend_tab;__atomic_store_n(&s_friend_result_ready,0,__ATOMIC_RELEASE);return;}
+            if(s_friend_tab){
+                if(y>=168&&y<224&&x>=56&&x<904)friend_edit(2);
+                else if(y>=246&&y<302&&x>=56&&x<904)friend_submit();
+                return;
+            }
+            if(y>=58&&y<108){
+                if(x>=820){s_friend_query[0]=0;s_friends_scroll=0;}
+                else friend_edit(1);
+                return;
+            }
+            if(y<116||y>=506||__atomic_load_n(&s_friends_loading,__ATOMIC_ACQUIRE))return;
+            #define FRIEND_HIT(r) ((r)[2]&&x>=(r)[0]&&x<(r)[0]+(r)[2]&&y>=(r)[1]&&y<(r)[1]+(r)[3])
+            for(int i=0;i<s_friends_n;i++){
+                if(FRIEND_HIT(s_fbtn_a[i])){if(s_friends[i].type==3)friend_act(0,s_friends[i].id,NULL);else confirm_friend_remove(i);return;}
+                if(FRIEND_HIT(s_fbtn_b[i])){confirm_friend_remove(i);return;}
+                if(x>=s_friend_hit_x0[i]&&x<s_friend_hit_x1[i]&&y>=s_friends_hit_y0[i]&&y<s_friends_hit_y1[i]){
+                    if(s_friends[i].type==1)open_friend(&s_friends[i]);
+                    else{s_friends_open=false;open_profile(s_friends[i].id,s_friends[i].name,s_friends[i].avatar);}
                     return;
                 }
             }
-            #undef IN_R4
-            for (int i = 0; i < s_friends_n; i++)
-                if (y >= s_friends_hit_y0[i] && y < s_friends_hit_y1[i]) {
-                    if (s_friends[i].type == 1) open_friend(&s_friends[i]);
-                    else { s_friends_open = false;
-                           open_profile(s_friends[i].id, s_friends[i].name, s_friends[i].avatar); }
-                    return;
-                }
-            s_friends_open = false;
-        } else {
-            s_friends_scroll -= dy;
-            if (s_friends_scroll > s_friends_max) s_friends_scroll = s_friends_max;
-            if (s_friends_scroll < 0) s_friends_scroll = 0;
+            #undef FRIEND_HIT
+        }else if(!s_friend_tab){
+            s_friends_scroll-=dy;if(s_friends_scroll<0)s_friends_scroll=0;if(s_friends_scroll>s_friends_max)s_friends_scroll=s_friends_max;
         }
         return;
     }
@@ -2957,10 +2997,10 @@ static void draw_sidebar(guild *g, bool home)
                     snprintf(durl, sizeof(durl),
                              "https://cdn.discordapp.com/avatars/%s/%s.png?size=64",
                              row->ch->recipient_id, row->ch->avatar);
-                draw_avatar(SIDE_X + 29, y + rowh / 2, 20, durl, row->ch->name, COL_BLURPLE);
+                draw_avatar(SIDE_X + 30, y + rowh / 2, 20, durl, row->ch->name, COL_BLURPLE);
                 if (sel) ui_rounded_rect(SIDE_X + 2, y + 7, 3, rowh - 14, 1, COL_BLURPLE);
-                if (unread) ui_text_bold_clip(SIDE_X + 57, text_y, FS_CHANNEL, col, row->ch->name, SIDE_W - 88);
-                else        ui_text_clip(SIDE_X + 57, text_y, FS_CHANNEL, col, row->ch->name, SIDE_W - 88);
+                if (unread) ui_text_bold_clip(SIDE_X + 59, text_y, FS_CHANNEL, col, row->ch->name, SIDE_W - 88);
+                else        ui_text_clip(SIDE_X + 59, text_y, FS_CHANNEL, col, row->ch->name, SIDE_W - 88);
             } else if (ch_is_thread(row->ch->type)) {
                 // Thread: indented under its parent with a branch connector.
                 int tx = SIDE_X + 34;
@@ -3031,9 +3071,9 @@ static void draw_sidebar(guild *g, bool home)
         const char *lab[]={TR("Friends","Amigos"),TR("Personal notes","Notas pessoais"),TR("Discover","Descubra")};
         for(int i=0;i<3;i++){
             int yy=TOPBAR_H+3+i*38;
-            ui_rounded_rect(SIDE_X+8,yy,SIDE_W-16,35,8,COL_ELEVATED);
-            pi_draw(i==0?PI_USERS:i==1?PI_NOTEPAD:PI_COMPASS,SIDE_X+28,yy+17,26,COL_TEXT_MUTED);
-            ui_text_clip(SIDE_X+50,yy+7,FS_SMALL,COL_TEXT_BRIGHT,lab[i],SIDE_W-60);
+            ui_rounded_rect(SIDE_X+8,yy,SIDE_W-16,35,7,COL_ELEVATED);
+            pi_draw(i==0?PI_USERS:i==1?PI_NOTEPAD:PI_COMPASS,SIDE_X+25,yy+17,26,COL_TEXT_MUTED);
+            ui_text_clip(SIDE_X+46,yy+7,FS_SMALL,COL_TEXT_BRIGHT,lab[i],SIDE_W-52);
         }
         ui_text_bold_clip(SIDE_X+10,top-21,FS_TINY,COL_TEXT_MUTED,TR("DIRECT MESSAGES","MENSAGENS DIRETAS"),SIDE_W-20);
     }
@@ -3648,7 +3688,7 @@ static void date_label(const char *ts, char *out, size_t n)
 }
 
 #define DIVIDER_H 32
-#define UNREAD_H  24
+#define UNREAD_H  26
 
 // A date separator: a hairline across the pane broken by the centered label.
 static void draw_date_divider(int x, int y, int w, const char *label)
@@ -3946,8 +3986,8 @@ static void draw_messages(void)
     int pane_h = pane_bot - pane_top;
     // Density: compact hides the avatar (author drawn inline) and tightens spacing.
     int compact = (g_settings.density == 1);
-    int line_h  = FS_BODY + (compact ? 2 : 5); // no overlapping lines at larger font sizes
-    int hdr_h   = FS_CHANNEL + (compact ? 3 : 6);
+    int line_h  = FS_BODY+(compact?3:6);   // message body line spacing
+    int hdr_h   = FS_CHANNEL+(compact?3:6);   // author line -> first content line
     int blk_pad = compact ? 3  : 8;    // trailing pad under a header block
     int grp_pad = compact ? 2  : 4;    // trailing pad under a grouped message
     int txt_x = g_msg_x + (compact ? 16 : 64);  // text column (after avatar)
@@ -4010,7 +4050,7 @@ static void draw_messages(void)
             if (msgs[i].has_poll) imgh += poll_height(&msgs[i], tw) + 8;
             if (msgs[i].reaction_count)
                 imgh += draw_reactions(0, 0, &msgs[i], tw, false) + 8;
-            if (sys) s_bh[i] = FS_SMALL + (compact ? 6 : 12);
+            if (sys) s_bh[i] = FS_SMALL+(compact?6:12);
             else if (grp) s_bh[i] = wrap + imgh + grp_pad;
             else s_bh[i] = (msgs[i].is_reply ? 26 : 0) + hdr_h + wrap + imgh + blk_pad;
             if (s_div[i]) s_bh[i] += DIVIDER_H;
@@ -4660,7 +4700,7 @@ static void draw_settings(void)
         ui_text_clip(cx,438,FS_SMALL,COL_TEXT_MUTED,voice_active()?voice_status():TR("No active call","Nenhuma chamada ativa"),cw);
         return;
     }
-    if(s_settings_page==7){ui_text_wrapped(cx,y,FS_BODY,COL_TEXT,TR("Sign out of the current account?","Sair da conta atual?"),cw,24);y+=66;s_set_lo_y=y;ui_rounded_rect(cx,y,cw,SET_BTN_H,8,COL_RED);ui_text_bold(cx+14,y+8,FS_BODY,COL_WHITE,TR("Log Out","Sair da conta"));return;}
+    if(s_settings_page==7){ui_text_wrapped(cx,y,FS_BODY,COL_TEXT,TR("Sign out of the current account?","Sair da conta atual?"),cw,24);y+=66;s_set_lo_y=y;ui_rounded_rect(cx,y,cw,SET_BTN_H,8,COL_RED);ui_text_bold_clip(cx+14,y+5,FS_BODY,COL_WHITE,TR("Log Out","Sair da conta"),cw-28);return;}
     const char *names[]={TR("Theme","Tema"),TR("Accent","Cor de destaque"),TR("UI scale","Escala da interface"),TR("Density","Densidade"),TR("Clock","Relógio"),TR("Open To","Abrir em"),TR("Low Battery","Economia de bateria"),TR("Language","Idioma"),TR("Mute message sounds","Silenciar sons de mensagens")};
     const char *fs[]={TR("Small","Pequena"),TR("Medium","Média"),TR("Large","Grande")};
     const char *val[]={g_settings.theme?TR("Light","Claro"):TR("Dark","Escuro"),"",fs[g_settings.font_size%3],g_settings.density?TR("Compact","Compacto"):TR("Cozy","Confortável"),g_settings.clock_24h?TR("24-hour","24 horas"):TR("12-hour","12 horas"),g_settings.open_last?TR("Last channel","Último canal"):TR("Home","Início"),g_settings.low_battery?TR("On","Sim"):TR("Off","Não"),g_settings.language?"English":"Português (BR)",g_settings.mute_message_sounds?TR("On","Sim"):TR("Off","Não")};
@@ -5036,69 +5076,77 @@ static const char *status_label(int st)
 // outgoing show Cancel, friends show Remove and open the DM/profile on a row tap.
 static void draw_friends(void)
 {
-    if (!s_friends_open) return;
-    ui_rect(0, 0, SCREEN_W, SCREEN_H, RGBA8(0, 0, 0, 0xB0));
-    int cw = 480, ch = 452, cx = (SCREEN_W - cw) / 2, cy = (SCREEN_H - ch) / 2;
-    ui_rounded_rect(cx, cy, cw, ch, 12, COL_SIDEBAR);
-
-    const int vis_top = cy + 44, vis_bot = cy + ch - 8;
-    int y = cy + 50 - s_friends_scroll;
-    if (s_friends_loading && s_friends_n == 0) {
-        ui_text(cx + 16, cy + 50, FS_SMALL, COL_TEXT_MUTED, TR("Loading friends...","Carregando amigos..."));
-    } else if (s_friends_n == 0) {
-        ui_text(cx + 16, cy + 50, FS_SMALL, COL_TEXT_MUTED, TR("No friends yet. Tap + Add to send a request.","Sem amigos. Toque em + para adicionar."));
-    } else {
-        for (int i = 0; i < s_friends_n; i++) {
-            int vis = (y + 40 > vis_top && y < vis_bot);
-            s_friends_hit_y0[i] = vis ? y : -9999;
-            s_friends_hit_y1[i] = vis ? y + 40 : -9999;
-            s_fbtn_a[i][2] = s_fbtn_b[i][2] = 0;  // reset hit rects each frame
-            if (vis) {
-                int st = store_member_status(s_friends[i].id);
-                char url[256] = "";
-                if (s_friends[i].avatar[0] && s_friends[i].id[0])
-                    snprintf(url, sizeof(url),
-                        "https://cdn.discordapp.com/avatars/%s/%s.png?size=64",
-                        s_friends[i].id, s_friends[i].avatar);
-                draw_avatar(cx + 30, y + 17, 14, url, s_friends[i].name, COL_BLURPLE);
-                draw_status_dot(cx + 30 + 10, y + 17 + 10, st, COL_SIDEBAR);
-                ui_text_bold(cx + 54, y + 6, FS_SMALL, COL_TEXT_BRIGHT, s_friends[i].name);
-                const char *sub = s_friends[i].type == 3 ? TR("Incoming friend request","Pedido de amizade recebido")
-                                : s_friends[i].type == 4 ? TR("Outgoing friend request","Pedido de amizade enviado")
-                                : status_label(st);
-                ui_text(cx + 54, y + 23, FS_TINY, COL_TEXT_MUTED, sub);
-                // Action buttons on the right.
-                int bx = cx + cw - 42, by = y + 8, bs = 26;
-                if (s_friends[i].type == 3) {  // accept + deny
-                    ui_rounded_rect(bx, by, bs, bs, 6, COL_GREEN);
-                    ui_text_bold(bx + 7, by + 5, FS_SMALL, COL_WHITE, "\xE2\x9C\x93");  // check
-                    s_fbtn_a[i][0]=bx; s_fbtn_a[i][1]=by; s_fbtn_a[i][2]=bs; s_fbtn_a[i][3]=bs;
-                    int dx = bx - bs - 8;
-                    ui_rounded_rect(dx, by, bs, bs, 6, COL_ELEVATED);
-                    ui_text_bold(dx + 8, by + 4, FS_SMALL, COL_TEXT_BRIGHT, "\xC3\x97");  // x
-                    s_fbtn_b[i][0]=dx; s_fbtn_b[i][1]=by; s_fbtn_b[i][2]=bs; s_fbtn_b[i][3]=bs;
-                } else {  // remove / cancel
-                    ui_rounded_rect(bx, by, bs, bs, 6, COL_ELEVATED);
-                    ui_text_bold(bx + 8, by + 4, FS_SMALL, COL_TEXT_BRIGHT, "\xC3\x97");
-                    s_fbtn_a[i][0]=bx; s_fbtn_a[i][1]=by; s_fbtn_a[i][2]=bs; s_fbtn_a[i][3]=bs;
-                }
-            }
-            y += 42;
+    if(!s_friends_open)return;
+    ui_rect(0,0,SCREEN_W,SCREEN_H,COL_CHAT);
+    ui_rect(0,0,SCREEN_W,54,COL_TOPBAR);
+    char hdr[80];int count=__atomic_load_n(&s_friends_loading,__ATOMIC_ACQUIRE)?0:s_friends_n;snprintf(hdr,sizeof hdr,TR("Friends - %d","Amigos - %d"),count);
+    ui_text_bold(24,13,FS_TITLE,COL_TEXT_BRIGHT,s_friend_tab?TR("Add friend","Adicionar amigo"):hdr);
+    ui_rounded_rect(684,7,206,40,9,s_friend_tab?COL_ELEVATED:COL_GREEN);
+    pi_draw(s_friend_tab?PI_CARET_LEFT:PI_PLUS,704,27,25,COL_WHITE);
+    ui_text_clip(726,15,FS_SMALL,COL_WHITE,s_friend_tab?TR("Friends","Meus amigos"):TR("Add friend","Adicionar amigo"),157);
+    pi_draw(PI_X,930,27,28,COL_TEXT_BRIGHT);
+    if(s_friend_tab){
+        ui_text_bold(56,82,FS_HEADER,COL_TEXT_BRIGHT,TR("Find a friend by username","Encontre um amigo pelo nome de usuário"));
+        ui_text_wrapped(56,122,FS_SMALL,COL_TEXT_MUTED,TR("Use the exact Discord username, not the display name.","Use o @username exato do Discord, não o nome de exibição."),848,FS_SMALL+5);
+        ui_rounded_rect(56,168,848,56,10,COL_ELEVATED);
+        pi_draw(PI_MAGNIFYING_GLASS,82,196,27,COL_TEXT_MUTED);
+        ui_text_clip(110,183,FS_BODY,COL_TEXT_BRIGHT,s_friend_add_name[0]?s_friend_add_name:TR("Enter username","Pesquisar @username"),772);
+        int loading=__atomic_load_n(&s_friends_loading,__ATOMIC_ACQUIRE);
+        ui_rounded_rect(56,246,848,56,10,loading?COL_ELEVATED:COL_BLURPLE);
+        ui_text_bold(78,261,FS_BODY,COL_WHITE,loading?TR("Please wait...","Aguarde..."):TR("Send friend request","Enviar pedido de amizade"));
+        if(__atomic_load_n(&s_friend_result_ready,__ATOMIC_ACQUIRE)){
+            int code=__atomic_load_n(&s_friend_result,__ATOMIC_RELAXED);
+            if(code>=200&&code<300)ui_text(56,326,FS_BODY,COL_GREEN,TR("Friend request sent!","Pedido de amizade enviado!"));
+            else{char err[160];snprintf(err,sizeof err,TR("Request failed (HTTP %d). Check the exact username.","Pedido não enviado (HTTP %d). Confira o @username."),code);ui_text_wrapped(56,326,FS_SMALL,COL_RED,err,848,FS_SMALL+5);}
+        }
+        ui_text_clip(56,505,FS_SMALL,COL_TEXT_MUTED,TR("Square: type   X: send   Circle: back","Quadrado: digitar   X: enviar   Círculo: voltar"),848);
+        return;
+    }
+    const int top=116,bot=506,w=452;
+    int loading=__atomic_load_n(&s_friends_loading,__ATOMIC_ACQUIRE);
+    for(int i=0;i<FRIEND_PAGE_MAX;i++){s_friends_hit_y0[i]=s_friends_hit_y1[i]=-9999;s_fbtn_a[i][2]=s_fbtn_b[i][2]=0;}
+    int matched=0;
+    // Do not consume the array while a REST worker can replace it.
+    if(!loading){
+        const char *q=s_friend_query[0]=='@'?s_friend_query+1:s_friend_query;
+        for(int i=0;i<s_friends_n;i++)if(!*q||istrstr(s_friends[i].name,q)||istrstr(s_friends[i].username,q))matched++;
+        s_friends_max=(((matched+1)/2)-(bot-top)/FRIEND_ROW_H)*FRIEND_ROW_H;if(s_friends_max<0)s_friends_max=0;
+        if(s_friends_scroll>s_friends_max)s_friends_scroll=s_friends_max;
+        int n=0,scroll=(s_friends_scroll/FRIEND_ROW_H)*FRIEND_ROW_H;
+        for(int i=0;i<s_friends_n;i++){
+            discord_relationship *f=&s_friends[i];
+            if(*q&&!istrstr(f->name,q)&&!istrstr(f->username,q))continue;
+            int x=20+(n%2)*468,y=top+(n/2)*FRIEND_ROW_H-scroll;n++;
+            // Only complete rows accept taps or draw, avoiding header/footer overlap.
+            if(y<top||y+FRIEND_ROW_H>bot)continue;
+            ui_rounded_rect(x,y,w,FRIEND_ROW_H-5,9,COL_ELEVATED);
+            char url[256]="";
+            if(f->avatar[0])snprintf(url,sizeof url,"https://cdn.discordapp.com/avatars/%s/%s.png?size=64",f->id,f->avatar);
+            store_lock();int st=store_member_status(f->id);store_unlock();
+            draw_avatar(x+30,y+26,20,url,f->name,COL_BLURPLE);
+            draw_status_dot(x+44,y+41,st,COL_ELEVATED);
+            int reserve=f->type==3?100:56;
+            ui_text_bold_clip(x+58,y+3,FS_SMALL,COL_TEXT_BRIGHT,f->name,w-58-reserve-10);
+            const char *status=f->type==3?TR("Incoming request","Pedido recebido"):f->type==4?TR("Request sent","Pedido enviado"):status_label(st);
+            char sub[180];if(f->username[0])snprintf(sub,sizeof sub,"@%s  ·  %s",f->username,status);else snprintf(sub,sizeof sub,"%s",status);
+            ui_text_clip(x+58,y+27,FS_TINY,COL_TEXT_MUTED,sub,w-58-reserve-10);
+            int bx=x+w-46,by=y+8,bs=36;
+            ui_rounded_rect(bx,by,bs,bs,8,f->type==3?COL_GREEN:COL_CHAT);
+            if(f->type==3)ui_text_bold(bx+8,by+6,FS_SMALL,COL_WHITE,"\xE2\x9C\x93");
+            else pi_draw(PI_X,bx+18,by+18,23,COL_TEXT_MUTED);
+            s_fbtn_a[i][0]=bx;s_fbtn_a[i][1]=by;s_fbtn_a[i][2]=bs;s_fbtn_a[i][3]=bs;
+            if(f->type==3){int dx=bx-44;ui_rounded_rect(dx,by,bs,bs,8,COL_CHAT);pi_draw(PI_X,dx+18,by+18,23,COL_TEXT_MUTED);s_fbtn_b[i][0]=dx;s_fbtn_b[i][1]=by;s_fbtn_b[i][2]=bs;s_fbtn_b[i][3]=bs;}
+            s_friend_hit_x0[i]=x;s_friend_hit_x1[i]=x+w;s_friends_hit_y0[i]=y;s_friends_hit_y1[i]=y+FRIEND_ROW_H-5;
         }
     }
-    int total = (y + s_friends_scroll) - (cy + 50);
-    s_friends_max = total - (vis_bot - (cy + 50));
-    if (s_friends_max < 0) s_friends_max = 0;
-
-    // Header (drawn last to mask scrolled rows).
-    ui_rect(cx, cy, cw, 40, COL_TOPBAR);
-    char hdr[40]; snprintf(hdr, sizeof(hdr), TR("Friends \xE2\x80\x94 %d","Amigos - %d"), s_friends_n);
-    ui_text_bold(cx + 16, cy + 12, FS_BODY, COL_TEXT_BRIGHT, hdr);
-    int abw = 60, abx = cx + cw - abw - 84, aby = cy + 9;
-    ui_rounded_rect(abx, aby, abw, 22, 6, COL_GREEN);
-    ui_text_bold(abx + 9, aby + 4, FS_TINY, COL_WHITE, TR("+ Add","+ Adicionar"));
-    s_friends_add_btn[0]=abx; s_friends_add_btn[1]=aby; s_friends_add_btn[2]=abw; s_friends_add_btn[3]=22;
-    ui_text(cx + cw - 74, cy + 14, FS_TINY, COL_TEXT_MUTED, TR("tap to close","Fechar"));
+    if(loading)ui_text(24,136,FS_BODY,COL_TEXT_MUTED,TR("Loading friends...","Carregando amigos..."));
+    else if(!matched)ui_text(24,136,FS_BODY,COL_TEXT_MUTED,TR("No matching friends.","Nenhum amigo encontrado."));
+    ui_rounded_rect(20,58,920,50,9,COL_ELEVATED);
+    pi_draw(PI_MAGNIFYING_GLASS,44,83,27,COL_TEXT_MUTED);
+    ui_text_clip(68,69,FS_BODY,COL_TEXT_BRIGHT,s_friend_query[0]?s_friend_query:TR("Search friends by name or username","Buscar amigos por nome ou @username"),735);
+    pi_draw(PI_X,912,83,24,COL_TEXT_MUTED);
+    ui_rect(0,506,SCREEN_W,38,COL_TOPBAR);
+    ui_text_clip(24,514,FS_TINY,COL_TEXT_MUTED,TR("Square: search   Triangle: add   Circle: close","Quadrado: buscar   Triângulo: adicionar   Círculo: fechar"),912);
 }
 
 // Transient toast centered near the bottom of the message pane.
@@ -5433,6 +5481,11 @@ void browser_draw(void)
     imagecache_frame_begin();  // reset the "a GIF drew this frame" dirty signal
     ui_prime_glyphs();  // one-time; inside the draw frame (safe on Vita3K)
     icon_gc();  // free shaped-icon textures retired a couple frames ago
+    if(s_friends_open){
+        draw_friends();draw_confirm();draw_toast();
+        if(s_friend_edit)inlinekbd_draw(s_friend_edit==1?TR("Search friends","Buscar amigos"):TR("Discord username","Nome de usuário do Discord"));
+        return;
+    }
     g_msg_x = SIDE_X + (s_channels_collapsed ? 0 : SIDE_W);  // channel drawer state
 
     int gcount = 0;

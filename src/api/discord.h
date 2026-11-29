@@ -105,6 +105,7 @@ typedef struct {
     char id[24];  // the other user's id
     char name[80];
     char avatar[40];
+    char username[80];
     int  type;
 } discord_relationship;
 int discord_get_relationships(discord_relationship *out, int max,
