@@ -1,0 +1,119 @@
+#!/usr/bin/env bash
+set -euo pipefail
+root="$(cd "$(dirname "$0")/.." && pwd)"
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+mkdir -p "$tmp/psp2/io" "$tmp/psp2/kernel"
+cat > "$tmp/psp2/io/fcntl.h" <<'EOF'
+#pragma once
+#include <fcntl.h>
+#include <stddef.h>
+#include <sys/types.h>
+typedef int SceUID;
+#define SCE_O_RDONLY O_RDONLY
+#define SCE_O_WRONLY O_WRONLY
+#define SCE_O_CREAT O_CREAT
+#define SCE_O_TRUNC O_TRUNC
+int sceIoOpen(const char *,int,int);
+int sceIoRead(int,void *,size_t);
+int sceIoWrite(int,const void *,size_t);
+int sceIoClose(int);
+int sceIoSyncByFd(int,int);
+int sceIoSync(const char *,int);
+int sceIoRemove(const char *);
+EOF
+cat > "$tmp/psp2/io/stat.h" <<'EOF'
+#pragma once
+#include <sys/stat.h>
+typedef struct stat SceIoStat;
+int sceIoMkdir(const char *,int);
+int sceIoGetstat(const char *,SceIoStat *);
+EOF
+cat > "$tmp/psp2/kernel/rng.h" <<'EOF'
+#pragma once
+#include <stddef.h>
+int sceKernelGetRandomNumber(void *,size_t);
+EOF
+cat > "$tmp/console.h" <<'EOF'
+#pragma once
+void console_logf(const char *,...);
+EOF
+cat > "$tmp/compat.h" <<'EOF'
+#include <mbedtls/version.h>
+#include <mbedtls/pkcs5.h>
+#if MBEDTLS_VERSION_NUMBER < 0x03060000
+static inline int host_pbkdf2(mbedtls_md_type_t type,const unsigned char *p,size_t pn,
+  const unsigned char *s,size_t sn,unsigned int rounds,uint32_t kn,unsigned char *k){
+    mbedtls_md_context_t ctx;mbedtls_md_init(&ctx);
+    int rc=mbedtls_md_setup(&ctx,mbedtls_md_info_from_type(type),1);
+    if(!rc)rc=mbedtls_pkcs5_pbkdf2_hmac(&ctx,p,pn,s,sn,rounds,kn,k);
+    mbedtls_md_free(&ctx);return rc;
+}
+#define mbedtls_pkcs5_pbkdf2_hmac_ext host_pbkdf2
+#endif
+EOF
+cat > "$tmp/test.c" <<'EOF'
+#include "auth/tokenstore.h"
+#include <psp2/io/fcntl.h>
+#include <psp2/io/stat.h>
+#include <assert.h>
+#include <unistd.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/random.h>
+static int fail_write,fail_rng;
+int sceIoOpen(const char *p,int f,int m){return open(p,f,m);}
+int sceIoRead(int f,void *p,size_t n){return (int)read(f,p,n);}
+int sceIoWrite(int f,const void *p,size_t n){if(fail_write){fail_write=0;return -1;}return (int)write(f,p,n);}
+int sceIoClose(int f){return close(f);}
+int sceIoSyncByFd(int f,int x){(void)x;return fsync(f);}
+int sceIoSync(const char *p,int x){(void)p;(void)x;return 0;}
+int sceIoRemove(const char *p){return unlink(p);}
+int sceIoMkdir(const char *p,int m){return mkdir(p,m);}
+int sceIoGetstat(const char *p,SceIoStat *st){return stat(p,st);}
+int sceKernelGetRandomNumber(void *p,size_t n){if(fail_rng){fail_rng=0;return -1;}return getrandom(p,n,0)==(ssize_t)n?0:-1;}
+void console_logf(const char *fmt,...){(void)fmt;}
+#define DIR "ux0:data/cordless/"
+static void legacy(const char *path,const char *plain){
+    const unsigned char key[]={0x9e,0x3f,0xa1,0x77,0x42,0xdb,0x10,0x8c,0x55,0x2a,0xe4,0x63,0xbf,0x19,0x7d,0xc0};
+    FILE *f=fopen(path,"wb");assert(f);for(size_t i=0;i<strlen(plain);i++)assert(fputc((unsigned char)plain[i]^key[i%16],f)!=EOF);assert(!fclose(f));
+}
+int main(int argc,char **argv){
+    assert(argc==2&&!chdir(argv[1]));char out[128];account_t a[ACCOUNTS_MAX];
+    assert(!tokenstore_exists()&&!tokenstore_save("fake-token")&&!tokenstore_load(out,sizeof out));
+    assert(!mkdir("ux0:data",0700)&&!mkdir("ux0:data/cordless",0700));
+    legacy(DIR "session.bin","fake-legacy-token");
+    legacy(DIR "accounts.bin","123\tExample\t\tfake-legacy-token\n");
+    fail_rng=1;assert(!tokenstore_open("test password only",true));
+    assert(!access(DIR "session.bin",F_OK)&&!access(DIR "accounts.bin",F_OK));
+    assert(tokenstore_open("test password only",true));
+    assert(access(DIR "session.bin",F_OK)&&access(DIR "accounts.bin",F_OK));
+    assert(tokenstore_load(out,sizeof out)&&!strcmp(out,"fake-legacy-token"));
+    assert(accounts_load(a,ACCOUNTS_MAX)==1&&!strcmp(a[0].id,"123"));
+    assert(tokenstore_save("fake-new-token"));
+    fail_write=1;assert(!tokenstore_save("fake-interrupted"));
+    tokenstore_lock();assert(!tokenstore_load(out,sizeof out)&&!accounts_load(a,ACCOUNTS_MAX));
+    assert(!tokenstore_open("wrong password",false));
+    assert(tokenstore_open("test password only",false));
+    assert(tokenstore_load(out,sizeof out)&&!strcmp(out,"fake-new-token"));
+    assert(accounts_add("fake-second","Another","456",""));
+    assert(accounts_remove("123")&&accounts_load(a,ACCOUNTS_MAX)==1&&!strcmp(a[0].id,"456"));
+    tokenstore_clear();assert(!tokenstore_load(out,sizeof out));
+    tokenstore_lock();assert(tokenstore_open("test password only",false));
+    assert(!tokenstore_load(out,sizeof out)&&accounts_load(a,ACCOUNTS_MAX)==1);
+    tokenstore_lock();
+    const char *path=!access(DIR "vault.a",F_OK)?DIR "vault.a":DIR "vault.b";
+    int fd=open(path,O_RDWR);assert(fd>=0&&lseek(fd,-1,SEEK_END)>=0);
+    unsigned char byte;assert(read(fd,&byte,1)==1&&lseek(fd,-1,SEEK_END)>=0);
+    byte^=1;assert(write(fd,&byte,1)==1&&!close(fd));
+    assert(!tokenstore_open("test password only",false)&&!tokenstore_load(out,sizeof out));
+    puts("vault host tests passed");return 0;
+}
+EOF
+cc -std=c11 -D_GNU_SOURCE -g -O1 -Wall -Wextra \
+  -fsanitize=address,undefined -fno-omit-frame-pointer \
+  -I"$tmp" -I"$root/src" -include "$tmp/compat.h" \
+  "$root/src/auth/tokenstore.c" "$tmp/test.c" -lmbedcrypto -o "$tmp/test"
+mkdir "$tmp/data"
+"$tmp/test" "$tmp/data"
