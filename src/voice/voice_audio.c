@@ -240,7 +240,7 @@ static int rx_worker(SceSize sz, void *p)
             if (olen <= 0) continue;
 #if VOICE_DAVE_ENABLE
             // Inner E2EE: if this is a DAVE frame (0xFAFA trailer) with keys,
-            // unwrap to plaintext Opus; a non-DAVE payload passes through.
+            // unwrap authenticated Opus; non-DAVE payloads are rejected.
             static uint8_t dave_plain[1600];
             if (s_dave_hooks && s_dave_hooks->sender_key) {
                 uint32_t fnonce;
