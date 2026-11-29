@@ -69,7 +69,8 @@ cat > "$tmp/test.c" <<'EOF'
 #include <string.h>
 #include <sys/random.h>
 static int fail_write,fail_rng;
-int sceIoOpen(const char *p,int f,int m){return open(p,f,m);}
+/* Match real Vita hardware: 0600 is rejected for newly created files. */
+int sceIoOpen(const char *p,int f,int m){if((f&O_CREAT)&&m!=0666)return -1;return open(p,f,m);}
 int sceIoRead(int f,void *p,size_t n){return (int)read(f,p,n);}
 int sceIoWrite(int f,const void *p,size_t n){if(fail_write){fail_write=0;return -1;}return (int)write(f,p,n);}
 int sceIoClose(int f){return close(f);}
@@ -153,9 +154,15 @@ int main(int argc,char **argv){
     assert(!unlink(DIR "vault.keyring"));
     assert(tokenstore_protection()==TOKENSTORE_AUTOMATIC);
     assert(tokenstore_open(NULL,true));
-    assert(tokenstore_save("fake-auto-token"));
+    char long_name[128];memset(long_name,'N',sizeof long_name-1);long_name[sizeof long_name-1]=0;
+    assert(tokenstore_save_account("fake-auto-token",long_name,"789",""));
     tokenstore_lock();assert(tokenstore_open(NULL,false));
     assert(tokenstore_load(out,sizeof out)&&!strcmp(out,"fake-auto-token"));
+    assert(accounts_load(a,ACCOUNTS_MAX)==1&&!strcmp(a[0].id,"789")&&strlen(a[0].name)==63);
+    fail_write=1;assert(!tokenstore_save_account("fake-failed","Other","987",""));
+    tokenstore_lock();assert(tokenstore_open(NULL,false));
+    assert(tokenstore_load(out,sizeof out)&&!strcmp(out,"fake-auto-token"));
+    assert(accounts_load(a,ACCOUNTS_MAX)==1&&!strcmp(a[0].id,"789"));
     puts("vault host tests passed");return 0;
 }
 EOF
