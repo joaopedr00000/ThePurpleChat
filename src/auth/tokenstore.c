@@ -75,8 +75,10 @@ static bool derive(const char *password,const unsigned char *s,unsigned char *ke
  * password or hardware binding. A copied key plus keyring and vault defeats
  * this mode. Password mode wraps the same root without the local key. */
 static bool write_exact(const char *p,const unsigned char *b,size_t n){
-    SceUID fd=sceIoOpen(p,SCE_O_WRONLY|SCE_O_CREAT|SCE_O_TRUNC,0600);
-    if(fd<0)return false;
+    /* Real Vita hardware rejects mode 0600 (EINVAL). Match the original
+       working client. This mode is not a Unix-style access-control boundary. */
+    SceUID fd=sceIoOpen(p,SCE_O_WRONLY|SCE_O_CREAT|SCE_O_TRUNC,0666);
+    if(fd<0){console_logf("[vault] storage open failed 0x%08x",(unsigned)fd);return false;}
     size_t pos=0;while(pos<n){int r=sceIoWrite(fd,b+pos,n-pos);if(r<=0)break;pos+=(size_t)r;}
     bool ok=pos==n&&sceIoSyncByFd(fd,0)>=0;if(sceIoClose(fd)<0)ok=false;
     return ok;
@@ -360,6 +362,27 @@ int accounts_load(account_t *out,int max){
     if(!unlocked)return 0;
     int n=(int)state.count;if(n>max)n=max;
     memcpy(out,state.accounts,(size_t)n*sizeof *out);return n;
+}
+/* Commit the active session and roster together. Optional display metadata
+ * must not prevent a successfully authenticated token from being saved. */
+bool tokenstore_save_account(const char *token,const char *name,const char *id,const char *avatar){
+    if(!unlocked||!token||!token[0]||!id||!id[0])return false;
+    vault_state next=state;
+    bool ok=copy_field(next.active,sizeof next.active,token);
+    unsigned i=0;
+    while(i<next.count&&strcmp(next.accounts[i].id,id))i++;
+    if(ok&&i<ACCOUNTS_MAX){
+        account_t *a=&next.accounts[i];
+        ok=copy_field(a->token,sizeof a->token,token)&&copy_field(a->id,sizeof a->id,id);
+        if(ok){
+            memset(a->name,0,sizeof a->name);memset(a->avatar,0,sizeof a->avatar);
+            snprintf(a->name,sizeof a->name,"%s",name?name:"");
+            snprintf(a->avatar,sizeof a->avatar,"%s",avatar?avatar:"");
+            if(i==next.count)next.count++;
+        }
+    }
+    if(ok)ok=!memcmp(&next,&state,sizeof next)||persist(&next);
+    wipe(&next,sizeof next);return ok;
 }
 bool accounts_add(const char *token,const char *name,const char *id,const char *avatar){
     if(!unlocked||!token||!token[0]||!id||!id[0])return false;
