@@ -89,7 +89,8 @@ static bool g_web_pending;
 static int g_alt_pending;
 static SceUID g_native_thread=-1;
 static int g_native_done,g_native_step;
-static unsigned g_mfa_method;
+static unsigned g_mfa_method,g_mfa_failures;
+static unsigned long long g_mfa_started;
 static bool g_mfa_select,g_native_cancel;
 static unsigned long long g_native_retry_at;
 static nl_result g_native_result;
@@ -249,7 +250,7 @@ static void alternate_login(int kind)
 {
     if(g_native_thread>=0)return;
     if(kind==1&&clock_ms()<g_native_retry_at){snprintf(g_msg,sizeof g_msg,"Rate limited. Wait before retrying.");return;}
-    g_mfa_select=false;nl_wipe(&g_native,sizeof g_native);
+    g_mfa_select=false;g_mfa_failures=0;g_mfa_started=0;nl_wipe(&g_native,sizeof g_native);
     if(g_login_active){g_alt_pending=kind;g_login.cancel_requested=true;return;}
     g_login.have_qr=false;g_login.error[0]=0;
     if(kind==2){
@@ -264,6 +265,8 @@ static void alternate_login(int kind)
 }
 static void enter_mfa_code(unsigned method)
 {
+    if(clock_ms()<g_native_retry_at)return;
+    if(g_mfa_started&&clock_ms()-g_mfa_started>180000){g_mfa_select=false;nl_wipe(&g_native,sizeof g_native);snprintf(g_msg,sizeof g_msg,"2FA session expired. Sign in again.");return;}
     g_mfa_select=false;g_mfa_method=method;
     if(method==NL_METHOD_SMS){start_native_worker(3);return;}
     if(ime_get_secret(method==NL_METHOD_BACKUP?"Discord backup code":"Authenticator: six-digit code",g_native_secret,sizeof g_native_secret)){start_native_worker(2);return;}
@@ -276,7 +279,12 @@ static void pump_native_login(void)
     if(g_native.retry_seconds)g_native_retry_at=clock_ms()+(unsigned long long)g_native.retry_seconds*1000;
     if(g_native_cancel){g_native_cancel=false;g_mfa_select=false;snprintf(g_msg,sizeof g_msg,"Login cancelled.");nl_wipe(&g_native,sizeof g_native);return;}
     if(g_native_result==NL_MFA||g_native_result==NL_TOTP){
+        g_mfa_started=clock_ms();g_mfa_failures=0;
         g_mfa_select=true;snprintf(g_msg,sizeof g_msg,"Choose an available 2FA method.");return;
+    }else if(g_native_result==NL_MFA_RETRY){
+        if(++g_mfa_failures<3){g_mfa_select=true;snprintf(g_msg,sizeof g_msg,"%s",g_native.status);return;}
+        snprintf(g_msg,sizeof g_msg,"2FA rejected repeatedly. Check the official app before retrying.");
+        g_native_retry_at=clock_ms()+60000;
     }else if(g_native_result==NL_SMS_SENT){
         if(ime_get_secret("SMS: six-digit code",g_native_secret,sizeof g_native_secret)){start_native_worker(2);return;}
         g_mfa_select=true;return;
@@ -358,6 +366,8 @@ static void draw_qr(void)
         if(g_native.methods&NL_METHOD_SMS)ui_text(40,230,FS_BODY,COL_TEXT_BRIGHT,"Triangle - Send SMS");
         if(g_native.methods&NL_METHOD_BACKUP)ui_text(40,280,FS_BODY,COL_TEXT_BRIGHT,"Square - Backup code");
         ui_text(40,370,FS_BODY,COL_TEXT_MUTED,"Circle - Cancel");
+        ui_text_clip(40,420,FS_SMALL,COL_TEXT_BRIGHT,g_msg,880);
+        ui_text(40,460,FS_SMALL,COL_TEXT_MUTED,"Wait for a fresh authenticator code before retrying.");
         return;
     }
     // White card behind the QR (left), instructions (right).

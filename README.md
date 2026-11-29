@@ -24,6 +24,12 @@ Voice (sound) channels are still in progress and untested. The code is there but
 stays off behind `VOICE_JOIN_ENABLE`, since non-stage voice now needs Discord's
 DAVE end-to-end encryption, and none of it has been exercised on hardware yet.
 
+## Beta 8 changes
+
+- Send consistent and truthful VitaDiscord client metadata on native password and MFA requests. This is a compatibility experiment, not verified to resolve server error 60008.
+- Keep the MFA method chooser open after a rejected code or malformed local input; limit retries and expire pending MFA state locally. No automatic code submission, no spoofed platform and no security bypass.
+- Explicit error for expired MFA tickets. Hardware login remains unverified.
+
 ## Beta 7 changes
 
 - Native login sends explicit normal-login fields, without spoofing another platform. All requests retain certificate verification.

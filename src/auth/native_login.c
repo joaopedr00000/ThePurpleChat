@@ -3,6 +3,7 @@
 #include "tls/https_get.h"
 #include "net_common.h"
 #include "console.h"
+#include "util/b64.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -17,7 +18,12 @@ static nl_result request(nl_session *s,const char *ca,const char *url,json_t *re
     char *body=req?json_dumps(req,JSON_COMPACT):NULL;
     if(req)json_decref(req);
     if(!body){snprintf(s->status,sizeof s->status,"Out of memory");return NL_FAILED;}
-    const char *headers[]={"User-Agent: VitaDiscord/1.07 (PlayStation Vita)","Content-Type: application/json","Accept: application/json",NULL};
+    // Consistent, truthful client metadata for both password and MFA requests.
+    static const char properties[]="{\"os\":\"PlayStation Vita\",\"browser\":\"VitaDiscord\",\"device\":\"PS Vita\",\"browser_user_agent\":\"VitaDiscord/1.08 (PlayStation Vita)\",\"client_version\":\"1.08\",\"release_channel\":\"beta\"}";
+    char encoded[4*((sizeof properties+2)/3)+1],header[sizeof encoded+24];
+    b64_encode((const unsigned char*)properties,strlen(properties),encoded);
+    snprintf(header,sizeof header,"X-Super-Properties: %s",encoded);
+    const char *headers[]={"User-Agent: VitaDiscord/1.08 (PlayStation Vita)","Content-Type: application/json","Accept: application/json",header,NULL};
     unsigned char *out=NULL;int n=0;long http=0;
     net_lock();
     int rc=https_request("POST",url,ca,headers,(unsigned char*)body,(int)strlen(body),&out,&n,&http,1024*1024);
@@ -52,7 +58,11 @@ static nl_result request(nl_session *s,const char *ca,const char *url,json_t *re
             if(s->methods)r=NL_MFA;
             else snprintf(s->status,sizeof s->status,"Passkey/security key verification requires official Discord.");
         }else snprintf(s->status,sizeof s->status,"Invalid login response.");
-    } else if(api==70007)snprintf(s->status,sizeof s->status,"Phone verification required. Use official Discord (API %ld).",api);
+    } else if(api==60008){
+        snprintf(s->status,sizeof s->status,"2FA code rejected (60008). Use a new code or another enabled method.");
+        if(s->ticket[0]&&s->methods)r=NL_MFA_RETRY;
+    } else if(api==60006)snprintf(s->status,sizeof s->status,"2FA session expired. Sign in again (60006).");
+    else if(api==70007)snprintf(s->status,sizeof s->status,"Phone verification required. Use official Discord (API %ld).",api);
     else if(api==50035){
         json_t *e=json_is_object(root)?json_object_get(root,"errors"):NULL;
         const char *field_name=json_is_object(e)&&json_object_get(e,"login")?"login":json_is_object(e)&&json_object_get(e,"password")?"password":json_is_object(e)&&json_object_get(e,"code")?"2FA code":"request";
@@ -68,7 +78,7 @@ nl_result nl_login(nl_session *s,const char *ca,const char *login,const char *pa
 nl_result nl_verify(nl_session *s,const char *ca,unsigned method,const char *code){
     const char *path=method==NL_METHOD_TOTP?DISCORD_API_BASE "/auth/mfa/totp":method==NL_METHOD_SMS?DISCORD_API_BASE "/auth/mfa/sms":method==NL_METHOD_BACKUP?DISCORD_API_BASE "/auth/mfa/backup":NULL;
     if(!path||!(s->methods&method)||!s->ticket[0])return NL_FAILED;
-    if(method!=NL_METHOD_BACKUP&&(strlen(code)!=6||strspn(code,"0123456789")!=6)){snprintf(s->status,sizeof s->status,"Enter six digits.");return NL_FAILED;}
+    if(method!=NL_METHOD_BACKUP&&(strlen(code)!=6||strspn(code,"0123456789")!=6)){snprintf(s->status,sizeof s->status,"Enter exactly six digits.");return NL_MFA_RETRY;}
     json_t *j=json_pack("{s:s,s:s,s:n,s:n}","ticket",s->ticket,"code",code,"login_source","gift_code_sku_id");
     if(j&&s->instance[0])json_object_set_new(j,"login_instance_id",json_string(s->instance));
     return request(s,ca,path,j,0);
