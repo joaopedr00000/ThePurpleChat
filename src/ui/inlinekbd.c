@@ -10,6 +10,7 @@
 
 #include <vita2d.h>
 #include <psp2/libime.h>
+#include <psp2/ctrl.h>
 #include <psp2/ime_dialog.h>
 #include <psp2/sysmodule.h>
 
@@ -24,7 +25,10 @@ static SceWChar16 s_text16[IME_MAXLEN + 1];
 static char       s_text8[(IME_MAXLEN + 1) * 4];
 
 static bool s_open;
-static bool s_secret;
+static bool s_secret,s_format;
+static int s_format_sel,s_format_y=-1;
+static const char *const format_mark[]={"**","*","__","~~","`","||"};
+static const char *const format_label[]={"B","I","U","S","Code","Spoiler"};
 static int s_limit=IME_MAXLEN;
 static bool s_dialog;
 static int s_pending_dialog;
@@ -152,7 +156,7 @@ static void ime_handler(void *arg, const SceImeEventData *e)
 static bool open_mode(const char *initial_utf8,bool system,bool secret,int limit)
 {
     if (s_open) return false;
-    s_secret=secret;s_limit=limit>0&&limit<=IME_MAXLEN?limit:IME_MAXLEN;
+    s_format=false;s_format_sel=0;s_format_y=-1;s_secret=secret;s_limit=limit>0&&limit<=IME_MAXLEN?limit:IME_MAXLEN;
     sceSysmoduleLoadModule(SCE_SYSMODULE_IME);
 
     s_done = s_committed = false;
@@ -279,6 +283,30 @@ int inlinekbd_pump(void)
     }
     return 0;
 }
+void inlinekbd_enable_formatting(void){if(s_open&&!s_secret)s_format=true;}
+static void apply_format(int fmt){
+    if(!s_format||!s_inline_live||s_dialog||s_close_result||fmt<0||fmt>=6)return;
+    int n=0;while(n<s_limit&&s_text16[n])n++;
+    int mark=(int)strlen(format_mark[fmt]);if(n+2*mark>s_limit)return;
+    SceWChar16 text[IME_MAXLEN+1];for(int i=0;i<mark;i++)text[i]=(unsigned char)format_mark[fmt][i];
+    memcpy(text+mark,s_text16,n*sizeof *text);
+    for(int i=0;i<mark;i++)text[mark+n+i]=(unsigned char)format_mark[fmt][i];text[n+2*mark]=0;
+    int rc=sceImeSetText(text,n+2*mark);
+    if(rc<0){console_logf("[ime] format set text failed 0x%08x",(unsigned)rc);return;}
+    memcpy(s_text16,text,(n+2*mark+1)*sizeof *text);utf16_to_utf8(s_text16,(uint8_t*)s_text8);
+    SceImeCaret caret={0};caret.index=n+mark;int cr=sceImeSetCaret(&caret);s_caret_byte=u16_prefix_bytes(s_text16,(int)caret.index);
+    if(cr<0)console_logf("[ime] format caret failed 0x%08x",(unsigned)cr);
+}
+int inlinekbd_format_input(unsigned pressed,unsigned held){
+    if(!s_format||!s_inline_live||s_dialog||!(pressed&SCE_CTRL_START))return 0;
+    if(held&SCE_CTRL_LTRIGGER){s_format_sel=(s_format_sel+1)%6;return 1;}
+    if(held&SCE_CTRL_RTRIGGER){apply_format(s_format_sel);return 1;}
+    return 0;
+}
+void inlinekbd_format_touch(int x,int y){
+    if(!s_format||s_format_y<0||y<s_format_y||y>=s_format_y+25||x<40||x>=40+6*92)return;
+    s_format_sel=(x-40)/92;apply_format(s_format_sel);
+}
 const char *inlinekbd_text(void){return s_text8;}
 bool inlinekbd_active(void){return s_open;}
 void inlinekbd_close(void){inlinekbd_request_finish(0);}
@@ -398,8 +426,13 @@ void inlinekbd_draw(const char *header)
         ui_text(bx + bw - pad - ui_text_w(FS_TINY, cnt), by + 12, FS_TINY, COL_TEXT_MUTED, cnt);
     }
 
-    ui_text(bx+pad,by+bh-22,FS_TINY,COL_TEXT_MUTED,TR("START: close   SELECT: confirm","START: fechar   SELECT: confirmar"));
     int content_bottom = by + bh - foot_h;
+    if(s_format&&s_inline_live&&!s_dialog){
+        s_format_y=by+bh-54;content_bottom=s_format_y-3;
+        for(int i=0;i<6;i++){int x=40+i*92;ui_rounded_rect(x,s_format_y,86,25,5,i==s_format_sel?COL_BLURPLE:COL_ELEVATED);ui_text_clip(x+9,s_format_y+4,FS_SMALL,COL_TEXT_BRIGHT,format_label[i],68);}
+        ui_text_clip(600,s_format_y+5,FS_TINY,COL_TEXT_MUTED,TR("L+START: select | R+START: apply","L+START: escolher | R+START: aplicar"),290);
+    }else s_format_y=-1;
+    ui_text(bx+pad,by+bh-22,FS_TINY,COL_TEXT_MUTED,TR("START: close   SELECT: confirm","START: fechar   SELECT: confirmar"));
     int maxlines = (content_bottom - (by + head_h)) / line_h;
     if(s_secret){
         char masked[65];int units=0;while(units<s_limit&&s_text16[units])units++;

@@ -636,6 +636,7 @@ int main(void)
         voice_audio_ptt_set(g_state==ST_HOME && !inlinekbd_active() && voice_active() && (pad.buttons&SCE_CTRL_SELECT));
 
         // Give the system keyboard exclusive ownership of rendering and input.
+        static int ime_touch_down=1;
         if (inlinekbd_active()) {
             tw_down = false;
             vita2d_start_drawing(); vita2d_clear_screen();
@@ -645,7 +646,9 @@ int main(void)
             }
             vita2d_end_drawing();
             inlinekbd_present(); vita2d_swap_buffers();
-            if(pressed&SCE_CTRL_START)inlinekbd_request_finish(0);
+            if(g_state==ST_HOME&&!inlinekbd_system_modal()){SceTouchData it={0};int td=sceTouchPeek(SCE_TOUCH_PORT_FRONT,&it,1)>=0&&it.reportNum>0;if(td&&!ime_touch_down)inlinekbd_format_touch(it.report[0].x/2,it.report[0].y/2);ime_touch_down=td;}
+            if(inlinekbd_format_input(pressed,pad.buttons)){}
+            else if(pressed&SCE_CTRL_START)inlinekbd_request_finish(0);
             else if((pressed&SCE_CTRL_SELECT)&&!inlinekbd_system_modal())inlinekbd_request_finish(1);
             if(g_login_edit)login_ime_pump();
             else if(g_state==ST_HOME)browser_ime_pump();
@@ -654,6 +657,7 @@ int main(void)
             continue;
         }
 
+        ime_touch_down=1;
         switch (g_state) {
             case ST_QR: {
                 // Add an account / log in via token: Triangle or tap the button.

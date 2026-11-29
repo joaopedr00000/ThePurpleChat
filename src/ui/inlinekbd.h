@@ -20,6 +20,9 @@ void inlinekbd_request_finish(int commit); // nonblocking; pump until closed
 // Pump fallback CommonDialog before swapping the framebuffer.
 void inlinekbd_present(void);
 bool inlinekbd_active(void);
+void inlinekbd_enable_formatting(void);
+int inlinekbd_format_input(unsigned pressed,unsigned held);
+void inlinekbd_format_touch(int x,int y);
 
 const char *inlinekbd_text(void);  // current UTF-8 text
 void        inlinekbd_close(void);  // force close (idempotent)
