@@ -4,8 +4,12 @@
 #include <stddef.h>
 #include <stdbool.h>
 
-// Password-derived authenticated vault. Without explicit unlock, no credential
-// is persisted or loaded. Canceling the startup prompt is a temporary session.
+// Authenticated persistent storage, with optional user-password wrapping.
+// Automatic mode uses a separate random local key, not hardware-bound.
+enum { TOKENSTORE_ERROR=-1, TOKENSTORE_AUTOMATIC=0, TOKENSTORE_PASSWORD=1 };
+int tokenstore_protection(void);
+bool tokenstore_change_protection(const char *current,const char *next);
+// NULL password opens automatic mode. Canceling password unlock is temporary.
 bool tokenstore_exists(void);
 bool tokenstore_open(const char *password, bool create);
 bool tokenstore_unlocked(void);
