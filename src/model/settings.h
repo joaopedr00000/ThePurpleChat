@@ -10,9 +10,11 @@ typedef struct {
     int  clock_24h;    // 0 = 12-hour, 1 = 24-hour
     int  open_last;    // 0 open Home, 1 open last channel
     int  low_battery;  // 1 idle frame-skip, 0 always 60fps
+    int language; // 0 Portuguese (Brazil), 1 English
 } app_settings;
 
 extern app_settings g_settings;
+#define TR(en,pt) (g_settings.language==1?(en):(pt))
 
 // Load from disk (or defaults), then apply theme + font.
 void settings_load(void);

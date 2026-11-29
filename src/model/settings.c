@@ -31,13 +31,14 @@ void settings_load(void)
     SceUID fd = sceIoOpen(SETTINGS_PATH, SCE_O_RDONLY, 0);
     if (fd >= 0) {
         unsigned magic = 0;
-        app_settings s;
+        app_settings s = g_settings;
         int m = sceIoRead(fd, &magic, sizeof magic);
         int r = sceIoRead(fd, &s, sizeof s);
         sceIoClose(fd);
-        if (m == (int)sizeof magic && magic == SETTINGS_MAGIC && r == (int)sizeof s)
+        if (m == (int)sizeof magic && magic == SETTINGS_MAGIC && (r == (int)sizeof s || r == (int)sizeof s - (int)sizeof(int)))
             g_settings = s;
     }
+    if(g_settings.language<0 || g_settings.language>1)g_settings.language=0;
     theme_apply_all();
 }
 

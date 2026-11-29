@@ -128,7 +128,7 @@ static void validate_token(void)
         if (g_validate_thread >= 0 && sceKernelStartThread(g_validate_thread, 0, NULL) >= 0) return;
         if (g_validate_thread >= 0) sceKernelDeleteThread(g_validate_thread);
         g_validate_thread = -1; g_validate_tries = 0; begin_qr_login();
-        snprintf(g_msg, sizeof g_msg, "Login worker failed; retry."); return;
+        snprintf(g_msg, sizeof g_msg, TR("Login worker failed; retry.","Falha de login. Tente novamente.")); return;
     }
     if (!__atomic_load_n(&g_validate_done, __ATOMIC_ACQUIRE)) return;
     sceKernelWaitThreadEnd(g_validate_thread, NULL, NULL); sceKernelDeleteThread(g_validate_thread); g_validate_thread = -1;
@@ -144,7 +144,7 @@ static void validate_token(void)
         snprintf(g_msg, sizeof(g_msg), "");
         if (!g_app_started) {
             store_set_me(g_me.username, g_me.global_name, g_me.id, g_me.avatar);
-            if (gateway_start(g_token, g_cacert) != 0) { begin_qr_login(); snprintf(g_msg, sizeof g_msg, "Gateway worker failed; retry saved account."); return; }
+            if (gateway_start(g_token, g_cacert) != 0) { begin_qr_login(); snprintf(g_msg, sizeof g_msg, TR("Gateway worker failed; retry saved account.","Falha no gateway. Tente a conta salva.")); return; }
             g_gateway_started = clock_ms();
             browser_init(g_token, g_cacert);
             g_app_started = true;
@@ -157,11 +157,11 @@ static void validate_token(void)
         // drop the rejected token.txt too
         sceIoRemove("ux0:data/cordless/token.txt");
         g_token[0] = '\0';
-        snprintf(g_msg, sizeof(g_msg), "Saved login expired - add a fresh token.");
+        snprintf(g_msg, sizeof(g_msg), TR("Saved login expired - add a fresh token.","Sessão expirada. Entre novamente."));
         begin_qr_login();
     } else if (g_validate_tries < 3 && (code < 0 || code >= 500)) {
         // transient (no network yet / 429 / 403 / 5xx): keep the token and retry
-        snprintf(g_msg, sizeof(g_msg), "Reaching Discord\xE2\x80\xA6 (%d)", g_validate_tries);
+        snprintf(g_msg, sizeof(g_msg), TR("Reaching Discord\xE2\x80\xA6 (%d)","Conectando ao Discord... (%d)"), g_validate_tries);
         g_validate_next = clock_ms() + 1500;
         g_state = ST_VALIDATING;
     } else {
@@ -169,7 +169,7 @@ static void validate_token(void)
         g_validate_tries = 0;
         console_logf("[app] auto-login gave up (%d); token kept on card", code);
         begin_qr_login();
-        snprintf(g_msg, sizeof(g_msg), "Login HTTP/result %d. Saved login kept.", code);
+        snprintf(g_msg, sizeof(g_msg), TR("Login HTTP/result %d. Saved login kept.","Login HTTP/resultado %d. Sessão mantida."), code);
     }
 }
 
@@ -182,7 +182,7 @@ static void begin_qr_login(void)
         g_login_active = true;
         g_msg[0] = '\0';
     } else {
-        snprintf(g_msg, sizeof(g_msg), "Connection problem - retrying...");
+        snprintf(g_msg, sizeof(g_msg), TR("Connection problem - retrying...","Problema de conexão. Tentando novamente..."));
     }
 }
 
@@ -191,7 +191,7 @@ static void try_manual_token(void)
     // Prompt for a token via the keyboard, pre-filled from token.txt if present.
     char tok[128], prefill[128];
     if (!load_token_txt(prefill, sizeof(prefill))) prefill[0] = '\0';
-    if (ime_get_text("Paste your Discord token", prefill, tok, sizeof(tok))) {
+    if (ime_get_text(TR("Paste your Discord token","Cole o token do Discord"), prefill, tok, sizeof(tok))) {
         snprintf(g_token, sizeof(g_token), "%s", tok);
         g_state = ST_VALIDATING;
     }
@@ -219,10 +219,10 @@ static void open_official_login(void)
     SceAppUtilWebBrowserParam param = {0};
     param.str = url;
     param.strlen = strlen(url);
-    snprintf(g_msg, sizeof g_msg, "Web login is separate. X: new QR.");
+    snprintf(g_msg, sizeof g_msg, TR("Web login is separate. X: new QR.","Login web separado. X: novo QR."));
     int r = sceAppUtilLaunchWebBrowser(&param);
     console_logf("[auth] official web login launch result=0x%08x", (unsigned)r);
-    if (r < 0) snprintf(g_msg, sizeof g_msg, "Browser launch failed. X: retry QR.");
+    if (r < 0) snprintf(g_msg, sizeof g_msg, TR("Browser launch failed. X: retry QR.","Falha no navegador. X: tentar QR."));
 }
 
 static int native_worker(SceSize args,void *arg)
@@ -240,36 +240,36 @@ static void start_native_worker(int step)
     g_native_step=step;g_native_cancel=false;__atomic_store_n(&g_native_done,0,__ATOMIC_RELAXED);
     g_native_thread=sceKernelCreateThread("native_login",native_worker,0x40,0x100000,0,SCE_KERNEL_CPU_MASK_USER_1,NULL);
     if(g_native_thread>=0&&sceKernelStartThread(g_native_thread,0,NULL)>=0){
-        snprintf(g_msg,sizeof g_msg,"Authenticating securely...");return;
+        snprintf(g_msg,sizeof g_msg,TR("Authenticating securely...","Autenticando..."));return;
     }
     if(g_native_thread>=0)sceKernelDeleteThread(g_native_thread);
     g_native_thread=-1;nl_wipe(g_native_secret,sizeof g_native_secret);nl_wipe(g_native_login,sizeof g_native_login);nl_wipe(&g_native,sizeof g_native);
-    snprintf(g_msg,sizeof g_msg,"Unable to start login worker.");
+    snprintf(g_msg,sizeof g_msg,TR("Unable to start login worker.","Não foi possível iniciar o login."));
 }
 static void alternate_login(int kind)
 {
     if(g_native_thread>=0)return;
-    if(kind==1&&clock_ms()<g_native_retry_at){snprintf(g_msg,sizeof g_msg,"Rate limited. Wait before retrying.");return;}
+    if(kind==1&&clock_ms()<g_native_retry_at){snprintf(g_msg,sizeof g_msg,TR("Rate limited. Wait before retrying.","Limite de tentativas. Aguarde."));return;}
     g_mfa_select=false;g_mfa_failures=0;g_mfa_started=0;nl_wipe(&g_native,sizeof g_native);
     if(g_login_active){g_alt_pending=kind;g_login.cancel_requested=true;return;}
     g_login.have_qr=false;g_login.error[0]=0;
     if(kind==2){
         int r=nl_import(g_token,sizeof g_token);
         if(!r){g_validate_tries=0;g_validate_next=0;g_state=ST_VALIDATING;}
-        else snprintf(g_msg,sizeof g_msg,r==-1?"JSON not found: ux0:data/vitadiscord-auth.json":"Invalid session JSON.");
+        else snprintf(g_msg,sizeof g_msg,r==-1?"JSON not found: ux0:data/vitadiscord-auth.json":TR("Invalid session JSON.","JSON de sessão inválido."));
         return;
     }
-    if(ime_get_text("Email or phone","",g_native_login,sizeof g_native_login)&&
-       ime_get_secret("Discord password",g_native_secret,sizeof g_native_secret))start_native_worker(1);
-    else{nl_wipe(g_native_login,sizeof g_native_login);nl_wipe(g_native_secret,sizeof g_native_secret);snprintf(g_msg,sizeof g_msg,"Login cancelled. X: new QR.");}
+    if(ime_get_text(TR("Email or phone","E-mail ou telefone"),"",g_native_login,sizeof g_native_login)&&
+       ime_get_secret(TR("Discord password","Senha do Discord"),g_native_secret,sizeof g_native_secret))start_native_worker(1);
+    else{nl_wipe(g_native_login,sizeof g_native_login);nl_wipe(g_native_secret,sizeof g_native_secret);snprintf(g_msg,sizeof g_msg,TR("Login cancelled. X: new QR.","Login cancelado. X: novo QR."));}
 }
 static void enter_mfa_code(unsigned method)
 {
     if(clock_ms()<g_native_retry_at)return;
-    if(g_mfa_started&&clock_ms()-g_mfa_started>180000){g_mfa_select=false;nl_wipe(&g_native,sizeof g_native);snprintf(g_msg,sizeof g_msg,"2FA session expired. Sign in again.");return;}
+    if(g_mfa_started&&clock_ms()-g_mfa_started>180000){g_mfa_select=false;nl_wipe(&g_native,sizeof g_native);snprintf(g_msg,sizeof g_msg,TR("2FA session expired. Sign in again.","Sessão 2FA expirada. Entre novamente."));return;}
     g_mfa_select=false;g_mfa_method=method;
     if(method==NL_METHOD_SMS){start_native_worker(3);return;}
-    if(ime_get_secret(method==NL_METHOD_BACKUP?"Discord backup code":"Authenticator: six-digit code",g_native_secret,sizeof g_native_secret)){start_native_worker(2);return;}
+    if(ime_get_secret(method==NL_METHOD_BACKUP?TR("Discord backup code","Código de recuperação"):TR("Authenticator: six-digit code","Autenticador: código de seis dígitos"),g_native_secret,sizeof g_native_secret)){start_native_worker(2);return;}
     g_mfa_select=true;
 }
 static void pump_native_login(void)
@@ -277,16 +277,16 @@ static void pump_native_login(void)
     if(g_native_thread<0||!__atomic_load_n(&g_native_done,__ATOMIC_ACQUIRE))return;
     sceKernelWaitThreadEnd(g_native_thread,NULL,NULL);sceKernelDeleteThread(g_native_thread);g_native_thread=-1;
     if(g_native.retry_seconds)g_native_retry_at=clock_ms()+(unsigned long long)g_native.retry_seconds*1000;
-    if(g_native_cancel){g_native_cancel=false;g_mfa_select=false;snprintf(g_msg,sizeof g_msg,"Login cancelled.");nl_wipe(&g_native,sizeof g_native);return;}
+    if(g_native_cancel){g_native_cancel=false;g_mfa_select=false;snprintf(g_msg,sizeof g_msg,TR("Login cancelled.","Login cancelado."));nl_wipe(&g_native,sizeof g_native);return;}
     if(g_native_result==NL_MFA||g_native_result==NL_TOTP){
         g_mfa_started=clock_ms();g_mfa_failures=0;
-        g_mfa_select=true;snprintf(g_msg,sizeof g_msg,"Choose an available 2FA method.");return;
+        g_mfa_select=true;snprintf(g_msg,sizeof g_msg,TR("Choose an available 2FA method.","Escolha um método de 2FA disponível."));return;
     }else if(g_native_result==NL_MFA_RETRY){
         if(++g_mfa_failures<3){g_mfa_select=true;snprintf(g_msg,sizeof g_msg,"%s",g_native.status);return;}
-        snprintf(g_msg,sizeof g_msg,"2FA rejected repeatedly. Check the official app before retrying.");
+        snprintf(g_msg,sizeof g_msg,TR("2FA rejected repeatedly. Check the official app before retrying.","2FA recusado. Verifique no aplicativo oficial."));
         g_native_retry_at=clock_ms()+60000;
     }else if(g_native_result==NL_SMS_SENT){
-        if(ime_get_secret("SMS: six-digit code",g_native_secret,sizeof g_native_secret)){start_native_worker(2);return;}
+        if(ime_get_secret(TR("SMS: six-digit code","SMS: código de seis dígitos"),g_native_secret,sizeof g_native_secret)){start_native_worker(2);return;}
         g_mfa_select=true;return;
     }else if(g_native_result==NL_SUCCESS){
         snprintf(g_token,sizeof g_token,"%s",g_native.token);
@@ -323,14 +323,14 @@ static void boot_after_network(void)
 static const char *ra_status(ra_state st)
 {
     switch (st) {
-        case RA_PREFLIGHT:    return "Fetching session JSON...";
-        case RA_CONNECTING:   return "Connecting to Discord...";
-        case RA_WAIT_SCAN:    return "Scan this QR with the Discord phone app";
-        case RA_WAIT_APPROVE: return "Scanned - tap Approve on your phone";
-        case RA_EXCHANGING:   return "Finishing login...";
-        case RA_DONE:         return "Success!";
-        case RA_CANCELLED:    return "Declined on phone";
-        case RA_FAILED:       return "Login failed";
+        case RA_PREFLIGHT:    return TR("Fetching session JSON...","Buscando sessão...");
+        case RA_CONNECTING:   return TR("Connecting to Discord...","Conectando ao Discord...");
+        case RA_WAIT_SCAN:    return TR("Scan this QR with the Discord phone app","Escaneie o QR com o Discord no celular");
+        case RA_WAIT_APPROVE: return TR("Scanned - tap Approve on your phone","QR lido. Confirme no celular.");
+        case RA_EXCHANGING:   return TR("Finishing login...","Finalizando login...");
+        case RA_DONE:         return TR("Success!","Sucesso!");
+        case RA_CANCELLED:    return TR("Declined on phone","Recusado no celular");
+        case RA_FAILED:       return TR("Login failed","Falha no login");
         default:              return "";
     }
 }
@@ -360,14 +360,14 @@ static void draw_loading(const char *msg, int frame)
 static void draw_qr(void)
 {
     if(g_mfa_select){
-        ui_text_bold(40,55,FS_TITLE,COL_TEXT_BRIGHT,"Two-factor authentication");
-        ui_text(40,115,FS_BODY,COL_TEXT,"Choose a method enabled on your Discord account.");
-        if(g_native.methods&NL_METHOD_TOTP)ui_text(40,180,FS_BODY,COL_TEXT_BRIGHT,"X - Authenticator code");
-        if(g_native.methods&NL_METHOD_SMS)ui_text(40,230,FS_BODY,COL_TEXT_BRIGHT,"Triangle - Send SMS");
-        if(g_native.methods&NL_METHOD_BACKUP)ui_text(40,280,FS_BODY,COL_TEXT_BRIGHT,"Square - Backup code");
-        ui_text(40,370,FS_BODY,COL_TEXT_MUTED,"Circle - Cancel");
+        ui_text_bold(40,55,FS_TITLE,COL_TEXT_BRIGHT,TR("Two-factor authentication","Autenticação de dois fatores"));
+        ui_text(40,115,FS_BODY,COL_TEXT,TR("Choose a method enabled on your Discord account.","Escolha um método ativo na sua conta."));
+        if(g_native.methods&NL_METHOD_TOTP)ui_text(40,180,FS_BODY,COL_TEXT_BRIGHT,TR("X - Authenticator code","X - Autenticador"));
+        if(g_native.methods&NL_METHOD_SMS)ui_text(40,230,FS_BODY,COL_TEXT_BRIGHT,TR("Triangle - Send SMS","Triângulo - Enviar SMS"));
+        if(g_native.methods&NL_METHOD_BACKUP)ui_text(40,280,FS_BODY,COL_TEXT_BRIGHT,TR("Square - Backup code","Quadrado - Código de recuperação"));
+        ui_text(40,370,FS_BODY,COL_TEXT_MUTED,TR("Circle - Cancel","Círculo - Cancelar"));
         ui_text_clip(40,420,FS_SMALL,COL_TEXT_BRIGHT,g_msg,880);
-        ui_text(40,460,FS_SMALL,COL_TEXT_MUTED,"Wait for a fresh authenticator code before retrying.");
+        ui_text(40,460,FS_SMALL,COL_TEXT_MUTED,TR("Wait for a fresh authenticator code before retrying.","Aguarde um novo código antes de tentar."));
         return;
     }
     // White card behind the QR (left), instructions (right).
@@ -375,16 +375,17 @@ static void draw_qr(void)
         qr_draw(g_login.qr, 230, 285, 6);
     } else {
         ui_text_clip(20, 275, FS_BODY, COL_TEXT_MUTED,
-                g_msg[0] ? g_msg : "Preparing QR code...", 430);
+                g_msg[0] ? g_msg : TR("Preparing QR code...","Preparando QR Code..."), 430);
     }
 
-    ui_text_bold(470, 45, FS_TITLE, COL_TEXT_BRIGHT, "Log in to VitaDiscord");
+    ui_text_bold(470,45,FS_TITLE,COL_TEXT_BRIGHT,TR("Log in to VitaDiscord","Entrar no VitaDiscord"));
+    ui_text(470,70,FS_SMALL,COL_TEXT_MUTED,TR("Unofficial client for PS Vita","Cliente não oficial para PS Vita"));
 
     // Saved accounts (accounts.bin): tap one to log in; shown instead of the scan steps.
     s_qr_nacct = accounts_load(s_qr_accts, ACCOUNTS_MAX);
     int by;
     if (s_qr_nacct > 0) {
-        ui_text(470, 94, FS_SMALL, COL_TEXT_MUTED, "Saved accounts:");
+        ui_text(470, 94, FS_SMALL, COL_TEXT_MUTED, TR("Saved accounts:","Contas salvas:"));
         memset(s_qracct_hit, 0, sizeof s_qracct_hit);
         for (int i = 0; i < s_qr_nacct && i < 5; i++) {
             int ry = 116 + i * 30;
@@ -396,36 +397,36 @@ static void draw_qr(void)
         }
         by = 280;
     } else {
-        ui_text(470, 106, FS_BODY, COL_TEXT, "QR Code (default)");
-        ui_text(470, 142, FS_BODY, COL_TEXT, "1. Open Discord on your phone");
-        ui_text(470, 172, FS_BODY, COL_TEXT, "2. Settings -> Scan QR Code");
-        ui_text(470, 202, FS_BODY, COL_TEXT, "3. Scan and approve");
+        ui_text(470, 106, FS_BODY, COL_TEXT, TR("QR Code (default)","QR Code (principal)"));
+        ui_text(470, 142, FS_BODY, COL_TEXT, TR("1. Open Discord on your phone","1. Abra o Discord no celular"));
+        ui_text(470, 172, FS_BODY, COL_TEXT, TR("2. Settings -> Scan QR Code","2. Configurações > Escanear QR"));
+        ui_text(470, 202, FS_BODY, COL_TEXT, TR("3. Scan and approve","3. Escaneie e confirme"));
         by = 250;
     }
 
     // Official account sign-in takes place in the system browser.
     int bw = 440, bh = 38;
-    ui_rounded_rect(470, by, bw, bh, 9, COL_BLURPLE);
-    const char *web = "Email / password (native, experimental)";
-    ui_text_bold(470 + (bw-ui_text_bold_w(FS_BODY,web))/2, by+10, FS_BODY, COL_WHITE, web);
+    ui_rounded_rect(470,by,bw,bh,12,COL_ELEVATED);
+    const char *web = TR("Email / password (native, experimental)","Entrar com e-mail e senha");
+    ui_text_bold(470 + (bw-ui_text_bold_w(FS_BODY,web))/2, by+10, FS_BODY, COL_TEXT_BRIGHT, web);
     s_web_login_btn[0]=470; s_web_login_btn[1]=by; s_web_login_btn[2]=bw; s_web_login_btn[3]=bh;
-    ui_text(470, by+45, FS_SMALL, COL_TEXT_MUTED, "TOTP supported; CAPTCHA not yet supported.");
+    ui_text(470, by+45, FS_SMALL, COL_TEXT_MUTED, TR("TOTP supported; CAPTCHA not yet supported.","2FA disponível. CAPTCHA não integrado."));
     ui_rounded_rect(470, by+64, bw, 32, 8, COL_ELEVATED);
-    ui_text(484,by+72,FS_SMALL,COL_TEXT_BRIGHT,"Import session JSON (SELECT)");
+    ui_text(484,by+72,FS_SMALL,COL_TEXT_BRIGHT,TR("Import session JSON (SELECT)","Importar sessão JSON (SELECT)"));
     s_import_btn[0]=470;s_import_btn[1]=by+64;s_import_btn[2]=bw;s_import_btn[3]=32;
     ui_rounded_rect(470, by+104, bw, 32, 8, COL_ELEVATED);
-    ui_text(484, by+112, FS_SMALL, COL_TEXT, "Advanced: existing token");
+    ui_text(484, by+112, FS_SMALL, COL_TEXT, TR("Advanced: existing token","Avançado: token existente"));
     s_qrtoken_btn[0]=470; s_qrtoken_btn[1]=by+104; s_qrtoken_btn[2]=bw; s_qrtoken_btn[3]=32;
     ui_text_clip(470, by+143, FS_SMALL, COL_BLURPLE,
-        g_login.cancel_requested && g_login_active ? "Stopping login..." : ra_status(g_login.state), 440);
-    ui_text(470, by+163, FS_SMALL, COL_TEXT_MUTED, "X: QR | Triangle: account | Square: token");
+        g_login.cancel_requested && g_login_active ? TR("Stopping login...","Cancelando login...") : ra_status(g_login.state), 440);
+    ui_text(470, by+163, FS_SMALL, COL_TEXT_MUTED, TR("X: QR | Triangle: account | Square: token","X: QR / Triângulo: conta / Quadrado: token"));
     if (g_login.error[0] || (!g_login.have_qr && g_msg[0])) {
         // Reserve the bottom of the screen for the error, even with saved accounts.
         ui_rect(16, SCREEN_H - 48, SCREEN_W - 32, 36, COL_ELEVATED);
         ui_text_clip(26, SCREEN_H - 38, FS_SMALL, COL_TEXT_BRIGHT, g_login.error[0]?g_login.error:g_msg, SCREEN_W - 52);
     }
     if (g_login.user_display[0] && !g_login.error[0])
-        ui_text_clip(20, 470, FS_SMALL, COL_TEXT_MUTED, "Account recognized", 430);
+        ui_text_clip(20, 470, FS_SMALL, COL_TEXT_MUTED, TR("Account recognized","Conta reconhecida"), 430);
 }
 
 
@@ -449,7 +450,7 @@ static void pump_qr_login(void)
             // Stop on failure; retry is explicit, and error remains visible.
             g_login.have_qr = false;
             console_logf("[app] login attempt ended (%d)", st);
-            snprintf(g_msg, sizeof g_msg, "Login ended. Press X to retry.");
+            snprintf(g_msg, sizeof g_msg, TR("Login ended. Press X to retry.","Login encerrado. X para tentar novamente."));
         }
     }
 }
@@ -478,7 +479,7 @@ int main(void)
     if (!ui_init(freg, fsemi, fatlas)) console_logf("ui_init: font load FAILED");
     settings_load();  // load settings + apply theme/font before first draw
 
-    console_dbgf("VitaDiscord booting...");
+    console_dbgf(TR("VitaDiscord booting...","Iniciando VitaDiscord..."));
     // Bring up sceNet + net_lock before imagecache_init spawns its TLS worker.
     // ST_BOOT polls net_is_connected() while Wi-Fi associates.
     int net_mod_ok = (net_init() == 0);
@@ -632,7 +633,7 @@ int main(void)
                     g_token[0] = '\0';
                     g_me.username[0] = '\0';
                     begin_qr_login();
-                    snprintf(g_msg, sizeof(g_msg), "Discord signed you out \xE2\x80\x94 scan again.");
+                    snprintf(g_msg, sizeof(g_msg), TR("Discord signed you out \xE2\x80\x94 scan again.","Sessão encerrada pelo Discord. Entre novamente."));
                     break;
                 }
                 // Logout via the Settings -> Log Out button.
@@ -679,7 +680,7 @@ int main(void)
                 static int waitf = 0; waitf++;
                 vita2d_start_drawing();
                 vita2d_clear_screen();
-                draw_loading(waitf > 900 ? "Waiting for Wi-Fi\xE2\x80\xA6" : "Connecting\xE2\x80\xA6", frame);
+                draw_loading(waitf > 900 ? TR("Waiting for Wi-Fi\xE2\x80\xA6","Aguardando Wi-Fi...") : TR("Connecting\xE2\x80\xA6","Conectando..."), frame);
                 ui_prime_glyphs();  // start warming the glyph atlas
                 vita2d_end_drawing();
                 vita2d_swap_buffers();
@@ -693,7 +694,7 @@ int main(void)
             vita2d_clear_screen();
             if (pressed & SCE_CTRL_CIRCLE) g_validate_cancel = true;
             if (g_validate_cancel && g_validate_thread < 0) { g_validate_cancel = false; g_validate_tries = 0; begin_qr_login(); continue; }
-            draw_loading(g_validate_cancel ? "Cancelling request..." : "Fetching account JSON... (Circle: cancel)", frame);
+            draw_loading(g_validate_cancel ? TR("Cancelling request...","Cancelando requisição...") : TR("Fetching account JSON... (Circle: cancel)","Carregando conta... (Círculo: cancelar)"), frame);
             ui_prime_glyphs();
             vita2d_end_drawing();
             vita2d_swap_buffers();
@@ -704,7 +705,7 @@ int main(void)
         if (g_state == ST_HOME && !store_ready() && ((pressed & SCE_CTRL_CIRCLE) || (g_gateway_started && clock_ms()-g_gateway_started > 90000))) {
             console_logf("[app] gateway READY not received; returning to login (%s)", gateway_status());
             gateway_stop(); g_app_started = false; begin_qr_login();
-            snprintf(g_msg, sizeof g_msg, "Gateway not ready. Saved login kept."); continue;
+            snprintf(g_msg, sizeof g_msg, TR("Gateway not ready. Saved login kept.","Gateway indisponível. Sessão mantida.")); continue;
         }
 
         // Idle skip: redraw home only on input, change, or animation.
@@ -730,19 +731,19 @@ int main(void)
         vita2d_start_drawing();
         vita2d_clear_screen();
         switch (g_state) {
-            case ST_NONET: ui_text(60, 120, FS_HEADER, COL_RED, "No network. Check Wi-Fi and relaunch."); break;
+            case ST_NONET: ui_text(60, 120, FS_HEADER, COL_RED, TR("No network. Check Wi-Fi and relaunch.","Sem rede. Verifique o Wi-Fi e reinicie.")); break;
             case ST_QR:    draw_qr();      break;
             case ST_HOME: {
                 // Show the loading screen until READY has populated the store.
                 if (store_ready()) browser_draw();
                 else {
-                    char status[160]; snprintf(status, sizeof status, "Discord gateway: %s (Circle: return)", gateway_status());
+                    char status[160]; snprintf(status, sizeof status, TR("Discord gateway: %s (Circle: return)","Gateway Discord: %s (Círculo: voltar)"), gateway_status());
                     draw_loading(status, frame);
                     ui_prime_glyphs();  // warm the glyph atlas during the idle load
                 }
                 break;
             }
-            default:       draw_loading("Loading\xE2\x80\xA6", frame); break;
+            default:       draw_loading(TR("Loading\xE2\x80\xA6","Carregando..."), frame); break;
         }
         vita2d_end_drawing();
         inlinekbd_present();

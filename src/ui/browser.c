@@ -34,7 +34,7 @@ static long long now_ms(void)
     return (long long)(t.tick / 1000);
 }
 
-#define CL_VERSION "1.10 beta"  // shown in Settings > About
+#define CL_VERSION "1.11 beta"  // shown in Settings > About
 
 #define RAIL_W     64
 #define SIDE_X     RAIL_W
@@ -307,7 +307,7 @@ static int      s_set_av_r[4], s_set_name_r[4];
 static int      s_set_sw_r[4];  // Switch Account button
 #define SET_BTN_H 34
 #define SET_ROW_H  30           // appearance setting row height
-#define SET_NAPP    7           // appearance setting rows
+#define SET_NAPP    8           // appearance setting rows
 static int      s_set_app_r[SET_NAPP][4];  // appearance row hit rects
 static int      s_set_scroll;              // settings modal scroll (tall content)
 static int      s_set_scroll_max;
@@ -657,9 +657,9 @@ static void open_channel(const channel *c)
 #if VOICE_JOIN_ENABLE
         if (voice_active() && strcmp(voice_channel_id(), c->id) == 0) voice_leave();
         else if (voice_join(s_cur_guild_id, c->id, s_token, s_cacert) < 0)
-            set_toast("Voice join failed. See log.txt.");
+            set_toast(TR("Voice join failed. See log.txt.","Falha ao entrar na chamada. Veja log.txt."));
 #else
-        set_toast("Voice needs Discord's E2EE (DAVE) and is disabled in this build.");
+        set_toast(TR("Voice needs Discord's E2EE (DAVE) and is disabled in this build.","Voz desativada nesta versão (DAVE)."));
 #endif
         return;
     }
@@ -776,7 +776,7 @@ static void compose_with(const char *initial)
     snprintf(s_compose_cid, sizeof(s_compose_cid), "%s", cid);
     snprintf(s_compose_reply, sizeof(s_compose_reply), "%s", s_reply_to);
     if (inlinekbd_open(initial ? initial : "")) s_compose_active = true;
-    else set_toast("Keyboard unavailable. Try again or check log.txt.");
+    else set_toast(TR("Keyboard unavailable. Try again or check log.txt.","Teclado indisponível. Tente novamente."));
 }
 static void compose_message(void) { compose_with(""); }
 
@@ -798,7 +798,7 @@ void browser_ime_pump(void)
             else
                 code = discord_send_message(s_compose_cid, text, s_token, s_cacert);
             console_dbgf("[ui] send -> %d", code);
-            if (code < 200 || code >= 300) set_toast("Message not sent. Check connection and retry.");
+            if (code < 200 || code >= 300) set_toast(TR("Message not sent. Check connection and retry.","Mensagem não enviada. Verifique a conexão."));
         }
         s_reply_to[0] = '\0';  // consumed the reply target
     }
@@ -890,7 +890,7 @@ static void spawn_act(struct act *a)
 {
     SceUID th = sceKernelCreateThread("cl_act", act_thread, 0x40, 0x40000, 0, SCE_KERNEL_CPU_MASK_USER_1, NULL);
     if (th >= 0 && sceKernelStartThread(th, sizeof(a), &a)>=0)return;
-    if(th>=0)sceKernelDeleteThread(th);free(a);set_toast("Could not start action.");
+    if(th>=0)sceKernelDeleteThread(th);free(a);set_toast(TR("Could not start action.","Não foi possível iniciar a ação."));
 }
 
 // tap-to-vote on a poll: optimistically update the local counts, then PUT the
@@ -1037,7 +1037,7 @@ static void profile_edit_note(void)
     if (!s_prof_id[0]) return;
     const char *cur = store_get_note(s_prof_id);
     char t[256];
-    if (!ime_get_text("Note", cur ? cur : "", t, sizeof(t))) return;
+    if (!ime_get_text(TR("Note","Nota"), cur ? cur : "", t, sizeof(t))) return;
     store_lock(); store_set_note(s_prof_id, t); store_unlock();  // optimistic
     snprintf(s_note_uid, sizeof(s_note_uid), "%s", s_prof_id);
     snprintf(s_note_text, sizeof(s_note_text), "%s", t);
@@ -1096,11 +1096,11 @@ static int join_worker(SceSize sz, void *p)
     int code = discord_join_invite(s_join_code, s_token, s_cacert);
     console_dbgf("[ui] join invite '%s' -> %d", s_join_code, code);
     if (code == DISCORD_JOIN_CAPTCHA)
-        set_toast("Discord needs a captcha to join this server. Accept the invite from the official Discord app.");
+        set_toast(TR("Discord needs a captcha to join this server. Accept the invite from the official Discord app.","O Discord exige CAPTCHA. Aceite o convite no aplicativo oficial."));
     else if (code >= 200 && code < 300)
-        set_toast("Joined!");
+        set_toast(TR("Joined!","Entrou no servidor!"));
     else
-        set_toast("Couldn't join this server.");
+        set_toast(TR("Couldn't join this server.","Não foi possível entrar no servidor."));
     return sceKernelExitDeleteThread(0);
 }
 
@@ -1111,8 +1111,8 @@ static int srv_leave_worker(SceSize sz, void *p)
     console_dbgf("[ui] leave guild %s -> %d", s_srv_act_gid, code);
     if (code >= 200 && code < 300) {
         store_lock(); store_remove_guild(s_srv_act_gid); store_unlock();
-        set_toast("Left the server.");
-    } else set_toast("Couldn't leave the server.");
+        set_toast(TR("Left the server.","Você saiu do servidor."));
+    } else set_toast(TR("Couldn't leave the server.","Não foi possível sair do servidor."));
     return sceKernelExitDeleteThread(0);
 }
 static int s_srv_mute_want;
@@ -1120,8 +1120,8 @@ static int srv_mute_worker(SceSize sz, void *p)
 {
     (void)sz; (void)p; int muted = s_srv_mute_want;
     int code = discord_set_guild_muted(s_srv_act_gid, muted, s_token, s_cacert);
-    set_toast(code >= 200 && code < 300 ? (muted ? "Server muted." : "Server unmuted.")
-                                        : "Couldn't change mute.");
+    set_toast(code >= 200 && code < 300 ? (muted ? TR("Server muted.","Servidor silenciado.") : TR("Server unmuted.","Servidor reativado."))
+                                        : TR("Couldn't change mute.","Falha ao alterar o silêncio."));
     return sceKernelExitDeleteThread(0);
 }
 static int srv_invite_worker(SceSize sz, void *p)
@@ -1129,9 +1129,9 @@ static int srv_invite_worker(SceSize sz, void *p)
     (void)sz; (void)p;
     char code[40] = "";
     int rc = discord_create_invite(s_srv_act_cid, code, sizeof(code), s_token, s_cacert);
-    if (rc == 200 && code[0]) { char msg[80]; snprintf(msg, sizeof(msg), "Invite created: discord.gg/%s", code);
+    if (rc == 200 && code[0]) { char msg[80]; snprintf(msg, sizeof(msg), TR("Invite created: discord.gg/%s","Convite criado: discord.gg/%s"), code);
         set_toast(msg); }
-    else set_toast("Couldn't create an invite (need Create Invite permission).");
+    else set_toast(TR("Couldn't create an invite (need Create Invite permission).","Sem permissão para criar convite."));
     return sceKernelExitDeleteThread(0);
 }
 static void srv_spawn(int (*fn)(SceSize, void *))
@@ -1159,9 +1159,9 @@ static int mod_worker(SceSize sz, void *p)
     else if (s_mod_action == 2) code = discord_ban_member(s_mod_gid, s_mod_uid, s_token, s_cacert);
     else if (s_mod_action == 3) { char iso[40]; iso_utc_in(300, iso, sizeof(iso));
         code = discord_timeout_member(s_mod_gid, s_mod_uid, iso, s_token, s_cacert); }
-    const char *ok = s_mod_action == 1 ? "Member kicked." :
-                     s_mod_action == 2 ? "Member banned." : "Member timed out (5 min).";
-    set_toast(code >= 200 && code < 300 ? ok : "Action failed (check your permissions).");
+    const char *ok = s_mod_action == 1 ? TR("Member kicked.","Membro expulso.") :
+                     s_mod_action == 2 ? TR("Member banned.","Membro banido.") : TR("Member timed out (5 min).","Membro suspenso (5 min).");
+    set_toast(code >= 200 && code < 300 ? ok : TR("Action failed (check your permissions).","Falha na ação. Verifique as permissões."));
     return sceKernelExitDeleteThread(0);
 }
 
@@ -1175,8 +1175,8 @@ static int rolepick_worker(SceSize sz, void *p)
 {
     (void)sz; (void)p;
     int code = discord_member_role(s_rp_gid, s_rp_uid, s_rp_rid, s_rp_add, s_token, s_cacert);
-    set_toast(code >= 200 && code < 300 ? (s_rp_add ? "Role added." : "Role removed.")
-                                        : "Couldn't change role (check permissions).");
+    set_toast(code >= 200 && code < 300 ? (s_rp_add ? TR("Role added.","Cargo adicionado.") : TR("Role removed.","Cargo removido."))
+                                        : TR("Couldn't change role (check permissions).","Não foi possível alterar o cargo."));
     return sceKernelExitDeleteThread(0);
 }
 // open (or create) a DM with s_msg_uid, then ask the UI thread to navigate to it
@@ -1199,7 +1199,7 @@ static int msg_open_worker(SceSize sz, void *p)
         snprintf(s_open_dm_name, sizeof(s_open_dm_name), "%s", s_msg_name);
         snprintf(s_open_dm_av, 40, "%s", s_msg_av);
         s_open_dm_pending = 1;  // UI thread opens it next frame
-    } else set_toast("Couldn't open a DM.");
+    } else set_toast(TR("Couldn't open a DM.","Não foi possível abrir a conversa."));
     return sceKernelExitDeleteThread(0);
 }
 
@@ -1231,7 +1231,7 @@ static int create_guild_worker(SceSize sz, void *p)
 static void add_server_join(void)
 {
     char in[128];
-    if (!ime_get_text("Invite link or code", "", in, sizeof(in)) || !in[0]) return;
+    if (!ime_get_text(TR("Invite link or code","Link ou código do convite"), "", in, sizeof(in)) || !in[0]) return;
     const char *code = in, *slash = in;
     for (const char *q = in; *q; q++) if (*q == '/') slash = q + 1;
     if (slash != in) code = slash;
@@ -1248,7 +1248,7 @@ static void add_server_join(void)
 static void add_server_create(void)
 {
     char name[96];
-    if (!ime_get_text("Server name", "", name, sizeof(name)) || !name[0]) return;
+    if (!ime_get_text(TR("Server name","Nome do servidor"), "", name, sizeof(name)) || !name[0]) return;
     snprintf(s_new_guild_name, sizeof(s_new_guild_name), "%s", name);
     SceUID th = sceKernelCreateThread("cl_mkguild", create_guild_worker, 0x40, 0x40000, 0, SCE_KERNEL_CPU_MASK_USER_1, NULL);
     if (th >= 0) sceKernelStartThread(th, 0, NULL);
@@ -1431,7 +1431,7 @@ static int set_avatar_worker(SceSize sz, void *p)
 static void settings_edit_name(void)
 {
     char n[96];
-    if (!ime_get_text("Display name", store_me_name(), n, sizeof(n)) || !n[0]) return;
+    if (!ime_get_text(TR("Display name","Nome de exibição"), store_me_name(), n, sizeof(n)) || !n[0]) return;
     snprintf(s_new_name, sizeof(s_new_name), "%s", n);
     SceUID th = sceKernelCreateThread("cl_setname", set_name_worker, 0x40, 0x40000, 0, SCE_KERNEL_CPU_MASK_USER_1, NULL);
     if (th >= 0) sceKernelStartThread(th, 0, NULL);
@@ -1528,21 +1528,21 @@ static void new_forum_post(void)
 // submit the New Post form: validate, POST, refresh on success
 static void np_submit(void)
 {
-    if (!s_np_title[0]) { snprintf(s_forum_status, sizeof(s_forum_status), "Enter a title"); return; }
+    if (!s_np_title[0]) { snprintf(s_forum_status, sizeof(s_forum_status), TR("Enter a title","Digite um título")); return; }
     if (s_np_tag_required && s_np_tagsel < 0) {
-        snprintf(s_forum_status, sizeof(s_forum_status), "Pick a tag"); return; }
+        snprintf(s_forum_status, sizeof(s_forum_status), TR("Pick a tag","Escolha uma etiqueta")); return; }
     const char *tag = (s_np_tagsel >= 0) ? s_np_tag_ids[s_np_tagsel] : NULL;
     int code = discord_create_forum_post(s_forum_id, s_np_title, s_np_content, tag,
                                          s_token, s_cacert);
     console_dbgf("[ui] new forum post -> %d", code);
     if (code >= 200 && code < 300) {
         s_np_open = false;
-        snprintf(s_forum_status, sizeof(s_forum_status), "Post created");
+        snprintf(s_forum_status, sizeof(s_forum_status), TR("Post created","Publicação criada"));
         s_forum_n = 0; s_forum_loading = true;  // refresh the post list
         SceUID th = sceKernelCreateThread("cl_forum", forum_worker, 0x40, 0x100000, 0, SCE_KERNEL_CPU_MASK_USER_1, NULL);
         if (th >= 0) sceKernelStartThread(th, 0, NULL); else s_forum_loading = false;
     } else {
-        snprintf(s_forum_status, sizeof(s_forum_status), "Failed (%d)", code);
+        snprintf(s_forum_status, sizeof(s_forum_status), TR("Failed (%d)","Falhou (%d)"), code);
     }
 }
 
@@ -1631,7 +1631,7 @@ static void friend_act(int kind, const char *id, const char *username)
 static void add_friend_prompt(void)
 {
     char uname[80];
-    if (!ime_get_text("Add friend by username", "", uname, sizeof(uname)) || !uname[0]) return;
+    if (!ime_get_text(TR("Add friend by username","Adicionar amigo pelo usuário"), "", uname, sizeof(uname)) || !uname[0]) return;
     friend_act(2, NULL, uname);
 }
 // ask before removing a friend / cancelling / ignoring a request
@@ -1639,12 +1639,12 @@ static void confirm_friend_remove(int idx)
 {
     if (idx < 0 || idx >= s_friends_n) return;
     int t = s_friends[idx].type; const char *nm = s_friends[idx].name;
-    if (t == 4)      { snprintf(s_confirm_msg, sizeof(s_confirm_msg), "Cancel your friend request to %s?", nm);
-                       snprintf(s_confirm_yes, sizeof(s_confirm_yes), "Cancel Request"); }
-    else if (t == 3) { snprintf(s_confirm_msg, sizeof(s_confirm_msg), "Ignore the friend request from %s?", nm);
-                       snprintf(s_confirm_yes, sizeof(s_confirm_yes), "Ignore"); }
-    else             { snprintf(s_confirm_msg, sizeof(s_confirm_msg), "Remove %s from your friends?", nm);
-                       snprintf(s_confirm_yes, sizeof(s_confirm_yes), "Remove"); }
+    if (t == 4)      { snprintf(s_confirm_msg, sizeof(s_confirm_msg), TR("Cancel your friend request to %s?","Cancelar pedido de amizade para %s?"), nm);
+                       snprintf(s_confirm_yes, sizeof(s_confirm_yes), TR("Cancel Request","Cancelar pedido")); }
+    else if (t == 3) { snprintf(s_confirm_msg, sizeof(s_confirm_msg), TR("Ignore the friend request from %s?","Ignorar pedido de amizade de %s?"), nm);
+                       snprintf(s_confirm_yes, sizeof(s_confirm_yes), TR("Ignore","Ignorar")); }
+    else             { snprintf(s_confirm_msg, sizeof(s_confirm_msg), TR("Remove %s from your friends?","Remover %s dos seus amigos?"), nm);
+                       snprintf(s_confirm_yes, sizeof(s_confirm_yes), TR("Remove","Remover")); }
     snprintf(s_confirm_fid, sizeof(s_confirm_fid), "%s", s_friends[idx].id);
     s_confirm_open = 1;
 }
@@ -1730,7 +1730,7 @@ static void open_search(void)
 {
     if (!s_cur_guild_id[0]) return;  // guild-scoped search
     char q[128];
-    if (!ime_get_text("Search messages", "", q, sizeof(q)) || !q[0]) return;
+    if (!ime_get_text(TR("Search messages","Buscar mensagens"), "", q, sizeof(q)) || !q[0]) return;
     snprintf(s_search_q, sizeof(s_search_q), "%s", q);
     snprintf(s_search_gid, sizeof(s_search_gid), "%s", s_cur_guild_id);
     collect_search_users(q);
@@ -1798,7 +1798,7 @@ static void open_pins(void)
 static void edit_bio(void)
 {
     char buf[256];
-    if (ime_get_text("Bio", s_me_bio, buf, sizeof(buf))) {
+    if (ime_get_text(TR("Bio","Biografia"), s_me_bio, buf, sizeof(buf))) {
         int code = discord_set_bio(buf, s_token, s_cacert);
         if (code >= 200 && code < 300) snprintf(s_me_bio, sizeof(s_me_bio), "%s", buf);
         console_dbgf("[ui] set bio -> %d", code);
@@ -1872,7 +1872,7 @@ static void menu_do(int sel)
         s_menu = 0; compose_message(); return;
     case ACT_THREAD: {
         char name[96];
-        if (ime_get_text("Thread name", "", name, sizeof(name)) && name[0]) {
+        if (ime_get_text(TR("Thread name","Nome do tópico"), "", name, sizeof(name)) && name[0]) {
             struct act *a = calloc(1, sizeof(*a)); if (a) {
                 a->kind = 5; snprintf(a->cid, 24, "%s", cid);
                 snprintf(a->mid, 24, "%s", s_act_msg);
@@ -1885,14 +1885,14 @@ static void menu_do(int sel)
     case ACT_COPY: {
         char buf[2048]; store_msg_content(s_act_msg, buf, sizeof(buf));
         int r = buf[0] ? clipboard_set_utf8(buf) : -1;
-        set_toast(r == 0 ? "Copied to clipboard." : "Nothing to copy.");
+        set_toast(r == 0 ? TR("Copied to clipboard.","Copiado.") : TR("Nothing to copy.","Nada para copiar."));
         s_menu = 0; return; }
     case ACT_COPYLINK: {
         char url[160];
         snprintf(url, sizeof(url), "https://discord.com/channels/%s/%s/%s",
                  s_cur_guild_id[0] ? s_cur_guild_id : "@me", cid, s_act_msg);
         int r = clipboard_set_utf8(url);
-        set_toast(r == 0 ? "Message link copied." : "Couldn't copy link.");
+        set_toast(r == 0 ? TR("Message link copied.","Link copiado.") : TR("Couldn't copy link.","Não foi possível copiar o link."));
         s_menu = 0; return; }
     case ACT_PUBLISH: {
         struct act *a = calloc(1, sizeof(*a)); if (a) {
@@ -1903,12 +1903,12 @@ static void menu_do(int sel)
         struct act *a = calloc(1, sizeof(*a)); if (a) {
             a->kind = 8; a->arg = 1; snprintf(a->cid, 24, "%s", cid);
             snprintf(a->mid, 24, "%s", s_act_msg); spawn_act(a); }
-        set_toast("Message pinned.");
+        set_toast(TR("Message pinned.","Mensagem fixada."));
         s_menu = 0; return; }
     case ACT_EDIT: {
         char cur[1024]; store_msg_content(s_act_msg, cur, sizeof(cur));
         char text[1024];
-        if (ime_get_text("Edit message", cur, text, sizeof(text))) {
+        if (ime_get_text(TR("Edit message","Editar mensagem"), cur, text, sizeof(text))) {
             struct act *a = calloc(1, sizeof(*a)); if (a) {
                 a->kind = 2; snprintf(a->cid, 24, "%s", cid);
                 snprintf(a->mid, 24, "%s", s_act_msg);
@@ -1943,7 +1943,7 @@ static void menu_react(int idx)
 void browser_input(unsigned pressed, unsigned held, int ly)
 {
     int completed=__atomic_exchange_n(&s_act_done,0,__ATOMIC_ACQ_REL);
-    if(completed){int rc=__atomic_load_n(&s_act_result,__ATOMIC_RELAXED);char msg[96];snprintf(msg,sizeof msg,"%s: %s (HTTP %d)",completed==1?"Reaction":"Forward",rc>=200&&rc<300?"OK":"failed",rc);set_toast(msg);}
+    if(completed){int rc=__atomic_load_n(&s_act_result,__ATOMIC_RELAXED);char msg[96];snprintf(msg,sizeof msg,"%s: %s (HTTP %d)",completed==1?TR("Reaction","Reação"):TR("Forward","Encaminhar"),rc>=200&&rc<300?"OK":TR("failed","falhou"),rc);set_toast(msg);}
     // compose is modal: ignore app buttons while the inline keyboard is up
     if (s_compose_active) {
         if (pressed & SCE_CTRL_START) { inlinekbd_close(); s_compose_active = false; }
@@ -2320,10 +2320,10 @@ void browser_touch(int x, int y, int dy, bool tap)
         if (tap) {
             #define IN_R(r) (x>=(r)[0] && x<(r)[0]+(r)[2] && y>=(r)[1] && y<(r)[1]+(r)[3])
             if (IN_R(s_np_title_r)) {
-                char t[128]; if (ime_get_text("Title", s_np_title, t, sizeof(t)))
+                char t[128]; if (ime_get_text(TR("Title","Título"), s_np_title, t, sizeof(t)))
                     snprintf(s_np_title, sizeof(s_np_title), "%s", t);
             } else if (IN_R(s_np_content_r)) {
-                char t[512]; if (ime_get_text("Message", s_np_content, t, sizeof(t)))
+                char t[512]; if (ime_get_text(TR("Message","Mensagem"), s_np_content, t, sizeof(t)))
                     snprintf(s_np_content, sizeof(s_np_content), "%s", t);
             } else if (IN_R(s_np_post_r)) {
                 np_submit();
@@ -2396,7 +2396,7 @@ void browser_touch(int x, int y, int dy, bool tap)
             } else if (in_cs) {
                 // Init with current so Cancel keeps it; a confirmed empty clears it.
                 char t[128]; snprintf(t, sizeof(t), "%s", s_me_custom);
-                ime_get_text("Custom status", s_me_custom, t, sizeof(t));
+                ime_get_text(TR("Custom status","Status personalizado"), s_me_custom, t, sizeof(t));
                 snprintf(s_me_custom, sizeof(s_me_custom), "%s", t);
                 gateway_set_custom_status(s_me_custom);
             } else if (app_hit >= 0) {
@@ -2411,6 +2411,7 @@ void browser_touch(int x, int y, int dy, bool tap)
                 case 4: g_settings.clock_24h ^= 1; break;
                 case 5: g_settings.open_last ^= 1; break;
                 case 6: g_settings.low_battery ^= 1; break;
+                case 7: g_settings.language ^= 1; break;
                 }
                 settings_save();
             } else if (inbtn && y >= s_set_eb_y && y < s_set_eb_y + SET_BTN_H) {
@@ -2664,6 +2665,23 @@ void browser_touch(int x, int y, int dy, bool tap)
 }
 
 
+static void nav_symbol(int cx,int cy,int kind,unsigned col,unsigned bg)
+{
+    if(kind==0){
+        ui_rounded_rect(cx-10,cy-7,20,14,5,col);
+        ui_rect(cx-6,cy+5,4,5,col);
+        for(int j=0;j<3;j++)vita2d_draw_fill_circle(cx-5+j*5,cy,1.3f,bg);
+    }else if(kind==1){
+        vita2d_draw_fill_circle(cx-4,cy-5,4,col);
+        vita2d_draw_fill_circle(cx+5,cy-3,3,col);
+        ui_rounded_rect(cx-11,cy+1,14,7,4,col);
+        ui_rounded_rect(cx+3,cy+2,8,6,3,col);
+    }else{
+        vita2d_draw_fill_circle(cx,cy-5,5,col);
+        ui_rounded_rect(cx-9,cy+2,18,8,5,col);
+    }
+}
+
 static void draw_rail(guild *gs, int gcount)
 {
     ui_rect(0, 0, RAIL_W, SCREEN_H, COL_GUILDBAR);
@@ -2674,8 +2692,8 @@ static void draw_rail(guild *gs, int gcount)
     if (home_sel) ui_rect(0, hy - 22, 4, 44, COL_WHITE);
     ui_rounded_rect(RAIL_W / 2 - 22, hy - 22, 44, 44, home_sel ? 15 : 22,
                     home_sel ? COL_BLURPLE : COL_ELEVATED);
-    int aw = ui_text_w(FS_HEADER, "@");
-    ui_text_bold(RAIL_W / 2 - aw / 2, hy - 12, FS_HEADER, COL_WHITE, "@");
+    /* Home icon rendered as a chat bubble. */
+    nav_symbol(RAIL_W/2,hy,0,COL_WHITE,home_sel?COL_BLURPLE:COL_ELEVATED);
     ui_rect(14, hy + 32, RAIL_W - 28, 2, COL_CHAT);  // divider
 
     if (s_rail_scroll > rail_max_scroll(gcount)) s_rail_scroll = rail_max_scroll(gcount);
@@ -2735,7 +2753,7 @@ static void draw_rail(guild *gs, int gcount)
     if (home_sel) ui_rect(0, hy - 22, 4, 44, COL_WHITE);
     ui_rounded_rect(RAIL_W / 2 - 22, hy - 22, 44, 44, home_sel ? 15 : 22,
                     home_sel ? COL_BLURPLE : COL_ELEVATED);
-    ui_text_bold(RAIL_W / 2 - aw / 2, hy - 12, FS_HEADER, COL_WHITE, "@");
+    nav_symbol(RAIL_W/2,hy,0,COL_WHITE,home_sel?COL_BLURPLE:COL_ELEVATED);
     ui_rect(14, hy + 32, RAIL_W - 28, 2, COL_CHAT);
 
     // User area at the bottom: your avatar -> Settings (masks scrolled guilds).
@@ -2782,7 +2800,7 @@ static void draw_sidebar(guild *g, bool home)
             bool sel = (s_chan_sel < s_sel_count && s_selectable[s_chan_sel] == r);
             bool unread = row->ch->unread;
             int  mentions = row->ch->mentions;
-            if (sel) ui_rounded_rect(SIDE_X + 7, y + 1, SIDE_W - 14, rowh - 3, 10, COL_SELECTED);
+            if (sel) {ui_rounded_rect(SIDE_X+7,y+2,SIDE_W-14,rowh-4,12,COL_SELECTED);ui_rounded_rect(SIDE_X+7,y+7,3,rowh-14,2,COL_BLURPLE);}
             int text_y = y + (rowh - FS_CHANNEL) / 2 - 2;
             // unread pill on the far left
             if (unread && !sel)
@@ -2858,7 +2876,7 @@ static void draw_sidebar(guild *g, bool home)
     }
 
     ui_text_bold_clip(SIDE_X + 14, 14, FS_HEADER, COL_TEXT_BRIGHT,
-                      home ? "Direct Messages" : (g ? g->name : "No servers"),
+                      home ? TR("Direct Messages","Mensagens diretas") : (g ? g->name : TR("No servers","Sem servidores")),
                       home ? SIDE_W - 92 : SIDE_W - 100);
     // Boost-tier badge in the header's bottom-right (pink pill, "Lv N").
     if (!home && g && g->premium_tier > 0) {
@@ -2871,7 +2889,7 @@ static void draw_sidebar(guild *g, bool home)
     if (home) {  // Friends button in the header
         int fbw = 64, fbx = SIDE_X + SIDE_W - fbw - 8, fby = 11, fbh = 22;
         ui_rounded_rect(fbx, fby, fbw, fbh, 6, COL_ELEVATED);
-        ui_text(fbx + 8, fby + 4, FS_TINY, COL_TEXT_BRIGHT, "Friends");
+        ui_text_clip(fbx+6,fby+4,FS_TINY,COL_TEXT_BRIGHT,TR("Friends","Amigos"),fbw-12);
         s_friends_btn[0] = fbx; s_friends_btn[1] = fby;
         s_friends_btn[2] = fbw; s_friends_btn[3] = fbh;
     } else {
@@ -2885,14 +2903,14 @@ static void draw_sidebar(guild *g, bool home)
         if (unread) {
             int bw = 84, bx = SIDE_X + SIDE_W - bw - 8, by = 11, bh = 22;
             ui_rounded_rect(bx, by, bw, bh, 6, COL_ELEVATED);
-            ui_text(bx + 8, by + 4, FS_TINY, COL_TEXT_BRIGHT, "\xE2\x9C\x93 Mark Read");
+            ui_text(bx + 8, by + 4, FS_TINY, COL_TEXT_BRIGHT, TR("\xE2\x9C\x93 Mark Read","Marcar lido"));
             s_markread_btn[0] = bx; s_markread_btn[1] = by; s_markread_btn[2] = bw; s_markread_btn[3] = bh;
         }
     }
 
     if (home && s_sel_count == 0)
         ui_text(SIDE_X + 14, TOPBAR_H + 14, FS_SMALL, COL_TEXT_MUTED,
-                "No conversations yet.");
+                TR("No conversations yet.","Nenhuma conversa."));
 
     // Mobile-style bottom navigation; the list is clipped above this strip.
     int nav_y = SCREEN_H - NAV_H;
@@ -2902,25 +2920,25 @@ static void draw_sidebar(guild *g, bool home)
         ui_rect(SIDE_X, vy, SIDE_W, VOICE_BAR_H, COL_ELEVATED);
         ui_text_bold_clip(SIDE_X + 10, vy + 3, FS_SMALL,
                           voice_connected() ? COL_GREEN : COL_TEXT_BRIGHT,
-                          voice_connected() ? "Voice connected" : "Connecting voice", SIDE_W - 112);
+                          voice_connected() ? TR("Voice connected","Voz conectada") : TR("Connecting voice","Conectando voz"), SIDE_W - 112);
         ui_text_clip(SIDE_X + 10, vy + 22, FS_TINY, COL_TEXT_MUTED,
                      voice_status(), SIDE_W - 112);
         ui_rounded_rect(SIDE_X + SIDE_W - 100, vy + 6, 46, 32, 10, COL_SELECTED);
         ui_text(SIDE_X + SIDE_W - 95, vy + 15, FS_TINY, COL_TEXT_BRIGHT,
-                voice_audio_muted() ? "Unmute" : "Mute");
+                voice_audio_muted() ? TR("Unmute","Ativar") : TR("Mute","Mudo"));
         ui_rounded_rect(SIDE_X + SIDE_W - 48, vy + 6, 42, 32, 10, COL_RED);
-        ui_text(SIDE_X + SIDE_W - 41, vy + 15, FS_TINY, COL_WHITE, "Leave");
+        ui_text(SIDE_X + SIDE_W - 41, vy + 15, FS_TINY, COL_WHITE, TR("Leave","Sair"));
     }
     ui_rect(SIDE_X, nav_y, SIDE_W, 1, COL_DIVIDER);
-    const char *labels[] = { "Messages", "Friends", "You" };
-    const char *icons[] = { "@", "+", "o" };
+    const char *labels[] = { TR("Messages","Conversas"), TR("Friends","Amigos"), TR("You","Você") };
+    /* Native lightweight navigation icons. */
     for (int i = 0; i < 3; i++) {
         int left = SIDE_X + i * SIDE_W / 3;
         int right = SIDE_X + (i + 1) * SIDE_W / 3;
         int center = (left + right) / 2;
         unsigned col = i == 0 && home ? COL_BLURPLE : COL_TEXT_MUTED;
         if (i == 0 && home) ui_rounded_rect(left + 6, nav_y + 4, right-left-12, 39, 12, COL_ELEVATED);
-        ui_text_bold(center - ui_text_bold_w(FS_HEADER, icons[i]) / 2, nav_y + 3, FS_HEADER, col, icons[i]);
+        nav_symbol(center,nav_y+14,i,col,i==0&&home?COL_ELEVATED:COL_GUILDBAR);
         ui_text_bold(center - ui_text_bold_w(FS_TINY, labels[i]) / 2, nav_y + 26, FS_TINY, col, labels[i]);
     }
 }
@@ -3125,7 +3143,7 @@ static void draw_message_image(int x, int y, const message *m, int tw)
         vita2d_draw_texture_scale(t, x, y, (float)dw / ntw, (float)dh / nth);
     } else {
         ui_rounded_rect(x, y, dw, dh, 8, COL_SIDEBAR);
-        const char *label = "[ Image ]";
+        const char *label = TR("[ Image ]","[ Imagem ]");
         int lw = ui_text_w(FS_SMALL, label);
         ui_text(x + dw / 2 - lw / 2, y + dh / 2 - 8, FS_SMALL, COL_TEXT_MUTED, label);
     }
@@ -3149,7 +3167,7 @@ static void draw_message_video(int x, int y, const message *m, int tw)
     int pcx = x + dw / 2, pcy = y + dh / 2;
     vita2d_draw_fill_circle(pcx, pcy, 24, RGBA8(0, 0, 0, 0xB0));
     ui_text_bold(pcx - 9, pcy - 18, FS_TITLE, COL_WHITE, "\xE2\x96\xB6");  // play
-    ui_text(x + 8, y + dh - 22, FS_TINY, COL_WHITE, "Video");
+    ui_text(x + 8, y + dh - 22, FS_TINY, COL_WHITE, TR("Video","Vídeo"));
 }
 
 #define INV_TILE_W 380
@@ -3161,14 +3179,14 @@ static void draw_invite_tile(int x, int y, const message *m, int tw)
     int w = tw < INV_TILE_W ? tw : INV_TILE_W, h = INV_TILE_H;
     ui_rounded_rect(x, y, w, h, 8, COL_SIDEBAR);
     struct inv_entry *e = inv_get(m->invite_code);
-    ui_text_bold(x + 12, y + 8, FS_TINY, COL_TEXT_MUTED, "YOU'VE BEEN INVITED TO JOIN A SERVER");
+    ui_text_bold(x + 12, y + 8, FS_TINY, COL_TEXT_MUTED, TR("YOU'VE BEEN INVITED TO JOIN A SERVER","VOCÊ RECEBEU UM CONVITE"));
 
     if (!e || e->state == 1) {
-        ui_text(x + 12, y + 40, FS_SMALL, COL_TEXT_MUTED, "Loading invite...");
+        ui_text(x + 12, y + 40, FS_SMALL, COL_TEXT_MUTED, TR("Loading invite...","Carregando convite..."));
         return;
     }
     if (e->state == 3) {
-        ui_text(x + 12, y + 40, FS_SMALL, COL_TEXT_MUTED, "Invite invalid or expired.");
+        ui_text(x + 12, y + 40, FS_SMALL, COL_TEXT_MUTED, TR("Invite invalid or expired.","Convite inválido ou expirado."));
         return;
     }
     discord_invite *iv = &e->info;
@@ -3186,7 +3204,7 @@ static void draw_invite_tile(int x, int y, const message *m, int tw)
             if (dhh > h) ui_rect(x, y + h, w, dhh - h, COL_CHAT);  // mask spill
             ui_rect(x, y, w, h, RGBA8(0x0e, 0x0f, 0x11, 0xC0));  // dim overlay
             ui_rounded_rect(x, y, w, 18, 8, COL_SIDEBAR);  // re-round top
-            ui_text_bold(x + 12, y + 8, FS_TINY, COL_TEXT_MUTED, "YOU'VE BEEN INVITED TO JOIN A SERVER");
+            ui_text_bold(x + 12, y + 8, FS_TINY, COL_TEXT_MUTED, TR("YOU'VE BEEN INVITED TO JOIN A SERVER","VOCÊ RECEBEU UM CONVITE"));
         }
     }
     // Server icon.
@@ -3205,7 +3223,7 @@ static void draw_invite_tile(int x, int y, const message *m, int tw)
     int joined = store_find_guild(iv->guild_id) != NULL;
     int bw = 74, bx = x + w - bw - 12, by = y + h / 2 - 14, bh = 28;
     ui_rounded_rect(bx, by, bw, bh, 6, joined ? COL_ELEVATED : COL_GREEN);
-    const char *bl = joined ? "Joined" : "Join";
+    const char *bl = joined ? TR("Joined","Entrou") : TR("Join","Entrar");
     ui_text_bold(bx + bw / 2 - ui_text_bold_w(FS_SMALL, bl) / 2, by + 6, FS_SMALL, COL_WHITE, bl);
     if (s_ninvhit < 16) {
         inv_hit *ih = &s_invhit[s_ninvhit++];
@@ -3471,8 +3489,8 @@ static long civil_days(int y, int mo, int d)
 
 static void date_label(const char *ts, char *out, size_t n)
 {
-    static const char *mon[12] = { "January","February","March","April","May",
-        "June","July","August","September","October","November","December" };
+    const char *mon[12] = { TR("January","Janeiro"),TR("February","Fevereiro"),TR("March","Março"),TR("April","Abril"),TR("May","Maio"),
+        TR("June","Junho"),TR("July","Julho"),TR("August","Agosto"),TR("September","Setembro"),TR("October","Outubro"),TR("November","Novembro"),TR("December","Dezembro") };
     out[0] = '\0';
     if (!ts || strlen(ts) < 10 || ts[4] != '-' || ts[7] != '-') return;
     int yr = (ts[0]-'0')*1000 + (ts[1]-'0')*100 + (ts[2]-'0')*10 + (ts[3]-'0');
@@ -3482,8 +3500,8 @@ static void date_label(const char *ts, char *out, size_t n)
     // "Today" / "Yesterday" relative to the console's UTC date.
     SceDateTime now; sceRtcGetCurrentClock(&now, 0);
     long diff = civil_days(now.year, now.month, now.day) - civil_days(yr, mo, da);
-    if (diff == 0)      snprintf(out, n, "Today");
-    else if (diff == 1) snprintf(out, n, "Yesterday");
+    if (diff == 0)      snprintf(out, n, TR("Today","Hoje"));
+    else if (diff == 1) snprintf(out, n, TR("Yesterday","Ontem"));
     else                snprintf(out, n, "%s %d, %d", mon[mo-1], da, yr);
 }
 
@@ -3557,12 +3575,12 @@ static void draw_friends_panel(void)
     store_unlock();
 
     if (fc == 0)
-        ui_text(x0 + 14, TOPBAR_H + 14, FS_SMALL, COL_TEXT_MUTED, "No friends");
+        ui_text(x0 + 14, TOPBAR_H + 14, FS_SMALL, COL_TEXT_MUTED, TR("No friends","Sem amigos"));
 
     // Header on top (masks rows scrolled up into it).
     ui_rect(x0, 0, MEMBER_W, TOPBAR_H, COL_SIDEBAR);
-    char hdr[40]; snprintf(hdr, sizeof(hdr), "FRIENDS \xE2\x80\x94 %d online", online);
-    ui_text_bold(x0 + 14, 14, FS_TINY, COL_TEXT_MUTED, fc ? hdr : "FRIENDS");
+    char hdr[40]; snprintf(hdr, sizeof(hdr), TR("FRIENDS \xE2\x80\x94 %d online","AMIGOS - %d online"), online);
+    ui_text_bold(x0 + 14, 14, FS_TINY, COL_TEXT_MUTED, fc ? hdr : TR("FRIENDS","AMIGOS"));
     ui_rect(x0, TOPBAR_H, MEMBER_W, 1, COL_GUILDBAR);
 }
 
@@ -3622,16 +3640,16 @@ static void draw_members(void)
     store_unlock();
 
     if (ml_timeout) {  // two lines -- the panel is too narrow for one
-        ui_text(x0 + 14, TOPBAR_H + 14, FS_SMALL, COL_TEXT_MUTED, "Couldn't load");
-        ui_text(x0 + 14, TOPBAR_H + 30, FS_SMALL, COL_TEXT_MUTED, "member list.");
+        ui_text(x0 + 14, TOPBAR_H + 14, FS_SMALL, COL_TEXT_MUTED, TR("Couldn't load","Não foi possível carregar"));
+        ui_text(x0 + 14, TOPBAR_H + 30, FS_SMALL, COL_TEXT_MUTED, TR("member list.","a lista de membros."));
     } else if (stale || mc == 0) {
-        ui_text(x0 + 14, TOPBAR_H + 14, FS_SMALL, COL_TEXT_MUTED, "Loading members\xE2\x80\xA6");
+        ui_text(x0 + 14, TOPBAR_H + 14, FS_SMALL, COL_TEXT_MUTED, TR("Loading members\xE2\x80\xA6","Carregando membros..."));
     }
 
     // Header on top (masks rows scrolled up into it).
     ui_rect(x0, 0, MEMBER_W, TOPBAR_H, COL_SIDEBAR);
-    char hdr[32]; snprintf(hdr, sizeof(hdr), "MEMBERS \xE2\x80\x94 %d", members);
-    ui_text_bold(x0 + 14, 14, FS_TINY, COL_TEXT_MUTED, mc ? hdr : "MEMBERS");
+    char hdr[32]; snprintf(hdr, sizeof(hdr), TR("MEMBERS \xE2\x80\x94 %d","MEMBROS - %d"), members);
+    ui_text_bold(x0 + 14, 14, FS_TINY, COL_TEXT_MUTED, mc ? hdr : TR("MEMBERS","MEMBROS"));
     ui_rect(x0, TOPBAR_H, MEMBER_W, 1, COL_GUILDBAR);
 }
 
@@ -3660,29 +3678,29 @@ static void draw_topbar(const channel *cc, int msg_w)
             rx = ax;
         }
         // Pins
-        int pw = ui_text_bold_w(FS_SMALL, "Pins") + 20;
+        int pw = ui_text_bold_w(FS_SMALL, TR("Pins","Fixadas")) + 20;
         int px = rx - pw - 8;
         ui_rounded_rect(px, 9, pw, 24, 8, COL_ELEVATED);
-        ui_text_bold(px + 10, 14, FS_SMALL, COL_TEXT_BRIGHT, "Pins");
+        ui_text_bold(px + 10, 14, FS_SMALL, COL_TEXT_BRIGHT, TR("Pins","Fixadas"));
         s_pin_btn_x0 = px; s_pin_btn_x1 = px + pw;
         rx = px;
         // Search (guild view).
         s_search_btn_x0 = s_search_btn_x1 = -1;
         if (s_guild >= 0) {
-            int sw = ui_text_bold_w(FS_SMALL, "Search") + 20;
+            int sw = ui_text_bold_w(FS_SMALL, TR("Search","Buscar")) + 20;
             int sx = rx - sw - 8;
             ui_rounded_rect(sx, 9, sw, 24, 8, COL_ELEVATED);
-            ui_text_bold(sx + 10, 14, FS_SMALL, COL_TEXT_BRIGHT, "Search");
+            ui_text_bold(sx + 10, 14, FS_SMALL, COL_TEXT_BRIGHT, TR("Search","Buscar"));
             s_search_btn_x0 = sx; s_search_btn_x1 = sx + sw;
             rx = sx;
         }
         // Threads (text/announce).
         s_thr_btn_x0 = s_thr_btn_x1 = -1;
         if (c->type == CH_TEXT || c->type == CH_ANNOUNCE) {
-            int tw2 = ui_text_bold_w(FS_SMALL, "Threads") + 20;
+            int tw2 = ui_text_bold_w(FS_SMALL, TR("Threads","Tópicos")) + 20;
             int tx2 = rx - tw2 - 8;
             ui_rounded_rect(tx2, 9, tw2, 24, 8, COL_ELEVATED);
-            ui_text_bold(tx2 + 10, 14, FS_SMALL, COL_TEXT_BRIGHT, "Threads");
+            ui_text_bold(tx2 + 10, 14, FS_SMALL, COL_TEXT_BRIGHT, TR("Threads","Tópicos"));
             s_thr_btn_x0 = tx2; s_thr_btn_x1 = tx2 + tw2;
             rx = tx2;
         }
@@ -3722,7 +3740,7 @@ static void draw_topbar(const channel *cc, int msg_w)
     } else {
         ui_text_bold(g_msg_x + 8, 14, FS_HEADER, COL_TEXT_MUTED, s_channels_collapsed ? ">" : "<");
         s_chtoggle_r[0] = g_msg_x; s_chtoggle_r[1] = 0; s_chtoggle_r[2] = 26; s_chtoggle_r[3] = TOPBAR_H;
-        ui_text(g_msg_x + 36, 14, FS_HEADER, COL_TEXT_MUTED, "Select a channel");
+        ui_text(g_msg_x + 36, 14, FS_HEADER, COL_TEXT_MUTED, TR("Select a channel","Selecione um canal"));
     }
 }
 
@@ -3730,24 +3748,24 @@ static void draw_topbar(const channel *cc, int msg_w)
 static void draw_forum(int msg_w)
 {
     int pane_top = TOPBAR_H + 12, pane_bot = SCREEN_H - 12;
-    ui_text_bold(g_msg_x + 16, pane_top, FS_TINY, COL_TEXT_MUTED, "POSTS");
+    ui_text_bold(g_msg_x + 16, pane_top, FS_TINY, COL_TEXT_MUTED, TR("POSTS","PUBLICAÇÕES"));
     if (s_forum_status[0])
         ui_text(g_msg_x + 70, pane_top, FS_TINY, COL_TEXT_MUTED, s_forum_status);
     // "+ New Post" button (top-right).
     {
-        int bw = ui_text_bold_w(FS_SMALL, "+ New Post") + 20;
+        int bw = ui_text_bold_w(FS_SMALL, TR("+ New Post","+ Publicar")) + 20;
         int bx = g_msg_x + msg_w - bw - 16, by = pane_top - 6;
         ui_rounded_rect(bx, by, bw, 26, 8, COL_BLURPLE);
-        ui_text_bold(bx + 10, by + 5, FS_SMALL, COL_WHITE, "+ New Post");
+        ui_text_bold(bx + 10, by + 5, FS_SMALL, COL_WHITE, TR("+ New Post","+ Publicar"));
         s_forum_new_x0 = bx; s_forum_new_x1 = bx + bw;
         s_forum_new_y0 = by; s_forum_new_y1 = by + 26;
     }
     if (s_forum_loading && s_forum_n == 0) {
-        ui_text(g_msg_x + 16, pane_top + 22, FS_SMALL, COL_TEXT_MUTED, "Loading posts...");
+        ui_text(g_msg_x + 16, pane_top + 22, FS_SMALL, COL_TEXT_MUTED, TR("Loading posts...","Carregando publicações..."));
         return;
     }
     if (s_forum_n == 0) {
-        ui_text(g_msg_x + 16, pane_top + 22, FS_SMALL, COL_TEXT_MUTED, "No active posts.");
+        ui_text(g_msg_x + 16, pane_top + 22, FS_SMALL, COL_TEXT_MUTED, TR("No active posts.","Sem publicações ativas."));
         return;
     }
     int cardh = 54;
@@ -3759,7 +3777,7 @@ static void draw_forum(int msg_w)
             ui_text_bold_clip(g_msg_x + 24, y + 8, FS_BODY, COL_TEXT_BRIGHT,
                               s_forum[i].name, msg_w - 48);
             ui_text(g_msg_x + 24, y + 28, FS_TINY, COL_TEXT_MUTED,
-                    "Post \xE2\x80\xA2 tap to open");
+                    TR("Post \xE2\x80\xA2 tap to open","Publicação - toque para abrir"));
         }
         y += cardh;
     }
@@ -3796,7 +3814,7 @@ static void draw_messages(void)
 
     store_lock();
     if (store_msg_loading()) {
-        ui_text(g_msg_x + 16, pane_top + 8, FS_BODY, COL_TEXT_MUTED, "Loading messages...");
+        ui_text(g_msg_x + 16, pane_top + 8, FS_BODY, COL_TEXT_MUTED, TR("Loading messages...","Carregando mensagens..."));
         store_unlock();
         draw_topbar(c, msg_w);
         return;
@@ -3953,7 +3971,7 @@ static void draw_messages(void)
                 ui_rect(g_msg_x, y - 2, 3, block_h, RGBA8(0xf0,0xb2,0x32,0xFF));
             }
             if (blk) {
-                ui_text(txt_x, y + 2, FS_SMALL, COL_TEXT_MUTED, "Blocked message");
+                ui_text(txt_x, y + 2, FS_SMALL, COL_TEXT_MUTED, TR("Blocked message","Mensagem bloqueada"));
             } else if (sys) {
                 char line[160];
                 if (msgs[i].type == 7)
@@ -4041,7 +4059,7 @@ static void draw_messages(void)
                 if (tm[0]) { ui_text(hx, my + 4, FS_TINY, COL_TEXT_MUTED, tm);
                              hx += ui_text_w(FS_TINY, tm) + 8; }
                 if (msgs[i].edited)
-                    ui_text(hx, my + 4, FS_TINY, COL_TEXT_MUTED, "(edited)");
+                    ui_text(hx, my + 4, FS_TINY, COL_TEXT_MUTED, TR("(edited)","(editada)"));
                 int cy = my + hdr_h;
                 if (msgs[i].content[0]) {
                     ui_set_spoiler_reveal(spoiler_shown(msgs[i].id));
@@ -4076,8 +4094,8 @@ static void draw_messages(void)
         // Distinguish an empty channel from one we can't read: a 401/403 fetch
         // means no permission (user accounts still see channels they can't view).
         const char *empty = (s_fetch_http == 403 || s_fetch_http == 401)
-            ? "You don't have access to this channel."
-            : "No messages yet.";
+            ? TR("You don't have access to this channel.","Você não tem acesso a este canal.")
+            : TR("No messages yet.","Nenhuma mensagem.");
         ui_text(g_msg_x + 16, pane_top + 8, FS_BODY, COL_TEXT_MUTED, empty);
     }
 
@@ -4128,7 +4146,8 @@ static void draw_messages(void)
     // Compose bar (Discord-style). Pressing Triangle opens the keyboard to send. A
     // "+" button on the left opens the photo library to attach an image.
     int cb_y = SCREEN_H - 46, cb_h = 40;
-    ui_rounded_rect(g_msg_x + 12, cb_y, msg_w - 24, cb_h, 20, COL_ELEVATED);
+    ui_rect(g_msg_x,cb_y-7,msg_w,47,COL_CHAT);
+    ui_rounded_rect(g_msg_x+12,cb_y,msg_w-24,cb_h,20,COL_ELEVATED);
     // attach "+" and mention "@" buttons
     int ab_cx = g_msg_x + 30, ab_cy = cb_y + cb_h / 2;
     vita2d_draw_fill_circle(ab_cx, ab_cy, 11, COL_SELECTED);
@@ -4140,7 +4159,7 @@ static void draw_messages(void)
     if (c) {
         bool dm = (c->type == CH_DM || c->type == CH_GROUP_DM);
         char ph[128];
-        snprintf(ph, sizeof(ph), "Message %s%s", dm ? "" : "#", c->name);
+        snprintf(ph, sizeof(ph), TR("Message %s%s","Mensagem para %s%s"), dm ? "" : "#", c->name);
         ui_text_clip(g_msg_x + 110, cb_y + 10, FS_BODY, COL_TEXT_MUTED, ph, msg_w - 162);
     }
     int scx = msg_right - 32, scy = cb_y + cb_h / 2;
@@ -4157,23 +4176,23 @@ static void draw_action_menu(void)
     if (s_menu == 1) {
         const char *items[10]; int n = 0;
         #define ADD_ACT(lbl, code) do { items[n] = (lbl); s_menu_acts[n] = (code); n++; } while (0)
-        ADD_ACT("Add Reaction", ACT_REACT);
-        ADD_ACT("Reply", ACT_REPLY);
-        ADD_ACT("Create Thread", ACT_THREAD);
-        ADD_ACT("Forward", ACT_FORWARD);
+        ADD_ACT(TR("Add Reaction","Adicionar reação"), ACT_REACT);
+        ADD_ACT(TR("Reply","Responder"), ACT_REPLY);
+        ADD_ACT(TR("Create Thread","Criar tópico"), ACT_THREAD);
+        ADD_ACT(TR("Forward","Encaminhar"), ACT_FORWARD);
         // Pin: in DMs anyone can; in guilds needs Manage Messages.
         {
             guild *pgg = s_cur_guild_id[0] ? store_find_guild(s_cur_guild_id) : NULL;
             int can_pin = (s_cur_guild_id[0] == 0) || (pgg && (pgg->my_perms & PERM_MANAGE_MESSAGES));
-            if (can_pin) ADD_ACT("Pin Message", ACT_PIN);
+            if (can_pin) ADD_ACT(TR("Pin Message","Fixar mensagem"), ACT_PIN);
         }
-        ADD_ACT("Copy Text", ACT_COPY);
-        ADD_ACT("Copy Link", ACT_COPYLINK);
+        ADD_ACT(TR("Copy Text","Copiar texto"), ACT_COPY);
+        ADD_ACT(TR("Copy Link","Copiar link"), ACT_COPYLINK);
         if (s_have_open && s_open_ch.type == CH_ANNOUNCE && s_act_own)
-            ADD_ACT("Publish", ACT_PUBLISH);
-        if (s_act_own) { ADD_ACT("Edit", ACT_EDIT); ADD_ACT("Delete", ACT_DELETE); }
+            ADD_ACT(TR("Publish","Publicar"), ACT_PUBLISH);
+        if (s_act_own) { ADD_ACT(TR("Edit","Editar"), ACT_EDIT); ADD_ACT(TR("Delete","Excluir"), ACT_DELETE); }
         #undef ADD_ACT
-        int w = 180, rowh = 34, h = n * rowh + 12;
+        int w = 220, rowh = 36, h = n * rowh + 12;
         int x = s_menu_x, yy = s_menu_y;
         if (x + w > SCREEN_W - 8) x = SCREEN_W - 8 - w;
         if (yy + h > SCREEN_H - 8) yy = SCREEN_H - 8 - h;
@@ -4186,8 +4205,8 @@ static void draw_action_menu(void)
         for (int i = 0; i < n; i++) {
             int ry = yy + 6 + i * rowh;
             if (i == s_menu_sel) ui_rounded_rect(x + 4, ry, w - 8, rowh - 2, 6, COL_SELECTED);
-            unsigned col = (strcmp(items[i], "Delete") == 0) ? COL_RED : COL_TEXT;
-            ui_text(x + 14, ry + 7, FS_CHANNEL, col, items[i]);
+            unsigned col = (s_menu_acts[i]==ACT_DELETE) ? COL_RED : COL_TEXT;
+            ui_text_clip(x+14,ry+7,FS_CHANNEL,col,items[i],w-28);
         }
     } else if (s_menu == 2) {
         // Quick reactions row (6) + an expand cell that opens the full grid.
@@ -4237,7 +4256,7 @@ static void draw_action_menu(void)
         }
         vita2d_disable_clipping();
         if (maxscroll > 0)
-            ui_text(x + 8, yy + h - 2, FS_TINY, COL_TEXT_MUTED, "drag to scroll");
+            ui_text(x + 8, yy + h - 2, FS_TINY, COL_TEXT_MUTED, TR("drag to scroll","Arraste para rolar"));
     }
 }
 
@@ -4352,8 +4371,8 @@ static void draw_profile_popout(void)
     if (!is_self && s_prof_id[0]) {
         int bw = cw - 40, bx = cx + 20, by = y, bh = 26;
         ui_rounded_rect(bx, by, bw, bh, 6, COL_BLURPLE);
-        ui_text_bold(bx + bw / 2 - ui_text_bold_w(FS_SMALL, "Send Message") / 2, by + 6,
-                     FS_SMALL, COL_WHITE, "Send Message");
+        ui_text_bold(bx + bw / 2 - ui_text_bold_w(FS_SMALL, TR("Send Message","Enviar mensagem")) / 2, by + 6,
+                     FS_SMALL, COL_WHITE, TR("Send Message","Enviar mensagem"));
         s_prof_msg_btn[0] = bx; s_prof_msg_btn[1] = by; s_prof_msg_btn[2] = bw; s_prof_msg_btn[3] = bh;
         y += bh + 8;
     }
@@ -4361,12 +4380,12 @@ static void draw_profile_popout(void)
         ui_richtext_draw(cx + 20, y, FS_SMALL, COL_TEXT, biobuf, cw - 40, 18);
         y += bioH + 8;
     } else if (s_prof_loading) {
-        ui_text(cx + 20, y, FS_SMALL, COL_TEXT_MUTED, "Loading profile..."); y += 24;
+        ui_text(cx + 20, y, FS_SMALL, COL_TEXT_MUTED, TR("Loading profile...","Carregando perfil...")); y += 24;
     } else {
-        ui_text(cx + 20, y, FS_SMALL, COL_TEXT_MUTED, "No bio."); y += 24;
+        ui_text(cx + 20, y, FS_SMALL, COL_TEXT_MUTED, TR("No bio.","Sem biografia.")); y += 24;
     }
     if (s_prof_nroles) {
-        ui_text_bold(cx + 20, y, FS_TINY, COL_TEXT_MUTED, "ROLES"); y += 16;
+        ui_text_bold(cx + 20, y, FS_TINY, COL_TEXT_MUTED, TR("ROLES","CARGOS")); y += 16;
         y += prof_role_chips(cx + 20, y, cw - 40, true) + 6;
     }
     // Manage Roles button - only with the Manage Roles permission.
@@ -4381,7 +4400,7 @@ static void draw_profile_popout(void)
     }
     if (s_prof_nmut) {
         char mh[40];
-        snprintf(mh, sizeof(mh), "%d MUTUAL SERVER%s", s_prof_nmut, s_prof_nmut > 1 ? "S" : "");
+        snprintf(mh, sizeof(mh), TR("%d MUTUAL SERVER%s","%d SERVIDOR%s EM COMUM"), s_prof_nmut, s_prof_nmut > 1 ? "S" : "");
         ui_text_bold(cx + 20, y, FS_TINY, COL_TEXT_MUTED, mh); y += 16;
         for (int i = 0; i < s_prof_nmut && y < cy + ch - 24; i++) {
             ui_text_clip(cx + 20, y, FS_SMALL, COL_TEXT, s_prof_mutuals[i], cw - 40);
@@ -4392,10 +4411,10 @@ static void draw_profile_popout(void)
     s_prof_note_r[2] = 0;
     if (!is_self && s_prof_id[0]) {
         const char *nt = store_get_note(s_prof_id);
-        ui_text_bold(cx + 20, y, FS_TINY, COL_TEXT_MUTED, "NOTE"); y += 15;
+        ui_text_bold(cx + 20, y, FS_TINY, COL_TEXT_MUTED, TR("NOTE","NOTA")); y += 15;
         ui_rounded_rect(cx + 20, y, cw - 40, 22, 6, COL_ELEVATED);
         ui_text_clip(cx + 28, y + 4, FS_TINY, nt ? COL_TEXT : COL_TEXT_MUTED,
-                     nt ? nt : "Tap to add a note", cw - 56);
+                     nt ? nt : TR("Tap to add a note","Toque para adicionar nota"), cw - 56);
         s_prof_note_r[0]=cx+20; s_prof_note_r[1]=y; s_prof_note_r[2]=cw-40; s_prof_note_r[3]=22;
     }
     // Block / Unblock button (bottom-left), unless this is us.
@@ -4404,7 +4423,7 @@ static void draw_profile_popout(void)
         bool blocked = store_is_blocked(s_prof_id);
         int bx = cx + 20, by = cy + ch - 30, bw = 92, bh = 22;
         ui_rounded_rect(bx, by, bw, bh, 6, blocked ? COL_ELEVATED : COL_RED);
-        ui_text_bold(bx + 12, by + 4, FS_TINY, COL_WHITE, blocked ? "Unblock" : "Block");
+        ui_text_bold(bx + 12, by + 4, FS_TINY, COL_WHITE, blocked ? TR("Unblock","Desbloquear") : TR("Block","Bloquear"));
         s_prof_block_btn[0]=bx; s_prof_block_btn[1]=by; s_prof_block_btn[2]=bw; s_prof_block_btn[3]=bh;
     }
     // Moderation buttons: each shown only if our role has the matching permission
@@ -4415,9 +4434,9 @@ static void draw_profile_popout(void)
         guild *pg = store_find_guild(s_prof_guild);
         unsigned long long pm = pg ? pg->my_perms : 0;
         struct { int *r; const char *l; unsigned long long need; int act; } mb[3] = {
-            { s_prof_kick_btn,    s_prof_mod_arm == 1 ? "Kick?" : "Kick",    PERM_KICK,     1 },
-            { s_prof_ban_btn,     s_prof_mod_arm == 2 ? "Ban?"  : "Ban",     PERM_BAN,      2 },
-            { s_prof_timeout_btn, s_prof_mod_arm == 3 ? "5m?"   : "Timeout", PERM_MODERATE, 3 },
+            { s_prof_kick_btn,    s_prof_mod_arm == 1 ? TR("Kick?","Expulsar?") : TR("Kick","Expulsar"),    PERM_KICK,     1 },
+            { s_prof_ban_btn,     s_prof_mod_arm == 2 ? TR("Ban?","Banir?")  : TR("Ban","Banir"),     PERM_BAN,      2 },
+            { s_prof_timeout_btn, s_prof_mod_arm == 3 ? "5m?"   : TR("Timeout","Suspender"), PERM_MODERATE, 3 },
         };
         int mx = cx + 120, my = cy + ch - 30, mh = 22;
         for (int i = 0; i < 3; i++) {
@@ -4430,7 +4449,7 @@ static void draw_profile_popout(void)
             mx += mw + 6;
         }
     }
-    ui_text(cx + cw - 70, cy + ch - 22, FS_TINY, COL_TEXT_MUTED, "tap to close");
+    ui_text(cx + cw - 70, cy + ch - 22, FS_TINY, COL_TEXT_MUTED, TR("tap to close","Fechar"));
 }
 
 // Settings / My Account: your avatar, name, bio, and a Log Out button.
@@ -4439,7 +4458,7 @@ static void draw_settings(void)
     if (!s_settings_open) return;
     ui_rect(0, 0, SCREEN_W, SCREEN_H, RGBA8(0, 0, 0, 0xB0));
 
-    int cw = 380;
+    int cw = 510;
     unsigned accent = s_me_accent ? s_me_accent : COL_BLURPLE;
 
     // Measure the bio (wrapped, capped at 3 lines) up front to size the modal.
@@ -4493,19 +4512,19 @@ static void draw_settings(void)
     ui_text(cx + 20 + nmw + 6, cy + 118, FS_TINY, COL_TEXT_MUTED, "\xE2\x9C\x8E");  // pencil
 
     y += 6;
-    ui_text(cx + 20, y, FS_TINY, COL_TEXT_MUTED, "ABOUT ME");
+    ui_text(cx + 20, y, FS_TINY, COL_TEXT_MUTED, TR("ABOUT ME","SOBRE MIM"));
     y += 18;
     if (sbio[0])
         ui_richtext_draw(cx + 20, y, FS_SMALL, COL_TEXT, sbio, inner, lh);
     else
         ui_text(cx + 20, y, FS_SMALL, COL_TEXT_MUTED,
-                s_me_loading ? "Loading profile\xE2\x80\xA6" : "No bio set.");
+                s_me_loading ? TR("Loading profile\xE2\x80\xA6","Carregando perfil...") : TR("No bio set.","Sem biografia."));
     y += bioH;
 
     y += 12;
-    ui_text(cx + 20, y, FS_TINY, COL_TEXT_MUTED, "STATUS");
+    ui_text(cx + 20, y, FS_TINY, COL_TEXT_MUTED, TR("STATUS","STATUS"));
     y += 18;
-    static const char *slab[4] = { "Online", "Idle", "DND", "Invis" };
+    const char *slab[4] = { TR("Online","Online"), TR("Idle","Ausente"), TR("DND","Ocupado"), TR("Invis","Invisível") };
     static const int   scode[4] = { 1, 2, 3, 0 };
     int chw = (cw - 40 - 18) / 4;
     for (int i = 0; i < 4; i++) {
@@ -4521,25 +4540,27 @@ static void draw_settings(void)
     // Custom status row (tap to edit).
     ui_rounded_rect(cx + 20, y, cw - 40, 30, 6, COL_ELEVATED);
     ui_text_clip(cx + 30, y + 8, FS_SMALL, s_me_custom[0] ? COL_TEXT : COL_TEXT_MUTED,
-                 s_me_custom[0] ? s_me_custom : "Set a custom status\xE2\x80\xA6", cw - 60);
+                 s_me_custom[0] ? s_me_custom : TR("Set a custom status\xE2\x80\xA6","Definir status personalizado..."), cw - 60);
     s_set_cs_r[0] = cx + 20; s_set_cs_r[1] = y; s_set_cs_r[2] = cw - 40; s_set_cs_r[3] = 30;
     y += 30;
 
     // APPEARANCE: app-local look + behavior. Tapping a row cycles its setting.
     y += 12;
-    ui_text(cx + 20, y, FS_TINY, COL_TEXT_MUTED, "APPEARANCE");
+    ui_text(cx + 20, y, FS_TINY, COL_TEXT_MUTED, TR("APPEARANCE","APARÊNCIA"));
     y += 18;
-    static const char *fs_lab[3] = { "Small", "Medium", "Large" };
+    const char *fs_lab[3] = { TR("Small","Pequena"), TR("Medium","Média"), TR("Large","Grande") };
     char av[SET_NAPP][20];
-    snprintf(av[0], 20, "%s", g_settings.theme ? "Light" : "Dark");
+    snprintf(av[0], 20, "%s", g_settings.theme ? TR("Light","Claro") : TR("Dark","Escuro"));
     av[1][0] = '\0';  // accent draws a swatch, not text
     snprintf(av[2], 20, "%s", fs_lab[g_settings.font_size % 3]);
-    snprintf(av[3], 20, "%s", g_settings.density ? "Compact" : "Cozy");
-    snprintf(av[4], 20, "%s", g_settings.clock_24h ? "24-hour" : "12-hour");
-    snprintf(av[5], 20, "%s", g_settings.open_last ? "Last channel" : "Home");
-    snprintf(av[6], 20, "%s", g_settings.low_battery ? "On" : "Off");
-    static const char *app_lab[SET_NAPP] = {
-        "Theme", "Accent", "Font Size", "Density", "Clock", "Open To", "Low Battery" };
+    snprintf(av[3], 20, "%s", g_settings.density ? TR("Compact","Compacto") : TR("Cozy","Confortável"));
+    snprintf(av[4], 20, "%s", g_settings.clock_24h ? TR("24-hour","24 horas") : TR("12-hour","12 horas"));
+    snprintf(av[5], 20, "%s", g_settings.open_last ? TR("Last channel","Último canal") : TR("Home","Início"));
+    snprintf(av[6], 20, "%s", g_settings.low_battery ? TR("On","Sim") : TR("Off","Não"));
+    snprintf(av[7],20,"%s",TR("Português (BR)","Português (BR)"));
+    if(g_settings.language==1)snprintf(av[7],20,"English");
+    const char *app_lab[SET_NAPP] = {
+        TR("Theme","Tema"), TR("Accent","Cor de destaque"), TR("Font Size","Tamanho da fonte"), TR("Density","Densidade"), TR("Clock","Relógio"), TR("Open To","Abrir em"), TR("Low Battery","Economia de bateria"), TR("Language","Idioma") };
     for (int i = 0; i < SET_NAPP; i++) {
         ui_rounded_rect(cx + 20, y, cw - 40, SET_ROW_H, 6, COL_ELEVATED);
         ui_text(cx + 30, y + 8, FS_SMALL, COL_TEXT, app_lab[i]);
@@ -4557,7 +4578,7 @@ static void draw_settings(void)
 
     // ABOUT: static app info.
     y += 12;
-    ui_text(cx + 20, y, FS_TINY, COL_TEXT_MUTED, "ABOUT");
+    ui_text(cx + 20, y, FS_TINY, COL_TEXT_MUTED, TR("ABOUT","SOBRE"));
     y += 18;
     ui_text_bold(cx + 20, y, FS_SMALL, COL_TEXT_BRIGHT, "VitaDiscord " CL_VERSION);
     y += 18;
@@ -4568,18 +4589,18 @@ static void draw_settings(void)
     s_set_eb_y = y;
     int halfw = (cw - 40 - 10) / 2;
     ui_rounded_rect(cx + 20, s_set_eb_y, halfw, SET_BTN_H, 8, COL_BLURPLE);
-    int ew = ui_text_bold_w(FS_BODY, "Edit Bio");
-    ui_text_bold(cx + 20 + halfw / 2 - ew / 2, s_set_eb_y + 8, FS_BODY, COL_WHITE, "Edit Bio");
+    int ew = ui_text_bold_w(FS_BODY, TR("Edit Bio","Editar biografia"));
+    ui_text_bold(cx + 20 + halfw / 2 - ew / 2, s_set_eb_y + 8, FS_BODY, COL_WHITE, TR("Edit Bio","Editar biografia"));
     int swx = cx + 20 + halfw + 10;
     ui_rounded_rect(swx, s_set_eb_y, halfw, SET_BTN_H, 8, COL_ELEVATED);
-    int sww = ui_text_bold_w(FS_SMALL, "Switch Account");
-    ui_text_bold(swx + halfw / 2 - sww / 2, s_set_eb_y + 9, FS_SMALL, COL_TEXT_BRIGHT, "Switch Account");
+    int sww = ui_text_bold_w(FS_SMALL, TR("Switch Account","Trocar conta"));
+    ui_text_bold(swx + halfw / 2 - sww / 2, s_set_eb_y + 9, FS_SMALL, COL_TEXT_BRIGHT, TR("Switch Account","Trocar conta"));
     s_set_sw_r[0] = swx; s_set_sw_r[1] = s_set_eb_y; s_set_sw_r[2] = halfw; s_set_sw_r[3] = SET_BTN_H;
 
     s_set_lo_y = s_set_eb_y + SET_BTN_H + 10;
     ui_rounded_rect(cx + 20, s_set_lo_y, cw - 40, SET_BTN_H, 8, RGBA8(0xda,0x37,0x3c,0xFF));
-    int lw = ui_text_bold_w(FS_BODY, "Log Out");
-    ui_text_bold(cx + cw / 2 - lw / 2, s_set_lo_y + 8, FS_BODY, COL_WHITE, "Log Out");
+    int lw = ui_text_bold_w(FS_BODY, TR("Log Out","Sair da conta"));
+    ui_text_bold(cx + cw / 2 - lw / 2, s_set_lo_y + 8, FS_BODY, COL_WHITE, TR("Log Out","Sair da conta"));
 }
 
 // Account switcher: saved accounts + "Add Account".
@@ -4590,8 +4611,8 @@ static void draw_accounts(void)
     int cw = 360, ch = 300, cx = (SCREEN_W - cw) / 2, cy = (SCREEN_H - ch) / 2;
     ui_rounded_rect(cx, cy, cw, ch, 12, COL_SIDEBAR);
     ui_rect(cx, cy, cw, 40, COL_TOPBAR);
-    ui_text_bold(cx + 16, cy + 12, FS_BODY, COL_TEXT_BRIGHT, "Accounts");
-    ui_text(cx + cw - 74, cy + 14, FS_TINY, COL_TEXT_MUTED, "tap to close");
+    ui_text_bold(cx + 16, cy + 12, FS_BODY, COL_TEXT_BRIGHT, TR("Accounts","Contas"));
+    ui_text(cx + cw - 74, cy + 14, FS_TINY, COL_TEXT_MUTED, TR("tap to close","Fechar"));
     int y = cy + 50;
     for (int i = 0; i < s_accounts_n; i++) {
         bool active = store_me_id()[0] && strcmp(s_accounts[i].id, store_me_id()) == 0;
@@ -4602,14 +4623,14 @@ static void draw_accounts(void)
                      s_accounts[i].id, s_accounts[i].avatar);
         draw_avatar(cx + 32, y + 16, 14, url, s_accounts[i].name, COL_BLURPLE);
         ui_text_bold(cx + 56, y + 8, FS_SMALL, COL_TEXT_BRIGHT, s_accounts[i].name);
-        if (active) ui_text(cx + cw - 60, y + 10, FS_TINY, COL_GREEN, "active");
+        if (active) ui_text(cx + cw - 60, y + 10, FS_TINY, COL_GREEN, TR("active","ativa"));
         s_acc_hit_y0[i] = y; s_acc_hit_y1[i] = y + 36;
         y += 40;
     }
     int bx = cx + 16, bw = cw - 32, bh = 34;
     ui_rounded_rect(bx, y, bw, bh, 8, COL_BLURPLE);
-    int aw = ui_text_bold_w(FS_BODY, "+ Add Account");
-    ui_text_bold(cx + cw / 2 - aw / 2, y + 8, FS_BODY, COL_WHITE, "+ Add Account");
+    int aw = ui_text_bold_w(FS_BODY, TR("+ Add Account","+ Adicionar conta"));
+    ui_text_bold(cx + cw / 2 - aw / 2, y + 8, FS_BODY, COL_WHITE, TR("+ Add Account","+ Adicionar conta"));
     s_acc_add_r[0] = bx; s_acc_add_r[1] = y; s_acc_add_r[2] = bw; s_acc_add_r[3] = bh;
 }
 
@@ -4622,14 +4643,14 @@ static void draw_pins(void)
     int cx = (SCREEN_W - cw) / 2, cy = (SCREEN_H - ch) / 2;
     ui_rounded_rect(cx, cy, cw, ch, 12, COL_SIDEBAR);
     ui_rect(cx, cy, cw, 40, COL_TOPBAR);
-    ui_text_bold(cx + 16, cy + 12, FS_BODY, COL_TEXT_BRIGHT, "Pinned Messages");
-    ui_text(cx + cw - 74, cy + 14, FS_TINY, COL_TEXT_MUTED, "tap to close");
+    ui_text_bold(cx + 16, cy + 12, FS_BODY, COL_TEXT_BRIGHT, TR("Pinned Messages","Mensagens fixadas"));
+    ui_text(cx + cw - 74, cy + 14, FS_TINY, COL_TEXT_MUTED, TR("tap to close","Fechar"));
 
     int y = cy + 50;
     if (s_pins_loading && s_pins_count == 0) {
-        ui_text(cx + 16, y, FS_SMALL, COL_TEXT_MUTED, "Loading pins...");
+        ui_text(cx + 16, y, FS_SMALL, COL_TEXT_MUTED, TR("Loading pins...","Carregando fixadas..."));
     } else if (s_pins_count == 0) {
-        ui_text(cx + 16, y, FS_SMALL, COL_TEXT_MUTED, "No pinned messages.");
+        ui_text(cx + 16, y, FS_SMALL, COL_TEXT_MUTED, TR("No pinned messages.","Sem mensagens fixadas."));
     } else {
         for (int i = 0; i < s_pins_count && y < cy + ch - 40; i++) {
             message *m = &s_pins[i];
@@ -4666,9 +4687,9 @@ static void draw_lightbox(void)
         int dw = (int)(tw * s), dh = (int)(th * s);
         vita2d_draw_texture_scale(t, (SCREEN_W - dw) / 2, (SCREEN_H - dh) / 2, s, s);
     } else {
-        ui_text(SCREEN_W / 2 - 40, SCREEN_H / 2, FS_BODY, COL_TEXT_MUTED, "Loading...");
+        ui_text(SCREEN_W / 2 - 40, SCREEN_H / 2, FS_BODY, COL_TEXT_MUTED, TR("Loading...","Carregando..."));
     }
-    ui_text(SCREEN_W / 2 - 40, SCREEN_H - 24, FS_TINY, COL_TEXT_MUTED, "tap to close");
+    ui_text(SCREEN_W / 2 - 40, SCREEN_H - 24, FS_TINY, COL_TEXT_MUTED, TR("tap to close","Fechar"));
 }
 
 // Message-search results modal. Tap a result to jump to it.
@@ -4679,9 +4700,9 @@ static void draw_search(void)
     int cw = 540, ch = 440, cx = (SCREEN_W - cw) / 2, cy = (SCREEN_H - ch) / 2;
     ui_rounded_rect(cx, cy, cw, ch, 12, COL_SIDEBAR);
     ui_rect(cx, cy, cw, 40, COL_TOPBAR);
-    char hdr[100]; snprintf(hdr, sizeof(hdr), "Search: %.48s", s_search_q);
+    char hdr[100]; snprintf(hdr, sizeof(hdr), TR("Search: %.48s","Busca: %.48s"), s_search_q);
     ui_text_bold(cx + 16, cy + 12, FS_BODY, COL_TEXT_BRIGHT, hdr);
-    ui_text(cx + cw - 74, cy + 14, FS_TINY, COL_TEXT_MUTED, "tap to close");
+    ui_text(cx + cw - 74, cy + 14, FS_TINY, COL_TEXT_MUTED, TR("tap to close","Fechar"));
     // Scrollable content drawn offset by -s_search_scroll, then the header bar is
     // redrawn on top to mask rows scrolled under it. Offscreen rows are skipped.
     const int vis_top = cy + 44, vis_bot = cy + ch - 8;
@@ -4689,7 +4710,7 @@ static void draw_search(void)
     // USERS section (matched from loaded members + DMs).
     if (s_suser_n > 0) {
         if (y + 14 > vis_top && y < vis_bot)
-            ui_text_bold(cx + 16, y, FS_TINY, COL_TEXT_MUTED, "USERS");
+            ui_text_bold(cx + 16, y, FS_TINY, COL_TEXT_MUTED, TR("USERS","USUÁRIOS"));
         y += 18;
         for (int i = 0; i < s_suser_n; i++) {
             int vis = (y + 30 > vis_top && y < vis_bot);
@@ -4712,13 +4733,13 @@ static void draw_search(void)
     }
     // MESSAGES section.
     if (s_search_loading && s_search_n == 0) {
-        if (y < vis_bot) ui_text(cx + 16, y, FS_SMALL, COL_TEXT_MUTED, "Searching messages...");
+        if (y < vis_bot) ui_text(cx + 16, y, FS_SMALL, COL_TEXT_MUTED, TR("Searching messages...","Buscando mensagens..."));
     } else if (s_search_n == 0) {
         if (s_suser_n == 0 && y < vis_bot)
-            ui_text(cx + 16, y, FS_SMALL, COL_TEXT_MUTED, "No results.");
+            ui_text(cx + 16, y, FS_SMALL, COL_TEXT_MUTED, TR("No results.","Sem resultados."));
     } else {
       if (y + 14 > vis_top && y < vis_bot)
-          ui_text_bold(cx + 16, y, FS_TINY, COL_TEXT_MUTED, "MESSAGES");
+          ui_text_bold(cx + 16, y, FS_TINY, COL_TEXT_MUTED, TR("MESSAGES","MENSAGENS"));
       y += 18;
       for (int i = 0; i < s_search_n; i++) {
         message *m = &s_search_res[i];
@@ -4756,7 +4777,7 @@ static void draw_search(void)
     // Redraw the header bar so scrolled-up rows are masked behind it.
     ui_rect(cx, cy, cw, 40, COL_TOPBAR);
     ui_text_bold(cx + 16, cy + 12, FS_BODY, COL_TEXT_BRIGHT, hdr);
-    ui_text(cx + cw - 74, cy + 14, FS_TINY, COL_TEXT_MUTED, "tap to close");
+    ui_text(cx + cw - 74, cy + 14, FS_TINY, COL_TEXT_MUTED, TR("tap to close","Fechar"));
 }
 
 // Threads list for a text channel (topbar "Threads" button).
@@ -4767,13 +4788,13 @@ static void draw_threads_modal(void)
     int cw = 440, ch = 380, cx = (SCREEN_W - cw) / 2, cy = (SCREEN_H - ch) / 2;
     ui_rounded_rect(cx, cy, cw, ch, 12, COL_SIDEBAR);
     ui_rect(cx, cy, cw, 40, COL_TOPBAR);
-    ui_text_bold(cx + 16, cy + 12, FS_BODY, COL_TEXT_BRIGHT, "Threads");
-    ui_text(cx + cw - 74, cy + 14, FS_TINY, COL_TEXT_MUTED, "tap to close");
+    ui_text_bold(cx + 16, cy + 12, FS_BODY, COL_TEXT_BRIGHT, TR("Threads","Tópicos"));
+    ui_text(cx + cw - 74, cy + 14, FS_TINY, COL_TEXT_MUTED, TR("tap to close","Fechar"));
     int y = cy + 50;
     if (s_thr_loading && s_thr_n == 0)
-        ui_text(cx + 16, y, FS_SMALL, COL_TEXT_MUTED, "Loading threads...");
+        ui_text(cx + 16, y, FS_SMALL, COL_TEXT_MUTED, TR("Loading threads...","Carregando tópicos..."));
     else if (s_thr_n == 0)
-        ui_text(cx + 16, y, FS_SMALL, COL_TEXT_MUTED, "No active threads.");
+        ui_text(cx + 16, y, FS_SMALL, COL_TEXT_MUTED, TR("No active threads.","Sem tópicos ativos."));
     else for (int i = 0; i < s_thr_n && y < cy + ch - 30; i++) {
         s_thr_hit_y0[i] = y; s_thr_hit_y1[i] = y + 30;
         ui_rounded_rect(cx + 12, y, cw - 24, 28, 6, COL_ELEVATED);
@@ -4791,14 +4812,14 @@ static void draw_newpost(void)
     ui_rounded_rect(cx, cy, cw, ch, 12, COL_SIDEBAR);
     ui_rounded_rect(cx, cy, cw, 38, 12, COL_TOPBAR);
     ui_rect(cx, cy + 26, cw, 12, COL_TOPBAR);
-    ui_text_bold(cx + 16, cy + 11, FS_BODY, COL_TEXT_BRIGHT, "New Post");
-    ui_text(cx + cw - 78, cy + 14, FS_TINY, COL_TEXT_MUTED, "tap out = cancel");
+    ui_text_bold(cx + 16, cy + 11, FS_BODY, COL_TEXT_BRIGHT, TR("New Post","Nova publicação"));
+    ui_text(cx + cw - 78, cy + 14, FS_TINY, COL_TEXT_MUTED, TR("tap out = cancel","Toque fora para cancelar"));
 
     int y = cy + 48;
-    ui_text(cx + 16, y, FS_TINY, COL_TEXT_MUTED, "TITLE"); y += 15;
+    ui_text(cx + 16, y, FS_TINY, COL_TEXT_MUTED, TR("TITLE","TÍTULO")); y += 15;
     ui_rounded_rect(cx + 16, y, cw - 32, 28, 6, COL_ELEVATED);
     ui_text_clip(cx + 24, y + 6, FS_SMALL, s_np_title[0] ? COL_TEXT : COL_TEXT_MUTED,
-                 s_np_title[0] ? s_np_title : "Tap to enter title", cw - 48);
+                 s_np_title[0] ? s_np_title : TR("Tap to enter title","Toque para digitar título"), cw - 48);
     s_np_title_r[0]=cx+16; s_np_title_r[1]=y; s_np_title_r[2]=cw-32; s_np_title_r[3]=28;
     y += 38;
 
@@ -4820,17 +4841,17 @@ static void draw_newpost(void)
         y = ty + 32;
     }
 
-    ui_text(cx + 16, y, FS_TINY, COL_TEXT_MUTED, "MESSAGE"); y += 15;
+    ui_text(cx + 16, y, FS_TINY, COL_TEXT_MUTED, TR("MESSAGE","MENSAGEM")); y += 15;
     ui_rounded_rect(cx + 16, y, cw - 32, 44, 6, COL_ELEVATED);
     ui_text_clip(cx + 24, y + 6, FS_SMALL, s_np_content[0] ? COL_TEXT : COL_TEXT_MUTED,
-                 s_np_content[0] ? s_np_content : "Tap to enter message (optional)", cw - 48);
+                 s_np_content[0] ? s_np_content : TR("Tap to enter message (optional)","Toque para escrever (opcional)"), cw - 48);
     s_np_content_r[0]=cx+16; s_np_content_r[1]=y; s_np_content_r[2]=cw-32; s_np_content_r[3]=44;
 
     if (s_forum_status[0])
         ui_text(cx + 16, cy + ch - 34, FS_SMALL, COL_RED, s_forum_status);
-    int pw = ui_text_bold_w(FS_BODY, "Post") + 40, px = cx + cw - pw - 16, py = cy + ch - 40;
+    int pw = ui_text_bold_w(FS_BODY, TR("Post","Publicar")) + 40, px = cx + cw - pw - 16, py = cy + ch - 40;
     ui_rounded_rect(px, py, pw, 30, 8, COL_BLURPLE);
-    ui_text_bold(px + (pw - ui_text_bold_w(FS_BODY, "Post")) / 2, py + 7, FS_BODY, COL_WHITE, "Post");
+    ui_text_bold(px + (pw - ui_text_bold_w(FS_BODY, TR("Post","Publicar"))) / 2, py + 7, FS_BODY, COL_WHITE, TR("Post","Publicar"));
     s_np_post_r[0]=px; s_np_post_r[1]=py; s_np_post_r[2]=pw; s_np_post_r[3]=30;
 }
 
@@ -4841,11 +4862,11 @@ static void draw_addserver(void)
     ui_rect(0, 0, SCREEN_W, SCREEN_H, RGBA8(0, 0, 0, 0xB0));
     int cw = 320, ch = 176, cx = (SCREEN_W - cw) / 2, cy = (SCREEN_H - ch) / 2;
     ui_rounded_rect(cx, cy, cw, ch, 12, COL_SIDEBAR);
-    ui_text_bold(cx + 16, cy + 12, FS_BODY, COL_TEXT_BRIGHT, "Add a Server");
-    ui_text(cx + 16, cy + 34, FS_TINY, COL_TEXT_MUTED, "Create your own or join with an invite.");
+    ui_text_bold(cx + 16, cy + 12, FS_BODY, COL_TEXT_BRIGHT, TR("Add a Server","Adicionar servidor"));
+    ui_text(cx + 16, cy + 34, FS_TINY, COL_TEXT_MUTED, TR("Create your own or join with an invite.","Crie um servidor ou entre por convite."));
     struct { const char *l; int *r; unsigned col; } opt[2] = {
         { "\xE2\x9C\xA6  Create My Own", s_as_create_r, COL_BLURPLE },
-        { "\xF0\x9F\x94\x97  Join a Server", s_as_join_r, COL_ELEVATED },
+        { TR("\xF0\x9F\x94\x97  Join a Server","Entrar em servidor"), s_as_join_r, COL_ELEVATED },
     };
     for (int i = 0; i < 2; i++) {
         int bx = cx + 16, by = cy + 56 + i * 52, bw = cw - 32, bh = 44;
@@ -4865,7 +4886,7 @@ static void draw_mention(void)
     const int vis_top = cy + 44, vis_bot = cy + ch - 8;
     int y = cy + 50 - s_mention_scroll;
     if (s_mention_n == 0)
-        ui_text(cx + 16, cy + 50, FS_SMALL, COL_TEXT_MUTED, "No members loaded (open a server).");
+        ui_text(cx + 16, cy + 50, FS_SMALL, COL_TEXT_MUTED, TR("No members loaded (open a server).","Nenhum membro carregado."));
     for (int i = 0; i < s_mention_n; i++) {
         int vis = (y + 32 > vis_top && y < vis_bot);
         s_mention_hit_y0[i] = vis ? y : -9999;
@@ -4886,8 +4907,8 @@ static void draw_mention(void)
     s_mention_max = total - (vis_bot - (cy + 50));
     if (s_mention_max < 0) s_mention_max = 0;
     ui_rect(cx, cy, cw, 40, COL_TOPBAR);
-    ui_text_bold(cx + 16, cy + 12, FS_BODY, COL_TEXT_BRIGHT, "Mention someone");
-    ui_text(cx + cw - 74, cy + 14, FS_TINY, COL_TEXT_MUTED, "tap to close");
+    ui_text_bold(cx + 16, cy + 12, FS_BODY, COL_TEXT_BRIGHT, TR("Mention someone","Mencionar alguém"));
+    ui_text(cx + cw - 74, cy + 14, FS_TINY, COL_TEXT_MUTED, TR("tap to close","Fechar"));
 }
 
 // Forward picker: scrollable list of DMs + current-guild channels.
@@ -4900,7 +4921,7 @@ static void draw_forward(void)
     const int vis_top = cy + 44, vis_bot = cy + ch - 8;
     int y = cy + 50 - s_fwd_scroll;
     if (s_fwd_n == 0)
-        ui_text(cx + 16, cy + 50, FS_SMALL, COL_TEXT_MUTED, "No channels to forward to.");
+        ui_text(cx + 16, cy + 50, FS_SMALL, COL_TEXT_MUTED, TR("No channels to forward to.","Sem canais para encaminhar."));
     for (int i = 0; i < s_fwd_n; i++) {
         int vis = (y + 28 > vis_top && y < vis_bot);
         s_fwd_hit_y0[i] = vis ? y : -9999;
@@ -4918,8 +4939,8 @@ static void draw_forward(void)
     if (s_fwd_max < 0) s_fwd_max = 0;
     // header mask
     ui_rect(cx, cy, cw, 40, COL_TOPBAR);
-    ui_text_bold(cx + 16, cy + 12, FS_BODY, COL_TEXT_BRIGHT, "Forward to...");
-    ui_text(cx + cw - 74, cy + 14, FS_TINY, COL_TEXT_MUTED, "tap to close");
+    ui_text_bold(cx + 16, cy + 12, FS_BODY, COL_TEXT_BRIGHT, TR("Forward to...","Encaminhar para..."));
+    ui_text(cx + cw - 74, cy + 14, FS_TINY, COL_TEXT_MUTED, TR("tap to close","Fechar"));
 }
 
 static void draw_attach_sheet(void)
@@ -4928,7 +4949,7 @@ static void draw_attach_sheet(void)
     ui_rect(0, 0, SCREEN_W, SCREEN_H, RGBA8(0, 0, 0, 0xB0));
     int cw = 300, ch = 150, cx = (SCREEN_W - cw) / 2, cy = (SCREEN_H - ch) / 2;
     ui_rounded_rect(cx, cy, cw, ch, 12, COL_SIDEBAR);
-    ui_text_bold(cx + 16, cy + 12, FS_BODY, COL_TEXT_BRIGHT, "Add attachment");
+    ui_text_bold(cx + 16, cy + 12, FS_BODY, COL_TEXT_BRIGHT, TR("Add attachment","Adicionar anexo"));
     const char *labels[2] = { "\xF0\x9F\x96\xBC  Photo Library", "\xF0\x9F\x93\xB7  Camera" };
     for (int i = 0; i < 2; i++) {
         int bx = cx + 16, by = cy + 44 + i * 48, bw = cw - 32, bh = 40;
@@ -4940,7 +4961,7 @@ static void draw_attach_sheet(void)
 
 static const char *status_label(int st)
 {
-    return st == 1 ? "Online" : st == 2 ? "Idle" : st == 3 ? "Do Not Disturb" : "Offline";
+    return st == 1 ? TR("Online","Online") : st == 2 ? TR("Idle","Ausente") : st == 3 ? TR("Do Not Disturb","Não perturbe") : TR("Offline","Offline");
 }
 // Friends list modal (Home header "Friends"): incoming requests show Accept/Deny,
 // outgoing show Cancel, friends show Remove and open the DM/profile on a row tap.
@@ -4954,9 +4975,9 @@ static void draw_friends(void)
     const int vis_top = cy + 44, vis_bot = cy + ch - 8;
     int y = cy + 50 - s_friends_scroll;
     if (s_friends_loading && s_friends_n == 0) {
-        ui_text(cx + 16, cy + 50, FS_SMALL, COL_TEXT_MUTED, "Loading friends...");
+        ui_text(cx + 16, cy + 50, FS_SMALL, COL_TEXT_MUTED, TR("Loading friends...","Carregando amigos..."));
     } else if (s_friends_n == 0) {
-        ui_text(cx + 16, cy + 50, FS_SMALL, COL_TEXT_MUTED, "No friends yet. Tap + Add to send a request.");
+        ui_text(cx + 16, cy + 50, FS_SMALL, COL_TEXT_MUTED, TR("No friends yet. Tap + Add to send a request.","Sem amigos. Toque em + para adicionar."));
     } else {
         for (int i = 0; i < s_friends_n; i++) {
             int vis = (y + 40 > vis_top && y < vis_bot);
@@ -4973,8 +4994,8 @@ static void draw_friends(void)
                 draw_avatar(cx + 30, y + 17, 14, url, s_friends[i].name, COL_BLURPLE);
                 draw_status_dot(cx + 30 + 10, y + 17 + 10, st, COL_SIDEBAR);
                 ui_text_bold(cx + 54, y + 6, FS_SMALL, COL_TEXT_BRIGHT, s_friends[i].name);
-                const char *sub = s_friends[i].type == 3 ? "Incoming friend request"
-                                : s_friends[i].type == 4 ? "Outgoing friend request"
+                const char *sub = s_friends[i].type == 3 ? TR("Incoming friend request","Pedido de amizade recebido")
+                                : s_friends[i].type == 4 ? TR("Outgoing friend request","Pedido de amizade enviado")
                                 : status_label(st);
                 ui_text(cx + 54, y + 23, FS_TINY, COL_TEXT_MUTED, sub);
                 // Action buttons on the right.
@@ -5002,13 +5023,13 @@ static void draw_friends(void)
 
     // Header (drawn last to mask scrolled rows).
     ui_rect(cx, cy, cw, 40, COL_TOPBAR);
-    char hdr[40]; snprintf(hdr, sizeof(hdr), "Friends \xE2\x80\x94 %d", s_friends_n);
+    char hdr[40]; snprintf(hdr, sizeof(hdr), TR("Friends \xE2\x80\x94 %d","Amigos - %d"), s_friends_n);
     ui_text_bold(cx + 16, cy + 12, FS_BODY, COL_TEXT_BRIGHT, hdr);
     int abw = 60, abx = cx + cw - abw - 84, aby = cy + 9;
     ui_rounded_rect(abx, aby, abw, 22, 6, COL_GREEN);
-    ui_text_bold(abx + 9, aby + 4, FS_TINY, COL_WHITE, "+ Add");
+    ui_text_bold(abx + 9, aby + 4, FS_TINY, COL_WHITE, TR("+ Add","+ Adicionar"));
     s_friends_add_btn[0]=abx; s_friends_add_btn[1]=aby; s_friends_add_btn[2]=abw; s_friends_add_btn[3]=22;
-    ui_text(cx + cw - 74, cy + 14, FS_TINY, COL_TEXT_MUTED, "tap to close");
+    ui_text(cx + cw - 74, cy + 14, FS_TINY, COL_TEXT_MUTED, TR("tap to close","Fechar"));
 }
 
 // Transient toast centered near the bottom of the message pane.
@@ -5057,7 +5078,7 @@ static void draw_serverinfo(void)
     int ch = bh + 84 + (dh > 0 ? dh + 12 : 0) + (rh > 0 ? rh + 20 : 0) + 52;
     int cy = (SCREEN_H - ch) / 2;
     ui_rounded_rect(cx, cy, cw, ch, 12, COL_ELEVATED);
-    if (!g) { ui_text(cx + 16, cy + 16, FS_SMALL, COL_TEXT_MUTED, "Server unavailable"); return; }
+    if (!g) { ui_text(cx + 16, cy + 16, FS_SMALL, COL_TEXT_MUTED, TR("Server unavailable","Servidor indisponível")); return; }
 
     draw_profile_banner(cx, cy, cw, bh, g->id, g->banner, COL_BLURPLE);
     char iurl[256] = "";
@@ -5084,19 +5105,19 @@ static void draw_serverinfo(void)
     if (dh > 0) { ui_text_wrapped(cx + 16, ty, FS_SMALL, COL_TEXT_MUTED, g->description, descw, 18);
                   ty += dh + 10; }
     if (rh > 0) {
-        ui_text_bold(cx + 16, ty, FS_TINY, COL_TEXT_MUTED, "ROLES"); ty += 16;
+        ui_text_bold(cx + 16, ty, FS_TINY, COL_TEXT_MUTED, TR("ROLES","CARGOS")); ty += 16;
         srv_role_chips(cx + 16, ty, descw, g, true);
     }
-    ui_text(cx + cw - 84, cy + 12, FS_TINY, COL_WHITE, "tap to close");
+    ui_text(cx + cw - 84, cy + 12, FS_TINY, COL_WHITE, TR("tap to close","Fechar"));
 
     // Action buttons. Invite is gated on the Create Invite permission (only shown
     // if our role allows it); Mark Read / Mute / Leave are personal actions.
     s_srvbtn_invite[2] = s_srvbtn_read[2] = s_srvbtn_mute[2] = s_srvbtn_leave[2] = 0;
     struct { int *r; const char *l; unsigned col; int show; } btn[4] = {
-        { s_srvbtn_invite, "Invite",    COL_BLURPLE,  (g->my_perms & PERM_CREATE_INVITE) != 0 },
-        { s_srvbtn_read,   "Mark Read", COL_ELEVATED, 1 },
-        { s_srvbtn_mute,   "Mute",      COL_ELEVATED, 1 },
-        { s_srvbtn_leave,  s_srv_confirm_leave ? "Confirm?" : "Leave", COL_RED, 1 },
+        { s_srvbtn_invite, TR("Invite","Convidar"),    COL_BLURPLE,  (g->my_perms & PERM_CREATE_INVITE) != 0 },
+        { s_srvbtn_read,   TR("Mark Read","Marcar lido"), COL_ELEVATED, 1 },
+        { s_srvbtn_mute,   TR("Mute","Mudo"),      COL_ELEVATED, 1 },
+        { s_srvbtn_leave,  s_srv_confirm_leave ? TR("Confirm?","Confirmar?") : TR("Leave","Sair"), COL_RED, 1 },
     };
     int nvis = 0; for (int i = 0; i < 4; i++) if (btn[i].show) nvis++;
     int brow = cy + ch - 40, gap = 8;
@@ -5139,8 +5160,8 @@ static void draw_rolepick(void)
         y += 28;
     }
     ui_rect(cx, cy, cw, 40, COL_TOPBAR);  // header on top masks scroll
-    ui_text_bold(cx + 16, cy + 12, FS_BODY, COL_TEXT_BRIGHT, "Manage Roles");
-    ui_text(cx + cw - 74, cy + 14, FS_TINY, COL_TEXT_MUTED, "tap to close");
+    ui_text_bold(cx + 16, cy + 12, FS_BODY, COL_TEXT_BRIGHT, TR("Manage Roles","Gerenciar cargos"));
+    ui_text(cx + cw - 74, cy + 14, FS_TINY, COL_TEXT_MUTED, TR("tap to close","Fechar"));
 }
 
 // Generic confirmation modal (Keep / destructive action).
@@ -5154,7 +5175,7 @@ static void draw_confirm(void)
     int bw = 150, bh = 34, by = cy + chh - 48;
     int bxl = cx + 20, bxr = cx + cw - 20 - bw;
     ui_rounded_rect(bxl, by, bw, bh, 6, COL_SIDEBAR);
-    ui_text(bxl + bw / 2 - 18, by + 9, FS_SMALL, COL_TEXT_BRIGHT, "Keep");
+    ui_text(bxl + bw / 2 - 18, by + 9, FS_SMALL, COL_TEXT_BRIGHT, TR("Keep","Manter"));
     ui_rounded_rect(bxr, by, bw, bh, 6, COL_RED);
     ui_text(bxr + bw / 2 - ui_text_w(FS_SMALL, s_confirm_yes) / 2, by + 9, FS_SMALL, COL_WHITE, s_confirm_yes);
     s_confirm_no_r[0]=bxl;  s_confirm_no_r[1]=by;  s_confirm_no_r[2]=bw;  s_confirm_no_r[3]=bh;
@@ -5169,12 +5190,12 @@ static void draw_inline_composer(void)
 
     char hdr[160];
     if (s_compose_reply[0]) {
-        snprintf(hdr, sizeof(hdr), "Replying");
+        snprintf(hdr, sizeof(hdr), TR("Replying","Respondendo"));
     } else if (s_have_open) {
         bool dm = (s_open_ch.type == CH_DM || s_open_ch.type == CH_GROUP_DM);
-        snprintf(hdr, sizeof(hdr), "Message %s%s", dm ? "" : "#", s_open_ch.name);
+        snprintf(hdr, sizeof(hdr), TR("Message %s%s","Mensagem para %s%s"), dm ? "" : "#", s_open_ch.name);
     } else {
-        snprintf(hdr, sizeof(hdr), "Message");
+        snprintf(hdr, sizeof(hdr), TR("Message","Mensagem"));
     }
     inlinekbd_draw(hdr);
 }

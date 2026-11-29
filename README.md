@@ -24,6 +24,12 @@ Voice (sound) channels are still in progress and untested. The code is there but
 stays off behind `VOICE_JOIN_ENABLE`, since non-stage voice now needs Discord's
 DAVE end-to-end encryption, and none of it has been exercised on hardware yet.
 
+## Beta 11 changes
+
+- Brazilian Portuguese default, English switch in Settings > Language. Existing settings files migrate without resetting accounts or session data. UI translation covers primary menus, login, messages, profiles, settings, action results and common errors; some inherited technical strings remain in English.
+- Refined dark palette, native vector-like chat/friends/profile icons, rounded active channels, wider settings and action cards, and secondary email login styling. Layout inspired by Android Discord and Fluxer, not a port of their source.
+- Login protocol, session files, voice crypto and network behavior unchanged from Beta 10. Hardware visual validation pending.
+
 ## Beta 10 changes
 
 - Restore inline chat keyboard by default; form entry keeps isolated system keyboard. Delay fallback by three render frames and preserve modal isolation. Bound UTF-16 conversion and add a chat emoji picker.

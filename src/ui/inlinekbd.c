@@ -1,3 +1,4 @@
+#include "model/settings.h"
 #include "ui/inlinekbd.h"
 #include "ui/ui.h"
 #include "ui/theme.h"
@@ -314,7 +315,7 @@ static void draw_live_text(int x, int y_bottom, int maxw, int size,
         int len = L[li].len; if (len > (int)sizeof(buf) - 1) len = sizeof(buf) - 1;
         memcpy(buf, t + L[li].start, len); buf[len] = 0;
 
-        if (empty && li == caret_line) ui_text(x, ty, size, COL_TEXT_MUTED, "Type here\xE2\x80\xA6");
+        if (empty && li == caret_line) ui_text(x, ty, size, COL_TEXT_MUTED, TR("Type here\xE2\x80\xA6","Digite aqui..."));
         else                           ui_text(x, ty, size, COL_TEXT, buf);
 
         if (li == caret_line && ((s_caret_tick / 28) & 1) == 0) {
