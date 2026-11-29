@@ -132,8 +132,10 @@ int main(int argc,char **argv){
     puts("vault host tests passed");return 0;
 }
 EOF
+sanitizers=(-fsanitize=address,undefined -fno-omit-frame-pointer)
+if [[ "${VD_HOST_SANITIZE:-1}" == 0 ]]; then sanitizers=(); fi
 cc -std=c11 -D_GNU_SOURCE -g -O1 -Wall -Wextra \
-  -fsanitize=address,undefined -fno-omit-frame-pointer \
+  "${sanitizers[@]}" \
   -I"$tmp" -I"$root/src" -include "$tmp/compat.h" \
   "$root/src/auth/tokenstore.c" "$root/src/auth/privatefile.c" "$tmp/test.c" -lmbedcrypto -o "$tmp/test"
 mkdir "$tmp/data"
