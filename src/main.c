@@ -394,7 +394,9 @@ static void draw_loading(const char *msg, int frame)
     static bool tried;
     if(!tried){tried=true;logo=vita2d_load_PNG_file("app0:data/discord-loading.png");}
     if(logo){
-        float angle=(float)(clock_ms()%1800ULL)*(6.28318530718f/1800.0f);
+        /* Time-based animation, independent of render FPS: one turn per 800 ms. */
+        const unsigned long long period_ms=800ULL;
+        float angle=(float)(clock_ms()%period_ms)*(6.28318530718f/(float)period_ms);
         vita2d_draw_texture_rotate(logo,cx,cy,angle);
     }else{
         int tw=ui_text_bold_w(FS_TITLE,"Discord");
