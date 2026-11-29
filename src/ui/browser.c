@@ -39,8 +39,9 @@ static long long now_ms(void)
 
 #define RAIL_W     54
 #define SIDE_X     RAIL_W
-#define SIDE_W     (g_settings.font_size==2?238:206)
-#define MSG_X_FULL (SIDE_X + SIDE_W)
+#define SIDE_W_LARGE 238
+#define SIDE_W_NORMAL 206
+#define SIDE_W     (g_settings.font_size == 2 ? SIDE_W_LARGE : SIDE_W_NORMAL)
 #define MEMBER_W   170
 #define TOPBAR_H   44
 #define NAV_H      48
@@ -62,7 +63,7 @@ static bool s_members_collapsed = true;
 static int  s_memtoggle_r[4];
 static bool s_channels_collapsed;
 static int  s_chtoggle_r[4];
-static int  g_msg_x = MSG_X_FULL;  // message pane left edge
+static int  g_msg_x = SIDE_X + SIDE_W_LARGE;  // default until settings are loaded
 static int  s_member_scroll;
 static int  s_member_max;
 
@@ -821,6 +822,7 @@ static void thread_go_back(void)
 
 void browser_init(const char *token, const char *cacert_path)
 {
+    g_msg_x = SIDE_X + (s_channels_collapsed ? 0 : SIDE_W);
     store_lock();s_fetch_pending=false;store_set_open_channel("");store_clear_messages();store_set_msg_loading(false);
     for(int i=0;i<RECENT_CACHE_SLOTS;i++){free(s_recent[i].msgs);memset(&s_recent[i],0,sizeof s_recent[i]);}
     s_have_open=false;s_open_gid[0]=0;s_discover_open=false;
