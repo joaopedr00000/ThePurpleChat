@@ -351,6 +351,10 @@ static volatile bool s_prof_loading;
 
 static bool     s_settings_open;
 static bool s_call_panel;
+static int s_call_sel;
+static int s_call_hit_n;
+static char s_call_hit[12][24];
+static void call_gain_step(int delta){if(s_call_sel<0||s_call_sel>=s_call_hit_n||!s_call_hit[s_call_sel][0])return;const char *id=s_call_hit[s_call_sel];voice_peer_set_volume(id,voice_peer_volume(id)+delta);}
 static void password_edit(int remove){
     char old[256]={0},a[256]={0},b[256]={0};
     if(settings_locked()&&(!ime_get_secret("Current password / Senha atual",old,sizeof old)||!settings_check_password(old)))goto cleanup;
@@ -368,7 +372,7 @@ static int s_my_status=1;
 static char s_me_custom[128];
 static int s_set_scroll,s_settings_page,s_settings_focus;
 static const int s_settings_pages[]={0,2,3,4,5,6,7};
-enum { SA_NAME=1,SA_AVATAR,SA_BIO,SA_CUSTOM,SA_SWITCH,SA_LOCK,SA_LOCK_SET,SA_LOCK_REMOVE,SA_LOGOUT,SA_MIC_TEST,SA_AUDIO_TEST,SA_MIC_GAIN,SA_OUT_GAIN,SA_MIC_SOURCE,SA_STATUS=20,SA_PREF=30 };
+enum { SA_NAME=1,SA_AVATAR,SA_BIO,SA_CUSTOM,SA_SWITCH,SA_LOCK,SA_LOCK_SET,SA_LOCK_REMOVE,SA_LOGOUT,SA_MIC_TEST,SA_AUDIO_TEST,SA_MIC_GAIN,SA_OUT_GAIN,SA_MIC_SOURCE,SA_NOISE,SA_PTT,SA_SENS,SA_STATUS=20,SA_PREF=30 };
 typedef struct {int id,x,y,w,h;} setting_hit;
 static setting_hit s_setting_hits[24];
 static int s_setting_n;
@@ -2359,7 +2363,8 @@ static void menu_react(int idx)
 void browser_input(unsigned pressed, unsigned held, int ly)
 {
     char incoming[24];if(voice_incoming(incoming)){if(pressed&SCE_CTRL_CROSS){if(voice_accept(incoming,s_token,s_cacert)==0)s_call_panel=true;else set_toast(TR("Use voice experimental build","Use a versão experimental de voz"));}else if(pressed&SCE_CTRL_CIRCLE)voice_incoming_update(incoming,0);return;}
-    if(s_call_panel){if(pressed&SCE_CTRL_CIRCLE)s_call_panel=false;else if(pressed&SCE_CTRL_TRIANGLE)voice_set_deafened(!voice_deafened());else if((pressed&SCE_CTRL_SQUARE)&&voice_audio_mic_available()&&(!voice_audio_muted()||voice_media_ready()))voice_set_muted(!voice_audio_muted());return;}
+    if(voice_active()&&g_settings.push_to_talk)pressed&=~SCE_CTRL_SELECT;
+    if(s_call_panel){if((pressed&SCE_CTRL_LEFT)&&s_call_sel>0)s_call_sel--;if((pressed&SCE_CTRL_RIGHT)&&s_call_sel+1<s_call_hit_n)s_call_sel++;if((pressed&SCE_CTRL_UP)&&s_call_sel>=4)s_call_sel-=4;if((pressed&SCE_CTRL_DOWN)&&s_call_sel+4<s_call_hit_n)s_call_sel+=4;if(pressed&SCE_CTRL_LTRIGGER)call_gain_step(-5);if(pressed&SCE_CTRL_RTRIGGER)call_gain_step(5);if(pressed&SCE_CTRL_CIRCLE)s_call_panel=false;else if(pressed&SCE_CTRL_TRIANGLE)voice_set_deafened(!voice_deafened());else if((pressed&SCE_CTRL_SQUARE)&&voice_audio_mic_available()&&(!voice_audio_muted()||voice_media_ready()))voice_set_muted(!voice_audio_muted());return;}
     int completed=__atomic_exchange_n(&s_act_done,0,__ATOMIC_ACQ_REL);
     if(completed){int rc=__atomic_load_n(&s_act_result,__ATOMIC_RELAXED);char msg[96];snprintf(msg,sizeof msg,"%s: %s (HTTP %d)",completed==1?TR("Reaction","Reação"):TR("Forward","Encaminhar"),rc>=200&&rc<300?"OK":TR("failed","falhou"),rc);set_toast(msg);}
     if(s_inbox_mode==1){notification_input(pressed);return;}
@@ -2544,7 +2549,7 @@ void browser_input(unsigned pressed, unsigned held, int ly)
 void browser_touch(int x, int y, int dy, bool tap)
 {
     char incoming[24];if(voice_incoming(incoming)){if(tap&&y>=290&&y<350){if(x>=270&&x<470){if(voice_accept(incoming,s_token,s_cacert)==0)s_call_panel=true;else set_toast(TR("Use voice experimental build","Use a versão experimental de voz"));}else if(x>=490&&x<690)voice_incoming_update(incoming,0);}return;}
-    if(s_call_panel){if(tap){if(y<64&&x>SCREEN_W-84)s_call_panel=false;else if(y>SCREEN_H-65&&x>SCREEN_W-180){voice_leave();s_call_panel=false;}else if(y>SCREEN_H-65&&x>=190&&x<384)voice_set_deafened(!voice_deafened());else if(y>SCREEN_H-65&&x<180&&voice_audio_mic_available()&&(!voice_audio_muted()||voice_media_ready()))voice_set_muted(!voice_audio_muted());}return;}
+    if(s_call_panel){if(tap){if(y>=96&&y<456&&x>=24){int i=((y-96)/120)*4+(x-24)/232;if(i>=0&&i<s_call_hit_n){s_call_sel=i;int left=24+(i%4)*232,top=96+(i/4)*120;if(s_call_hit[i][0]&&y>=top+84&&y<top+108){int gain=(x-left-12)*200/144;voice_peer_set_volume(s_call_hit[i],gain);}return;}}if(y<64&&x>SCREEN_W-84)s_call_panel=false;else if(y>SCREEN_H-65&&x>SCREEN_W-180){voice_leave();s_call_panel=false;}else if(y>SCREEN_H-65&&x>=190&&x<384)voice_set_deafened(!voice_deafened());else if(y>SCREEN_H-65&&x<180&&voice_audio_mic_available()&&(!voice_audio_muted()||voice_media_ready()))voice_set_muted(!voice_audio_muted());}return;}
     if(s_inbox_mode==1){notification_touch(x,y,dy,tap);return;}
     if(s_inbox_mode==2){inbox_touch(x,y,dy,tap);return;}
     // Modal while composing: the inline keyboard owns input; ignore app taps.
@@ -4871,6 +4876,9 @@ static void settings_action(int id,int x,int tap){
     else if(id==SA_MIC_TEST){if(voice_mic_test_active())voice_mic_test_stop();else if(voice_active())set_toast(TR("Leave call before test","Saia da chamada para testar"));else if(voice_mic_test_start()<0)set_toast(TR("Microphone test failed","Falha no teste do microfone"));}
     else if(id==SA_AUDIO_TEST){if(!voice_active()&&!voice_mic_test_active())voice_audio_cue(1);}
     else if(id==SA_MIC_GAIN||id==SA_OUT_GAIN){for(int i=0;i<s_setting_n;i++)if(s_setting_hits[i].id==id){setting_hit h=s_setting_hits[i];int v=((x-h.x)*200+(h.w-1)/2)/(h.w>1?h.w-1:1);if(v<0)v=0;if(v>200)v=200;if(id==SA_MIC_GAIN)__atomic_store_n(&g_settings.mic_gain,v,__ATOMIC_RELAXED);else __atomic_store_n(&g_settings.output_gain,v,__ATOMIC_RELAXED);if(tap){settings_save();s_gain_dirty=false;}else s_gain_dirty=true;break;}}
+    else if(id==SA_NOISE){__atomic_store_n(&g_settings.noise_reduction,!g_settings.noise_reduction,__ATOMIC_RELAXED);settings_save();}
+    else if(id==SA_PTT){voice_audio_ptt_set(0);__atomic_store_n(&g_settings.push_to_talk,!g_settings.push_to_talk,__ATOMIC_RELAXED);settings_save();}
+    else if(id==SA_SENS){__atomic_store_n(&g_settings.mic_sensitivity,(g_settings.mic_sensitivity+25)%125,__ATOMIC_RELAXED);settings_save();}
     else if(id==SA_MIC_SOURCE){if(voice_active()||voice_mic_test_active()){set_toast(TR("Leave call or stop test first","Saia da chamada ou pare o teste primeiro"));return;}int old=g_settings.mic_source;g_settings.mic_source=old==1?2:1;if(settings_apply_mic_source()<0){g_settings.mic_source=old;set_toast(TR("Microphone route unavailable","Entrada de microfone indisponível"));}else settings_save();}
     else if(id>=SA_STATUS&&id<SA_STATUS+4){static const int code[]={1,2,3,0};static const char *st[]={"online","idle","dnd","invisible"};s_my_status=code[id-SA_STATUS];gateway_set_status(st[id-SA_STATUS]);}
     else if(id>=SA_PREF&&id<SA_PREF+9){switch(id-SA_PREF){
@@ -4959,17 +4967,22 @@ static void draw_settings(void){
         ui_text_wrapped(cx,342,FS_BODY,COL_TEXT_MUTED,TR("Password required when starting the app. Local protection only; does not encrypt account data.","Senha exigida ao iniciar o aplicativo. Proteção local; não criptografa dados da conta."),cw,FS_BODY+6);return;
     }
     if(s_settings_page==2){
-        ui_rounded_rect(cx,76,cw,154,12,COL_ELEVATED);
+        ui_rounded_rect(cx,76,cw,126,12,COL_ELEVATED);
         ui_text_bold(cx+14,86,FS_HEADER,COL_TEXT_BRIGHT,TR("Microphone test","Teste de microfone"));
         ui_text_clip(cx+14,120,FS_SMALL,COL_TEXT_MUTED,TR("Speak and listen (use headphones)","Fale e ouça (use fones de ouvido)"),cw-28);
         int w=(cw-36)/2;
-        setting_button(SA_MIC_TEST,cx+14,154,w,46,voice_mic_test_active()?TR("Stop test","Parar teste"):TR("Start test","Iniciar teste"),voice_mic_test_active()?COL_RED:COL_BLURPLE,COL_WHITE);
-        setting_button(SA_AUDIO_TEST,cx+22+w,154,w,46,TR("Test headphones","Testar fone"),COL_SIDEBAR,COL_TEXT_BRIGHT);
-        ui_rounded_rect(cx+14,210,cw-28,8,4,COL_SIDEBAR);int peak=voice_mic_test_level();if(peak>0)ui_rounded_rect(cx+14,210,(cw-28)*peak/100,8,4,COL_GREEN);
-        ui_rounded_rect(cx,244,cw,226,12,COL_ELEVATED);
-        setting_slider(SA_MIC_GAIN,cx+20,262,cw-40,TR("Microphone volume","Volume do microfone"),g_settings.mic_gain);
-        setting_slider(SA_OUT_GAIN,cx+20,368,cw-40,TR("Headphone volume","Volume do fone"),g_settings.output_gain);
-        setting_button(SA_MIC_SOURCE,cx,482,cw,44,g_settings.mic_source==2?TR("Microphone: wired headset","Microfone: fone com fio"):g_settings.mic_source==1?TR("Microphone: built-in","Microfone: interno do Vita"):TR("Microphone: automatic (tap to choose)","Microfone: automático (toque para escolher)"),COL_ELEVATED,COL_TEXT_BRIGHT);
+        setting_button(SA_MIC_TEST,cx+14,142,w,40,voice_mic_test_active()?TR("Stop test","Parar teste"):TR("Start test","Iniciar teste"),voice_mic_test_active()?COL_RED:COL_BLURPLE,COL_WHITE);
+        setting_button(SA_AUDIO_TEST,cx+22+w,142,w,40,TR("Test headphones","Testar fone"),COL_SIDEBAR,COL_TEXT_BRIGHT);
+        ui_rounded_rect(cx+14,190,cw-28,8,4,COL_SIDEBAR);int peak=voice_mic_test_level();if(peak>0)ui_rounded_rect(cx+14,190,(cw-28)*peak/100,8,4,COL_GREEN);
+        ui_rounded_rect(cx,210,cw,178,12,COL_ELEVATED);
+        setting_slider(SA_MIC_GAIN,cx+20,214,cw-40,TR("Microphone volume","Volume do microfone"),g_settings.mic_gain);
+        setting_slider(SA_OUT_GAIN,cx+20,300,cw-40,TR("Headphone volume","Volume do fone"),g_settings.output_gain);
+        setting_button(SA_MIC_SOURCE,cx,394,cw,38,g_settings.mic_source==2?TR("Microphone: wired headset","Microfone: fone com fio"):g_settings.mic_source==1?TR("Microphone: built-in","Microfone: interno do Vita"):TR("Microphone: automatic (tap to choose)","Microfone: automático (toque para escolher)"),COL_ELEVATED,COL_TEXT_BRIGHT);
+        int bw=(cw-10)/2;
+        setting_button(SA_NOISE,cx,438,bw,40,g_settings.noise_reduction?TR("Noise gate: on","Redução de ruído: ligada"):TR("Noise gate: off","Redução de ruído: desligada"),COL_ELEVATED,COL_TEXT_BRIGHT);
+        setting_button(SA_PTT,cx+bw+10,438,bw,40,g_settings.push_to_talk?TR("PTT: hold SELECT","PTT: segure SELECT"):TR("PTT: off","PTT: desligado"),COL_ELEVATED,COL_TEXT_BRIGHT);
+        char sens[80];snprintf(sens,sizeof sens,TR("Speech detection sensitivity: %d%%","Sensibilidade de detecção: %d%%"),g_settings.mic_sensitivity);
+        setting_button(SA_SENS,cx,484,cw,40,sens,COL_ELEVATED,COL_TEXT_BRIGHT);
         return;
     }
     if(s_settings_page==7){ui_text_wrapped(cx,92,FS_BODY,COL_TEXT,TR("Sign out of the current account?","Sair da conta atual?"),cw,FS_BODY+6);setting_button(SA_LOGOUT,cx,170,cw,56,TR("Log out","Sair da conta"),COL_RED,COL_WHITE);return;}
@@ -5729,7 +5742,8 @@ static void draw_call_panel(void){
     ui_rect(0,0,SCREEN_W,SCREEN_H,COL_CHAT);
     ui_text_bold(24,18,FS_TITLE,COL_TEXT_BRIGHT,TR("Call","Chamada"));ui_text_clip(24,52,FS_BODY,COL_TEXT_MUTED,voice_status(),SCREEN_W-48);
     pi_draw(PI_X,SCREEN_W-36,28,30,COL_TEXT_BRIGHT);
-    voice_peer peers[12];int n=voice_peers(voice_channel_id(),peers,12);
+    voice_peer peers[12];int n=voice_peers(voice_channel_id(),peers,12);s_call_hit_n=n;if(s_call_sel>=n)s_call_sel=n?n-1:0;
+    int ping=voice_ping_ms();char quality[96];if(ping>=0)snprintf(quality,sizeof quality,"RTT %d ms",ping);else snprintf(quality,sizeof quality,"RTT --");ui_text_clip(550,52,FS_SMALL,ping>=250?COL_RED:COL_TEXT_MUTED,quality,200);
     for(int i=0;i<n;i++){
         int x=24+(i%4)*232,y=96+(i/4)*120;char name[80],avatar[40],url[256]="";
         store_lock();int known=store_user_identity(peers[i].id,name,avatar);store_unlock();
@@ -5737,8 +5751,10 @@ static void draw_call_panel(void){
         if(avatar[0])snprintf(url,sizeof url,"https://cdn.discordapp.com/avatars/%s/%s.png?size=128",peers[i].id,avatar);
         else if(known){unsigned long long uid=strtoull(peers[i].id,NULL,10);snprintf(url,sizeof url,"https://cdn.discordapp.com/embed/avatars/%u.png",(unsigned)((uid>>22)%6));}
         int self=!strcmp(peers[i].id,store_me_id());
+        snprintf(s_call_hit[i],24,"%s",self?"":peers[i].id);
+        if(i==s_call_sel)ui_rounded_rect(x-3,y-3,222,114,12,COL_BLURPLE);
         int deafened=self?voice_deafened():peers[i].deafened;
-        int muted=(self?voice_audio_muted():peers[i].muted)||deafened;
+        int muted=(self?(voice_audio_muted()||voice_audio_ptt_blocked()):peers[i].muted)||deafened;
         int speaking=!muted&&voice_peer_speaking(peers[i].id);
         if(speaking)ui_rounded_rect(x-2,y-2,220,112,12,RGBA8(35,165,90,255));
         ui_rounded_rect(x,y,216,108,10,COL_ELEVATED);
@@ -5747,8 +5763,9 @@ static void draw_call_panel(void){
         else if(muted)pi_draw(PI_MICROPHONE_SLASH,x+194,y+18,20,COL_RED);
         else if(speaking)pi_draw(PI_MICROPHONE,x+194,y+18,22,RGBA8(35,165,90,255));
         ui_text_clip(x+12,y+64,FS_BODY,COL_TEXT_BRIGHT,name,192);
-        if(peers[i].streaming||peers[i].video)ui_text_clip(x+12,y+88,FS_TINY,COL_GREEN,peers[i].streaming?TR("Streaming (view unsupported)","Ao vivo (sem player)"):TR("Camera on","Câmera ligada"),192);
+        if(!self){int g=voice_peer_volume(peers[i].id);char v[16];snprintf(v,sizeof v,"%d%%",g);ui_rounded_rect(x+12,y+89,144,9,4,COL_SIDEBAR);if(g)ui_rounded_rect(x+12,y+89,144*g/200,9,4,COL_BLURPLE);ui_text_clip(x+160,y+85,FS_TINY,COL_TEXT_BRIGHT,v,48);}else if(g_settings.push_to_talk)ui_text_clip(x+12,y+88,FS_TINY,COL_TEXT_MUTED,TR("Hold SELECT to talk","Segure SELECT para falar"),192);
     }
+    ui_text_clip(410,SCREEN_H-44,FS_TINY,COL_TEXT_MUTED,TR("L/R: participant volume","L/R: volume individual"),345);
     if(!n)ui_text(24,108,FS_BODY,COL_TEXT_MUTED,TR("Waiting for voice states","Aguardando participantes"));
     ui_rounded_rect(20,SCREEN_H-60,156,48,8,voice_audio_muted()?COL_RED:COL_ELEVATED);
     pi_draw(voice_audio_muted()?PI_MICROPHONE_SLASH:PI_MICROPHONE,42,SCREEN_H-36,26,voice_audio_muted()?COL_WHITE:COL_TEXT_BRIGHT);
