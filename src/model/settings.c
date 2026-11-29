@@ -31,6 +31,7 @@ static void defaults(void)
     g_settings.mic_gain = 100;
     g_settings.output_gain = 100;
     g_settings.audio_prefs_version=1;
+    g_settings.mic_sensitivity=50;
     g_settings.low_battery = 0;  // full frame rate by default; economy remains opt-in
 }
 
@@ -44,12 +45,14 @@ void settings_load(void)
         int m = sceIoRead(fd, &magic, sizeof magic);
         int r = sceIoRead(fd, &s, sizeof s);
         sceIoClose(fd);
-        if (m == (int)sizeof magic && magic == SETTINGS_MAGIC && (r == (int)sizeof s || r == (int)offsetof(app_settings,audio_prefs_version) || r == (int)offsetof(app_settings,mute_message_sounds) || r == 8*(int)sizeof(int) || r == 7*(int)sizeof(int)))
+        if (m == (int)sizeof magic && magic == SETTINGS_MAGIC && (r == (int)sizeof s || r == (int)offsetof(app_settings,noise_reduction) || r == (int)offsetof(app_settings,noise_reduction)+4 || r == (int)offsetof(app_settings,audio_prefs_version) || r == (int)offsetof(app_settings,mute_message_sounds) || r == 8*(int)sizeof(int) || r == 7*(int)sizeof(int)))
             g_settings = s;
     }
     if(g_settings.audio_prefs_version!=1){g_settings.mic_source=0;g_settings.audio_prefs_version=1;}
     if(g_settings.mic_source<0||g_settings.mic_source>2)g_settings.mic_source=0;
     g_settings.mute_message_sounds=!!g_settings.mute_message_sounds;
+    g_settings.noise_reduction=!!g_settings.noise_reduction;g_settings.push_to_talk=!!g_settings.push_to_talk;g_settings.perf_overlay=!!g_settings.perf_overlay;
+    if(g_settings.mic_sensitivity<0||g_settings.mic_sensitivity>100)g_settings.mic_sensitivity=50;
     if(g_settings.language<0 || g_settings.language>=VD_LANG_COUNT)g_settings.language=0;
     if(g_settings.mic_gain<0||g_settings.mic_gain>200)g_settings.mic_gain=100;
     if(g_settings.output_gain<0||g_settings.output_gain>200)g_settings.output_gain=100;
