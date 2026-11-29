@@ -182,10 +182,13 @@ static int rx_worker(SceSize sz, void *p)
     static int32_t sum[VA_FRAME_SAMPLES];
     unsigned buf_index=0,log_start=audio_ms(),output_start=audio_ms(),output_frames=0;
 
-    unsigned packets=0,outer=0,no_key=0,inner=0,decoded=0,outfail=0,ticks=0,late=0,plc=0,bad=0,overflow=0;
+    unsigned packets=0,outer=0,no_key=0,inner=0,decoded=0,outfail=0,ticks=0,late=0,plc=0,bad=0,overflow=0,work_max=0,over_budget=0;
     while (s_run) {
         int16_t *mix=buffers[buf_index++&1];memset(mix,0,VA_FRAME_SAMPLES*sizeof *mix);memset(sum,0,sizeof sum);
-        for (int guard = 0; guard < 64 && s_run; guard++) {  // drain this tick's packets
+        unsigned drain_start=audio_ms();
+        for (int guard = 0; guard < 64 && s_run; guard++) {
+            // Bound network/crypto work per 20 ms playout tick.
+            if(guard>=8 && audio_ms()-drain_start>=6)break;  // drain this tick's packets
             // Dedicated UDP socket; do not queue real-time audio behind HTTPS.
             int n = (int)recv(s_udp,pkt,sizeof pkt,0);
             if (n <= 0) break;
@@ -240,10 +243,11 @@ static int rx_worker(SceSize sz, void *p)
         int divisor=active>1?active:1;
         if(voice_audio_deafened())memset(mix,0,VA_FRAME_SAMPLES*sizeof *mix);
         else for(int i=0;i<VA_FRAME_SAMPLES;i++)mix[i]=output_sample(sum[i]/divisor+mix[i],gain);
+        unsigned work=audio_ms()-drain_start;if(work>work_max)work_max=work;if(work>=20)over_budget++;
         if(s_aport>=0){if(sceAudioOutOutput(s_aport,mix)<0){outfail++;sceKernelDelayThread(20000);}else{s_played++;output_frames+=VA_FRAME_SAMPLES;}}
         else sceKernelDelayThread(20 * 1000);
         unsigned now=audio_ms();
-        if(now-log_start>=5000){unsigned elapsed=now-output_start;console_logf("[voice-rx] mono PCM frames=%u elapsed_ms=%u effective_hz=%u",output_frames,elapsed,elapsed?(unsigned)((uint64_t)output_frames*1000/elapsed):0);log_start=now;output_start=now;output_frames=0;}
+        if(now-log_start>=5000){unsigned elapsed=now-output_start;console_logf("[voice-rx] mono PCM frames=%u elapsed_ms=%u effective_hz=%u",output_frames,elapsed,elapsed?(unsigned)((uint64_t)output_frames*1000/elapsed):0);console_logf("[voice-rx] work_max_ms=%u over_20ms=%u",work_max,over_budget);work_max=over_budget=0;log_start=now;output_start=now;output_frames=0;}
         if(++ticks%250==0)console_logf("[voice-rx] UDP=%u outer_fail=%u no_key=%u inner_fail=%u opus=%u out_fail=%u late=%u plc=%u bad=%u overflow=%u",packets,outer,no_key,inner,decoded,outfail,late,plc,bad,overflow);
     }
     console_logf("[voice-rx] final UDP=%u outer_fail=%u no_key=%u inner_fail=%u opus=%u out_fail=%u late=%u plc=%u bad=%u overflow=%u",packets,outer,no_key,inner,decoded,outfail,late,plc,bad,overflow);
