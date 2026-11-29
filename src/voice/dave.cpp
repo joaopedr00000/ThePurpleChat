@@ -447,7 +447,7 @@ dave_on_proposals(dave_session* s, const uint8_t* data, size_t len,
     // Marshal and bounds-check both Commit and Welcome before advancing the epoch,
     // so a too-small buffer leaves MLS state untouched.
     auto mc = mlspp::tls::marshal(commit);
-    auto mw = welcome.secrets.empty()?bytes{}:mlspp::tls::marshal(welcome);
+    auto mw = welcome.secrets.empty()?std::vector<uint8_t>{}:mlspp::tls::marshal(welcome);
     if (mc.size() > cap || mw.size() > wcap) {
       return -1;
     }
