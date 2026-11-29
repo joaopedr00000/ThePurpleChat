@@ -4515,7 +4515,7 @@ static void draw_topbar(const channel *cc,int msg_w)
         rx-=slot;s_call_x0=rx;s_call_x1=rx+slot;
         bool active=voice_active()&&!strcmp(voice_channel_id(),c->id);
         ui_rounded_rect(rx+2,5,slot-4,TOPBAR_H-10,9,active?COL_BLURPLE:COL_ELEVATED);
-        pi_draw(PI_PHONE,rx+slot/2,cy,22,active?COL_WHITE:COL_GREEN);
+        pi_draw(PI_PHONE,rx+slot/2,cy,22,COL_WHITE);
     }else if(c->type==CH_TEXT||c->type==CH_ANNOUNCE){
         rx-=slot;s_thr_btn_x0=rx;s_thr_btn_x1=rx+slot;pi_draw(PI_LIST,rx+slot/2,cy,22,COL_TEXT_BRIGHT);
     }
