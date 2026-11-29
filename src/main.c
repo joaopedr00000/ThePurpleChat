@@ -561,7 +561,7 @@ int main(void)
     settings_load();  // load settings + apply theme/font before first draw
     while(settings_locked()) {
         char password[256]={0};
-        int ok=ime_get_secret("Discord - Password / Senha",password,sizeof password)&&settings_check_password(password);
+        int ok=ime_get_secret(TR("VitaDiscord - Unlock Password","VitaDiscord - Senha de desbloqueio"),password,sizeof password)&&settings_check_password(password);
         volatile char *wipe=password;for(size_t i=0;i<sizeof password;i++)wipe[i]=0;
         if(ok)break;
         sceKernelDelayThread(1000000);
