@@ -29,8 +29,20 @@ jobs:
             # Upstream VitaSDK PR #298 fixes BASE_PREL/GOT relocation handling.
             # Pin source rather than ignoring unsupported relocations.
             if command -v apt-get >/dev/null; then
-              apt-get update -qq
-              apt-get install -y -qq build-essential autoconf automake curl pkg-config libzip-dev zlib1g-dev libyaml-dev
+              # Require complete package indexes; avoid a long HTTP timeout or stale lists.
+              for src in /etc/apt/sources.list /etc/apt/sources.list.d/*.sources /etc/apt/sources.list.d/*.list; do
+                [ -f "$src" ] || continue
+                sed -i "s|http://archive.ubuntu.com/ubuntu|https://archive.ubuntu.com/ubuntu|g; s|http://security.ubuntu.com/ubuntu|https://security.ubuntu.com/ubuntu|g" "$src"
+              done
+              if ! apt-get -o Acquire::Retries=1 -o Acquire::https::Timeout=20 -o APT::Update::Error-Mode=any update -qq; then
+                echo "Primary Ubuntu mirrors unavailable; trying Azure mirror"
+                for src in /etc/apt/sources.list /etc/apt/sources.list.d/*.sources /etc/apt/sources.list.d/*.list; do
+                  [ -f "$src" ] || continue
+                  sed -i "s|https://archive.ubuntu.com/ubuntu|https://azure.archive.ubuntu.com/ubuntu|g; s|https://security.ubuntu.com/ubuntu|https://azure.archive.ubuntu.com/ubuntu|g" "$src"
+                done
+                apt-get -o Acquire::Retries=2 -o Acquire::https::Timeout=20 -o APT::Update::Error-Mode=any update -qq
+              fi
+              apt-get -o Acquire::Retries=2 -o Acquire::https::Timeout=20 install -y -qq build-essential autoconf automake curl pkg-config libzip-dev zlib1g-dev libyaml-dev
             elif command -v apk >/dev/null; then
               apk add --no-cache build-base autoconf automake curl pkgconf libzip-dev zlib-dev yaml-dev
             fi
