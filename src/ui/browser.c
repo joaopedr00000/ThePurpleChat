@@ -1303,6 +1303,7 @@ static void folder_edit_local(int mode){
     else{fid[0]=0;store_lock();for(int i=0;i<n;i++){const guild_folder_entry *e=effective_folder(gs[i].id);if(e&&e->folder_id[0]&&!strcasecmp(e->name,next)){snprintf(fid,32,"%s",e->folder_id);color=e->color;break;}}store_unlock();if(!fid[0]){unsigned h=2166136261u;for(const unsigned char *p=(const unsigned char*)next;*p;p++)h=(h^*p)*16777619u;snprintf(fid,32,"local-%08x",h);}folder_override(gid,fid,next,color);if(!folder_open(fid))folder_toggle(fid);}
     folder_save();
 }
+void browser_notify(const char *msg){set_toast(msg);}
 static void set_toast(const char *msg)
 {
     snprintf(s_toast, sizeof(s_toast), "%s", msg ? msg : "");
@@ -4992,7 +4993,7 @@ refresh:
         snprintf(uid,sizeof uid,"%s",store_me_id());snprintf(name,sizeof name,"%s",store_me_name());
         snprintf(avatar,sizeof avatar,"%s",store_me_avatar());store_unlock();
         if(uid[0]&&s_token[0]){
-            if(!accounts_add(s_token,name,uid,avatar)||!tokenstore_save(s_token))
+            if(!tokenstore_save_account(s_token,name,uid,avatar))
                 set_toast(TR("Current session could not be saved","Não foi possível salvar a sessão atual"));
             else sceIoRemove("ux0:data/cordless/token.txt");
             imagecache_set_account(uid);
