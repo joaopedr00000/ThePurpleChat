@@ -331,7 +331,7 @@ static int tx_worker(SceSize sz,void *p){
                 if(!active||ms<noise_floor*2)noise_floor=(noise_floor*31+ms)/32;
                 if(noise_floor<100)noise_floor=100;if(noise_floor>250000)noise_floor=250000;
                 int target=(ms<noise_floor*3&&!active)?80:256;
-                for(int i=0;i<VA_MIC_FRAME;i++){atten+=(target-atten)/16;if(atten!=target&&abs(target-atten)<16)atten=target;acc[i]=(int16_t)(acc[i]*atten/256);}
+                for(int i=0;i<VA_MIC_FRAME;i++){atten+=(target-atten)/16;if(atten!=target&&(target-atten)<16&&(target-atten)>-16)atten=target;acc[i]=(int16_t)(acc[i]*atten/256);}
             }else atten=256;
             if(active){activity_mark(&s_local_until);quiet=0;if(!speaking){speaking=1;if(s_on_speaking)s_on_speaking(1);}}
             else if(speaking&&++quiet>=25){speaking=0;if(s_on_speaking)s_on_speaking(0);}
