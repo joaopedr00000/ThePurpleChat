@@ -48,7 +48,7 @@ void settings_load(void)
     if(g_settings.audio_prefs_version!=1){g_settings.mic_source=0;g_settings.audio_prefs_version=1;}
     if(g_settings.mic_source<0||g_settings.mic_source>2)g_settings.mic_source=0;
     g_settings.mute_message_sounds=!!g_settings.mute_message_sounds;
-    if(g_settings.language<0 || g_settings.language>1)g_settings.language=0;
+    if(g_settings.language<0 || g_settings.language>=VD_LANG_COUNT)g_settings.language=0;
     if(g_settings.mic_gain<0||g_settings.mic_gain>200)g_settings.mic_gain=100;
     if(g_settings.output_gain<0||g_settings.output_gain>200)g_settings.output_gain=100;
     if(g_settings.font_size<0||g_settings.font_size>2)g_settings.font_size=2;

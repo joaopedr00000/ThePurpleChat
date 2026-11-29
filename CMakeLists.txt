@@ -59,6 +59,7 @@ add_executable(${PROJECT_NAME}
   src/voice/dave.cpp
   src/model/store.c
   src/model/settings.c
+  src/model/i18n.c
   src/ui/qr.c
   src/ui/ime.c
   src/ui/inlinekbd.c

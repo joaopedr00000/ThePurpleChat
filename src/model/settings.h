@@ -1,6 +1,7 @@
 #ifndef CORDLESS_MODEL_SETTINGS_H
 #define CORDLESS_MODEL_SETTINGS_H
 #include <stdint.h>
+#include "model/i18n.h"
 #include <psp2/rtc.h>
 
 // App-local settings, saved to ux0:data/cordless/settings.bin.
@@ -22,7 +23,7 @@ typedef struct {
 } app_settings;
 
 extern app_settings g_settings;
-#define TR(en,pt) (g_settings.language==1?(en):(pt))
+#define TR(en,pt) vd_translate(g_settings.language,(en),(pt))
 
 // Load from disk (or defaults), then apply theme + font.
 void settings_load(void);
