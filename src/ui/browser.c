@@ -4277,20 +4277,20 @@ static void draw_messages(void)
         s_jump_r[0] = jx; s_jump_r[1] = jy; s_jump_r[2] = 18;
     }
 
-    const int y=COMPOSE_TOP+4,h=COMPOSE_H-8,left=g_msg_x+6,right=msg_right-6,slot=COMPOSE_SLOT;
+    const int compose_y=COMPOSE_TOP+4,h=COMPOSE_H-8,left=g_msg_x+6,right=msg_right-6,slot=COMPOSE_SLOT;
     ui_rect(g_msg_x,COMPOSE_TOP,msg_w,COMPOSE_H,COL_CHAT);
-    ui_rounded_rect(left,y,slot-4,h,9,COL_ELEVATED);
-    pi_draw(PI_PLUS,left+(slot-4)/2,y+h/2,24,COL_TEXT_BRIGHT);
+    ui_rounded_rect(left,compose_y,slot-4,h,9,COL_ELEVATED);
+    pi_draw(PI_PLUS,left+(slot-4)/2,compose_y+h/2,24,COL_TEXT_BRIGHT);
     int inputx=left+slot,inputw=right-3*slot-inputx-4;
     if(inputw>0){
-        ui_rounded_rect(inputx,y,inputw,h,9,COL_ELEVATED);
-        if(c)ui_text_clip(inputx+12,y+(h-FS_BODY)/2,FS_BODY,COL_TEXT_MUTED,TR("Message...","Mensagem..."),inputw-24);
+        ui_rounded_rect(inputx,compose_y,inputw,h,9,COL_ELEVATED);
+        if(c)ui_text_clip(inputx+12,compose_y+(h-FS_BODY)/2,FS_BODY,COL_TEXT_MUTED,TR("Message...","Mensagem..."),inputw-24);
     }
     const phosphor_icon tools[]={PI_AT,PI_IMAGE,PI_SMILEY};
     for(int i=0;i<3;i++){
         int x=right-(3-i)*slot;
-        ui_rounded_rect(x,y,slot-4,h,9,COL_ELEVATED);
-        pi_draw(tools[i],x+(slot-4)/2,y+h/2,23,COL_TEXT_BRIGHT);
+        ui_rounded_rect(x,compose_y,slot-4,h,9,COL_ELEVATED);
+        pi_draw(tools[i],x+(slot-4)/2,compose_y+h/2,23,COL_TEXT_BRIGHT);
     }
 }
 
