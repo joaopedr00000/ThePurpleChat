@@ -15,6 +15,8 @@ void browser_notify(const char *msg);
 void browser_input(unsigned pressed, unsigned held, int ly);
 
 void browser_draw(void);
+// Drain retired GPU textures on the render thread, outside a draw scene.
+void browser_gpu_maintenance(void);
 
 // True while on-screen content is still animating (gates idle redraws).
 bool browser_wants_redraw(void);
