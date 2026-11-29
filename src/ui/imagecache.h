@@ -28,4 +28,7 @@ void imagecache_frame_begin(void);
 bool imagecache_animating(void);
 bool imagecache_uploaded(void);
 
+void imagecache_set_account(const char *id);
+unsigned imagecache_disk_bytes(void);
+
 #endif  // CORDLESS_UI_IMAGECACHE_H
