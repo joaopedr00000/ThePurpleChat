@@ -18,6 +18,9 @@
 #include <psp2/net/net.h>
 
 #include <opus/opus.h>
+#if VD_HAVE_AEC
+#include <speex/speex_echo.h>
+#endif
 #include <psp2/audioout.h>
 #include <psp2/audioin.h>
 #include <psp2/kernel/threadmgr.h>
@@ -41,6 +44,28 @@ int voice_audio_selftest(void) { return voice_crypto_selftest(); }
 #define VA_MIC_FRAME 320
 
 static volatile int  s_run;
+#if VD_HAVE_AEC
+// One RX producer, one TX consumer. Never block the audio output thread.
+#define AEC_SLOTS 8
+static int16_t aec_ref[AEC_SLOTS][VA_MIC_FRAME];
+static unsigned aec_read,aec_write;
+static void aec_feed(const int16_t *mix){
+    if(!__atomic_load_n(&g_settings.echo_cancel,__ATOMIC_RELAXED))return;
+    unsigned w=__atomic_load_n(&aec_write,__ATOMIC_RELAXED),r=__atomic_load_n(&aec_read,__ATOMIC_ACQUIRE);
+    if(w-r>=AEC_SLOTS)return;
+    for(int i=0;i<VA_MIC_FRAME;i++)aec_ref[w%AEC_SLOTS][i]=(mix[3*i]+(int)mix[3*i+1]+mix[3*i+2])/3;
+    __atomic_store_n(&aec_write,w+1,__ATOMIC_RELEASE);
+}
+static void aec_discard(void){__atomic_store_n(&aec_read,__atomic_load_n(&aec_write,__ATOMIC_ACQUIRE),__ATOMIC_RELEASE);}
+static void aec_process(SpeexEchoState *aec,int16_t *mic){
+    int16_t ref[VA_MIC_FRAME]={0},clean[VA_MIC_FRAME];
+    unsigned r=__atomic_load_n(&aec_read,__ATOMIC_RELAXED),w=__atomic_load_n(&aec_write,__ATOMIC_ACQUIRE);
+    if(w-r>AEC_SLOTS-2){r=w-2;__atomic_store_n(&aec_read,r,__ATOMIC_RELEASE);}
+    if(r!=w){memcpy(ref,aec_ref[r%AEC_SLOTS],sizeof ref);__atomic_store_n(&aec_read,r+1,__ATOMIC_RELEASE);}
+    // Speex's capture/playback API accounts for two frames of output buffering.
+    speex_echo_playback(aec,ref);speex_echo_capture(aec,mic,clean);memcpy(mic,clean,sizeof clean);
+}
+#endif
 static int16_t gain_sample(int sample,int gain){int v=sample*gain/100;return (int16_t)(v>32767?32767:v< -32768?-32768:v);}
 // Soft-knee limiter for boosted output; keep normal volume unchanged.
 static int16_t output_sample(int sample,int gain){int v=sample*gain/100;if(gain>100){int sign=v<0?-1:1;int a=v*sign;if(a>24000){int excess=a-24000;a=24000+excess*8767/(excess+8767);}v=a*sign;}return gain_sample(v,100);}
@@ -245,6 +270,9 @@ static int rx_worker(SceSize sz, void *p)
         int divisor=active>1?active:1;
         if(voice_audio_deafened())memset(mix,0,VA_FRAME_SAMPLES*sizeof *mix);
         else for(int i=0;i<VA_FRAME_SAMPLES;i++)mix[i]=output_sample(sum[i]/divisor+mix[i],gain);
+#if VD_HAVE_AEC
+        if(s_aport>=0)aec_feed(mix);
+#endif
         unsigned work=audio_ms()-drain_start;if(work>work_max)work_max=work;if(work>=20)over_budget++;
         if(s_aport>=0){if(sceAudioOutOutput(s_aport,mix)<0){outfail++;sceKernelDelayThread(20000);}else{s_played++;output_frames+=VA_FRAME_SAMPLES;}}
         else sceKernelDelayThread(20 * 1000);
@@ -306,10 +334,16 @@ static int tx_worker(SceSize sz,void *p){
     uint8_t opus[1024];uint16_t seq=0;uint32_t ts=0,ctr=1;
     int speaking=0,quiet=0,prev_in=0,prev_hp=0,was_muted=1;
     int noise_floor=100,atten=256;
+#if VD_HAVE_AEC
+    SpeexEchoState *aec=NULL;int aec_failed=0;
+#endif
     unsigned sent=0,errors=0,clips=0,captured=0,send_fail=0,key_wait=0;unsigned last_log=audio_ms();
     while(s_run){
         if(s_mic<0||!s_enc){sceKernelDelayThread(20000);continue;}
         if(voice_audio_muted()||voice_audio_ptt_blocked()){
+#if VD_HAVE_AEC
+            aec_discard();if(!was_muted&&aec)speex_echo_state_reset(aec);
+#endif
             if(!was_muted){if(speaking&&s_on_speaking)s_on_speaking(0);speaking=quiet=accn=0;prev_in=prev_hp=0;opus_encoder_ctl(s_enc,OPUS_RESET_STATE);was_muted=1;}
             __atomic_store_n(&s_local_until,0,__ATOMIC_RELEASE);ts+=768;sceKernelDelayThread(16000);continue;
         }
@@ -323,6 +357,12 @@ static int tx_worker(SceSize sz,void *p){
             acc[accn++]=gain_sample(v,100);
         }
         while(accn>=VA_MIC_FRAME&&s_run){
+#if VD_HAVE_AEC
+            if(__atomic_load_n(&g_settings.echo_cancel,__ATOMIC_RELAXED)){
+                if(!aec&&!aec_failed){aec=speex_echo_state_init(VA_MIC_FRAME,VA_MIC_FRAME*5);if(aec){int rate=16000;speex_echo_ctl(aec,SPEEX_ECHO_SET_SAMPLING_RATE,&rate);aec_discard();}else{aec_failed=1;console_logf("[voice] AEC allocation failed");}}
+                if(aec)aec_process(aec,acc);
+            }else{if(aec){speex_echo_state_destroy(aec);aec=NULL;}aec_failed=0;aec_discard();}
+#endif
             int64_t energy=0;for(int i=0;i<VA_MIC_FRAME;i++){int v=acc[i];energy+=(int64_t)v*v;}
             int ms=(int)(energy/VA_MIC_FRAME);int sensitivity=__atomic_load_n(&g_settings.mic_sensitivity,__ATOMIC_RELAXED);if(sensitivity<0)sensitivity=0;if(sensitivity>100)sensitivity=100;
             int threshold=20+(100-sensitivity)*2;int active=ms>threshold*threshold;captured++;
@@ -346,6 +386,9 @@ static int tx_worker(SceSize sz,void *p){
         }
         unsigned now=audio_ms();if(now-last_log>=5000){console_logf("[voice-tx] captured=%u sent=%u errors=%u clipped=%u udp_fail=%u media_not_ready=%u",captured,sent,errors,clips,send_fail,key_wait);last_log=now;}
     }
+    #if VD_HAVE_AEC
+    if(aec)speex_echo_state_destroy(aec);
+    #endif
     __atomic_store_n(&s_local_until,0,__ATOMIC_RELEASE);if(speaking&&s_on_speaking)s_on_speaking(0);
     return 0;
 }
@@ -388,6 +431,9 @@ int voice_audio_start(int udp_fd, unsigned ssrc, const unsigned char secret_key[
     int vr=sceAudioOutSetVolume(s_aport,SCE_AUDIO_VOLUME_FLAG_L_CH|SCE_AUDIO_VOLUME_FLAG_R_CH,vol);
     console_logf("[voice] output volume result=%d",vr);s_played=0;__atomic_store_n(&s_decoded,0,__ATOMIC_RELAXED);voice_audio_set_muted(1);
 
+    #if VD_HAVE_AEC
+    aec_read=aec_write=0;
+    #endif
     s_run = 1;
     s_rx_thread = sceKernelCreateThread("cl_voice_rx", rx_worker, 0x40, 0x10000, 0,
                                         SCE_KERNEL_CPU_MASK_USER_2, NULL);

@@ -123,6 +123,7 @@ int discord_set_note(const char *user_id, const char *note,
 #define DISCORD_JOIN_CAPTCHA (-1000)  // invite accept demands a captcha
 int discord_join_invite(const char *code, const char *token, const char *cacert_path);
 int discord_leave_guild(const char *guild_id, const char *token, const char *cacert_path);
+int discord_create_group_dm(const char recipients[][24],int count,char *out,size_t cap,const char *token,const char *ca);
 int discord_open_dm(const char *recipient_id, char *out, size_t cap,
                     const char *token, const char *cacert_path);
 int discord_set_guild_muted(const char *guild_id, int muted,

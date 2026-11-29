@@ -1098,6 +1098,16 @@ int discord_create_guild(const char *name, const char *token, const char *cacert
 
 // Open (or create) a DM with a user. Copies the DM channel id into out.
 // Returns the HTTP status.
+int discord_create_group_dm(const char recipients[][24],int count,char *out,size_t cap,const char *token,const char *ca){
+    if(out&&cap)out[0]=0;if(count<2||count>9)return -1;
+    json_t *arr=json_array();if(!arr)return -1;
+    for(int i=0;i<count;i++){if(!recipients[i][0]||strspn(recipients[i],"0123456789")!=strlen(recipients[i])){json_decref(arr);return -1;}if(json_array_append_new(arr,json_string(recipients[i]))<0){json_decref(arr);return -1;}}
+    json_t *body=json_pack("{s:o}","recipients",arr);if(!body)return -1;
+    char *bs=json_dumps(body,JSON_COMPACT);json_decref(body);if(!bs)return -1;
+    char *resp=NULL;int rc=(int)rest_call("POST",DISCORD_API_BASE "/users/@me/channels",bs,token,ca,&resp);free(bs);
+    if(rc>=200&&rc<300&&resp){json_t *root=json_loads(resp,0,NULL);const char *id=root?json_string_value(json_object_get(root,"id")):NULL;if(id&&out&&cap)snprintf(out,cap,"%s",id);if(root)json_decref(root);}
+    free(resp);return rc;
+}
 int discord_open_dm(const char *recipient_id, char *out, size_t cap,
                     const char *token, const char *cacert_path)
 {

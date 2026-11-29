@@ -58,7 +58,7 @@ typedef struct {
     int        blocked_count;
 
     // Personal notes on users (from READY `notes`, edited via the profile popout).
-    struct { char id[24]; char text[256]; } notes[64];
+    struct { char id[24]; char text[256]; } notes[256];
     int        notes_count;
 
     // Saved sidebar order (guild ids) from the user's settings (guild_folders).
@@ -578,10 +578,11 @@ void store_set_note(const char *user_id, const char *note)
     if (!user_id || !user_id[0]) return;
     for (int i = 0; i < S->notes_count; i++)
         if (strcmp(S->notes[i].id, user_id) == 0) {
-            snprintf(S->notes[i].text, sizeof(S->notes[0].text), "%s", note ? note : "");
+            if(!note||!*note){S->notes[i]=S->notes[--S->notes_count];memset(&S->notes[S->notes_count],0,sizeof S->notes[0]);}
+            else snprintf(S->notes[i].text, sizeof(S->notes[0].text), "%s", note);
             return;
         }
-    if (S->notes_count < 64) {
+    if(note&&*note&&S->notes_count < (int)(sizeof S->notes/sizeof S->notes[0])) {
         snprintf(S->notes[S->notes_count].id, 24, "%s", user_id);
         snprintf(S->notes[S->notes_count].text, sizeof(S->notes[0].text), "%s", note ? note : "");
         S->notes_count++;

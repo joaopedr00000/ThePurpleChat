@@ -378,7 +378,7 @@ static int s_my_status=1;
 static char s_me_custom[128];
 static int s_set_scroll,s_settings_page,s_settings_focus;
 static const int s_settings_pages[]={0,2,3,4,5,6,7};
-enum { SA_NAME=1,SA_AVATAR,SA_BIO,SA_CUSTOM,SA_SWITCH,SA_LOCK,SA_LOCK_SET,SA_LOCK_REMOVE,SA_LOGOUT,SA_MIC_TEST,SA_AUDIO_TEST,SA_MIC_GAIN,SA_OUT_GAIN,SA_MIC_SOURCE,SA_NOISE,SA_PTT,SA_SENS,SA_STATUS=20,SA_PREF=30 };
+enum { SA_NAME=1,SA_AVATAR,SA_BIO,SA_CUSTOM,SA_SWITCH,SA_LOCK,SA_LOCK_SET,SA_LOCK_REMOVE,SA_LOGOUT,SA_MIC_TEST,SA_AUDIO_TEST,SA_MIC_GAIN,SA_OUT_GAIN,SA_MIC_SOURCE,SA_NOISE,SA_PTT,SA_SENS,SA_ECHO,SA_STATUS=20,SA_PREF=30 };
 typedef struct {int id,x,y,w,h;} setting_hit;
 static setting_hit s_setting_hits[24];
 static int s_setting_n;
@@ -442,6 +442,8 @@ static char      s_confirm_msg[120], s_confirm_fid[24], s_confirm_yes[24];
 static int       s_confirm_yes_r[4], s_confirm_no_r[4];
 static discord_relationship s_friends[FRIEND_PAGE_MAX];
 static int       s_friends_n;
+static int s_group_mode,s_group_sel,s_group_count,s_group_busy,s_group_result;
+static char s_group_ids[9][24],s_group_open_id[24],s_group_owner[24];
 static volatile bool s_friends_loading;
 static int       s_friends_scroll, s_friends_max;
 static int       s_friends_hit_y0[FRIEND_PAGE_MAX], s_friends_hit_y1[FRIEND_PAGE_MAX];
@@ -897,7 +899,7 @@ void browser_init(const char *token, const char *cacert_path)
     snprintf(s_token,sizeof s_token,"%s",token);snprintf(s_cacert,sizeof s_cacert,"%s",cacert_path);store_unlock();
     s_compose_active=false;s_compose_reply[0]=0;
     s_inbox_mode=0;notification_reset();memset(&s_preview,0,sizeof s_preview);s_preview_until=0;s_fav_user[0]=0;s_fav_n=0;
-    s_friend_edit=0;s_friends_open=false;s_friends_n=0;s_friend_query[0]=s_friend_add_name[0]=0;
+    s_friend_edit=0;s_friends_open=false;s_friends_n=0;s_group_mode=s_group_sel=s_group_count=0;s_friend_query[0]=s_friend_add_name[0]=0;
     fp_uid[0]=0;memset(&fp,0,sizeof fp);s_cat_foldgen++;rail_n=rail_fn=0;
     s_restored = false;  // re-run the last-view restore for this login
 }
@@ -1239,25 +1241,20 @@ static int block_worker(SceSize sz, void *p)
     return sceKernelExitDeleteThread(0);
 }
 // edit the personal note on the profile's user (IME -> PUT /users/@me/notes)
-static char s_note_uid[24], s_note_text[256];
-static int note_worker(SceSize sz, void *p)
-{
-    (void)sz; (void)p;
-    console_dbgf("[ui] set note -> %d",
-                 discord_set_note(s_note_uid, s_note_text, s_token, s_cacert));
-    return sceKernelExitDeleteThread(0);
+typedef struct {char uid[24],me[24],text[256],token[128],ca[256];} note_job;
+static int s_note_busy,s_note_result;
+static int note_worker(SceSize sz,void *arg){
+    (void)sz;note_job j;memcpy(&j,arg,sizeof j);int rc=discord_set_note(j.uid,j.text,j.token,j.ca);
+    if(rc>=200&&rc<300){store_lock();if(!strcmp(j.me,store_me_id()))store_set_note(j.uid,j.text);store_unlock();store_touch();}
+    memset(j.token,0,sizeof j.token);__atomic_store_n(&s_note_result,rc?rc:-1,__ATOMIC_RELEASE);__atomic_store_n(&s_note_busy,0,__ATOMIC_RELEASE);return sceKernelExitDeleteThread(0);
 }
-static void profile_edit_note(void)
-{
-    if (!s_prof_id[0]) return;
-    const char *cur = store_get_note(s_prof_id);
-    char t[256];
-    if (!ime_get_text(TR("Note","Nota"), cur ? cur : "", t, sizeof(t))) return;
-    store_lock(); store_set_note(s_prof_id, t); store_unlock();  // optimistic
-    snprintf(s_note_uid, sizeof(s_note_uid), "%s", s_prof_id);
-    snprintf(s_note_text, sizeof(s_note_text), "%s", t);
-    SceUID th = sceKernelCreateThread("cl_note", note_worker, 0x60, 0x40000, 0, SCE_KERNEL_CPU_MASK_USER_1, NULL);
-    if (th >= 0) sceKernelStartThread(th, 0, NULL);
+static void profile_edit_note(void){
+    if(!s_prof_id[0]||__atomic_load_n(&s_note_busy,__ATOMIC_ACQUIRE))return;
+    note_job j={0};snprintf(j.uid,24,"%s",s_prof_id);snprintf(j.token,sizeof j.token,"%s",s_token);snprintf(j.ca,sizeof j.ca,"%s",s_cacert);
+    char cur[256]="";store_lock();const char *nt=store_get_note(j.uid);if(nt)snprintf(cur,sizeof cur,"%s",nt);snprintf(j.me,24,"%s",store_me_id());store_unlock();
+    if(!ime_get_text(TR("Note","Nota"),cur,j.text,sizeof j.text))return;
+    SceUID th=sceKernelCreateThread("cl_note",note_worker,0x60,0x40000,0,SCE_KERNEL_CPU_MASK_USER_1,NULL);if(th<0)return;
+    __atomic_store_n(&s_note_busy,1,__ATOMIC_RELEASE);if(sceKernelStartThread(th,sizeof j,&j)<0){sceKernelDeleteThread(th);__atomic_store_n(&s_note_busy,0,__ATOMIC_RELEASE);}
 }
 static void profile_toggle_block(void)
 {
@@ -1812,6 +1809,7 @@ static int friends_worker(SceSize sz, void *p)
 }
 static void open_friends(void)
 {
+    s_group_mode=0;
     s_friends_open=true;s_friend_tab=0;s_friend_filter=0;s_friend_query[0]=0;s_friends_scroll=0;
     refresh_friends();
 }
@@ -1871,6 +1869,32 @@ static void friend_act(int kind, const char *id, const char *username)
     SceUID th = sceKernelCreateThread("cl_friendact", friend_act_worker, 0x60, 0x40000, 0, SCE_KERNEL_CPU_MASK_USER_1, NULL);
     if(th>=0&&sceKernelStartThread(th,sizeof a,&a)>=0)return;
     if(th>=0)sceKernelDeleteThread(th);free(a);__atomic_store_n(&s_friends_loading,false,__ATOMIC_RELEASE);
+}
+typedef struct{char ids[9][24],me[24],token[128],ca[256],name[80];int count;} group_job;
+static int group_worker(SceSize sz,void *arg){
+    (void)sz;group_job j;memcpy(&j,arg,sizeof j);char cid[24]="";int rc=discord_create_group_dm(j.ids,j.count,cid,sizeof cid,j.token,j.ca);
+    memset(j.token,0,sizeof j.token);if(rc>=200&&rc<300&&cid[0]){store_lock();if(!strcmp(j.me,store_me_id())){if(!store_find_channel(cid))store_add_dm(cid,j.name,CH_GROUP_DM,"","","");snprintf(s_group_open_id,24,"%s",cid);snprintf(s_group_owner,24,"%s",j.me);}store_unlock();store_touch();}
+    __atomic_store_n(&s_group_result,cid[0]?rc:(rc>=200&&rc<300?-1:rc?rc:-1),__ATOMIC_RELEASE);__atomic_store_n(&s_group_busy,0,__ATOMIC_RELEASE);return sceKernelExitDeleteThread(0);
+}
+static void group_start(void){if(__atomic_load_n(&s_group_busy,__ATOMIC_ACQUIRE)||__atomic_load_n(&s_friends_loading,__ATOMIC_ACQUIRE))return;s_group_mode=1;s_group_sel=s_group_count=0;}
+static int group_friend_count(void){int n=0;for(int i=0;i<s_friends_n;i++)if(s_friends[i].type==1)n++;return n;}
+static int group_friend_at(int idx){for(int i=0;i<s_friends_n;i++)if(s_friends[i].type==1&&idx--==0)return i;return -1;}
+static int group_selected(const char *id){for(int i=0;i<s_group_count;i++)if(!strcmp(s_group_ids[i],id))return i;return -1;}
+static void group_toggle(void){int i=group_friend_at(s_group_sel);if(i<0)return;const char *id=s_friends[i].id;int j=group_selected(id);if(j>=0){memmove(s_group_ids+j,s_group_ids+j+1,(s_group_count-j-1)*sizeof s_group_ids[0]);s_group_count--;}else if(s_group_count<9)snprintf(s_group_ids[s_group_count++],24,"%s",id);}
+static void group_submit(void){
+    if(s_group_count<2||__atomic_load_n(&s_group_busy,__ATOMIC_ACQUIRE))return;
+    group_job j={0};j.count=s_group_count;memcpy(j.ids,s_group_ids,sizeof j.ids);snprintf(j.me,24,"%s",store_me_id());snprintf(j.token,sizeof j.token,"%s",s_token);snprintf(j.ca,sizeof j.ca,"%s",s_cacert);
+    for(int k=0;k<j.count;k++)for(int i=0;i<s_friends_n;i++)if(!strcmp(s_friends[i].id,j.ids[k])){size_t n=strlen(j.name);snprintf(j.name+n,sizeof j.name-n,"%s%s",n?", ":"",s_friends[i].name);break;}
+    SceUID th=sceKernelCreateThread("cl_group",group_worker,0x60,0x40000,0,SCE_KERNEL_CPU_MASK_USER_1,NULL);if(th<0)return;__atomic_store_n(&s_group_busy,1,__ATOMIC_RELEASE);
+    if(sceKernelStartThread(th,sizeof j,&j)<0){sceKernelDeleteThread(th);__atomic_store_n(&s_group_busy,0,__ATOMIC_RELEASE);}
+}
+static void group_input(unsigned pressed){if(pressed&SCE_CTRL_CIRCLE){s_group_mode=0;return;}if(__atomic_load_n(&s_group_busy,__ATOMIC_ACQUIRE))return;int n=group_friend_count();if((pressed&SCE_CTRL_UP)&&s_group_sel>0)s_group_sel--;if((pressed&SCE_CTRL_DOWN)&&s_group_sel+1<n)s_group_sel++;if(pressed&SCE_CTRL_CROSS)group_toggle();if(pressed&SCE_CTRL_START)group_submit();}
+static void group_draw(void){
+    ui_rect(0,0,SCREEN_W,SCREEN_H,COL_CHAT);ui_text_bold(24,20,FS_TITLE,COL_TEXT_BRIGHT,TR("New private group","Novo grupo privado"));
+    char count[96];snprintf(count,sizeof count,TR("Select 2-9 friends (%d selected)","Selecione de 2 a 9 amigos (%d selecionados)"),s_group_count);ui_text(24,62,FS_SMALL,COL_TEXT_MUTED,count);
+    int n=group_friend_count(),first=s_group_sel/7*7;
+    for(int i=first;i<n&&i<first+7;i++){int idx=group_friend_at(i),y=96+(i-first)*52;discord_relationship *f=&s_friends[idx];int marked=group_selected(f->id)>=0;ui_rounded_rect(24,y,912,46,8,i==s_group_sel?COL_SELECTED:COL_ELEVATED);ui_text_bold_clip(44,y+12,FS_BODY,COL_TEXT_BRIGHT,f->name,820);ui_text(890,y+12,FS_BODY,marked?COL_GREEN:COL_TEXT_MUTED,marked?"[X]":"[ ]");}
+    ui_rounded_rect(680,470,256,48,8,s_group_count>=2?COL_BLURPLE:COL_ELEVATED);ui_text_bold_clip(696,484,FS_BODY,COL_WHITE,__atomic_load_n(&s_group_busy,__ATOMIC_ACQUIRE)?TR("Creating...","Criando..."):TR("Create (START)","Criar (START)"),224);ui_text_clip(24,484,FS_SMALL,COL_TEXT_MUTED,TR("X: select | Circle: back","X: selecionar | Círculo: voltar"),630);
 }
 static void friend_edit(int mode){
     if(inlinekbd_active())return;
@@ -2417,6 +2441,8 @@ void browser_input(unsigned pressed, unsigned held, int ly)
         else if((pressed&SCE_CTRL_SQUARE)&&voice_audio_mic_available()&&(!voice_audio_muted()||voice_media_ready()))voice_set_muted(!voice_audio_muted());
         return;
     }
+    int nr=__atomic_exchange_n(&s_note_result,0,__ATOMIC_ACQ_REL);if(nr)set_toast(nr>=200&&nr<300?TR("Note synced","Nota sincronizada"):TR("Note not saved; retry","Nota não salva; tente novamente"));
+    int gr=__atomic_exchange_n(&s_group_result,0,__ATOMIC_ACQ_REL);if(gr){if(gr>=200&&gr<300&&s_group_open_id[0]&&!strcmp(s_group_owner,store_me_id())){channel c;int ok=0;store_lock();channel *ch=store_find_channel(s_group_open_id);if(ch){c=*ch;ok=1;}store_unlock();if(ok){s_group_mode=0;s_friends_open=false;s_guild=-1;s_pending_open=false;s_cur_guild_id[0]=0;open_channel(&c);}}else set_toast(TR("Group creation failed","Falha ao criar grupo"));s_group_open_id[0]=0;}
     int poll_result=__atomic_exchange_n(&s_poll_result,0,__ATOMIC_ACQ_REL);if(poll_result){char m[96];snprintf(m,sizeof m,"%s (HTTP %d)",poll_result>=200&&poll_result<300?TR("Poll created","Enquete criada"):TR("Poll failed","Falha na enquete"),poll_result);set_toast(m);}
     int completed=__atomic_exchange_n(&s_act_done,0,__ATOMIC_ACQ_REL);
     if(completed){int rc=__atomic_load_n(&s_act_result,__ATOMIC_RELAXED);char msg[96];snprintf(msg,sizeof msg,"%s: %s (HTTP %d)",completed==1?TR("Reaction","Reação"):TR("Forward","Encaminhar"),rc>=200&&rc<300?"OK":TR("failed","falhou"),rc);set_toast(msg);}
@@ -2509,6 +2535,8 @@ void browser_input(unsigned pressed, unsigned held, int ly)
         return;
     }
     if(s_friends_open){
+        if(s_group_mode){group_input(pressed);return;}
+        if((pressed&SCE_CTRL_START)&&!s_friend_tab){group_start();return;}
         if(s_confirm_open){if(pressed&SCE_CTRL_CIRCLE)s_confirm_open=0;return;}
         if(pressed&SCE_CTRL_CIRCLE){if(s_friend_tab)s_friend_tab=0;else s_friends_open=false;}
         else if(pressed&SCE_CTRL_TRIANGLE){if(s_friend_tab)s_friend_tab=0;else add_friend_prompt();}
@@ -2721,7 +2749,9 @@ void browser_touch(int x, int y, int dy, bool tap)
 
     // Full-screen friends page: fixed header, two-column scrollable list.
     if(s_friends_open){
+        if(s_group_mode){if(tap){if(y>=96&&y<460){int idx=s_group_sel/7*7+(y-96)/52;if(idx<group_friend_count()){s_group_sel=idx;group_toggle();}}else if(y>=470&&x>=680)group_submit();else if(y>=470&&x<680)s_group_mode=0;}else if(dy>12&&s_group_sel>=7)s_group_sel-=7;else if(dy<-12&&s_group_sel+7<group_friend_count())s_group_sel+=7;return;}
         if(tap){
+            if(!s_friend_tab&&y<54&&x>=490&&x<675){group_start();return;}
             if(y<54&&x>=898){s_friends_open=false;return;}
             if(y<54&&x>=684){if(s_friend_tab)s_friend_tab=0;else add_friend_prompt();return;}
             if(s_friend_tab){
@@ -4916,6 +4946,13 @@ static void settings_action(int id,int x,int tap){
     else if(id==SA_MIC_GAIN||id==SA_OUT_GAIN){for(int i=0;i<s_setting_n;i++)if(s_setting_hits[i].id==id){setting_hit h=s_setting_hits[i];int v=((x-h.x)*200+(h.w-1)/2)/(h.w>1?h.w-1:1);if(v<0)v=0;if(v>200)v=200;if(id==SA_MIC_GAIN)__atomic_store_n(&g_settings.mic_gain,v,__ATOMIC_RELAXED);else __atomic_store_n(&g_settings.output_gain,v,__ATOMIC_RELAXED);if(tap){settings_save();s_gain_dirty=false;}else s_gain_dirty=true;break;}}
     else if(id==SA_NOISE){__atomic_store_n(&g_settings.noise_reduction,!g_settings.noise_reduction,__ATOMIC_RELAXED);settings_save();}
     else if(id==SA_PTT){voice_audio_ptt_set(0);__atomic_store_n(&g_settings.push_to_talk,!g_settings.push_to_talk,__ATOMIC_RELAXED);settings_save();}
+    else if(id==SA_ECHO){
+#if VD_HAVE_AEC
+        __atomic_store_n(&g_settings.echo_cancel,!g_settings.echo_cancel,__ATOMIC_RELAXED);settings_save();
+#else
+        set_toast(TR("Echo cancellation unavailable in this build","Cancelamento de eco indisponível nesta versão"));
+#endif
+    }
     else if(id==SA_SENS){__atomic_store_n(&g_settings.mic_sensitivity,(g_settings.mic_sensitivity+25)%125,__ATOMIC_RELAXED);settings_save();}
     else if(id==SA_MIC_SOURCE){if(voice_active()||voice_mic_test_active()){set_toast(TR("Leave call or stop test first","Saia da chamada ou pare o teste primeiro"));return;}int old=g_settings.mic_source;g_settings.mic_source=old==1?2:1;if(settings_apply_mic_source()<0){g_settings.mic_source=old;set_toast(TR("Microphone route unavailable","Entrada de microfone indisponível"));}else settings_save();}
     else if(id>=SA_STATUS&&id<SA_STATUS+4){static const int code[]={1,2,3,0};static const char *st[]={"online","idle","dnd","invisible"};s_my_status=code[id-SA_STATUS];gateway_set_status(st[id-SA_STATUS]);}
@@ -5021,7 +5058,12 @@ static void draw_settings(void){
         setting_button(SA_NOISE,cx,438,bw,40,g_settings.noise_reduction?TR("Noise gate: on","Redução de ruído: ligada"):TR("Noise gate: off","Redução de ruído: desligada"),COL_ELEVATED,COL_TEXT_BRIGHT);
         setting_button(SA_PTT,cx+bw+10,438,bw,40,g_settings.push_to_talk?TR("PTT: hold SELECT","PTT: segure SELECT"):TR("PTT: off","PTT: desligado"),COL_ELEVATED,COL_TEXT_BRIGHT);
         char sens[80];snprintf(sens,sizeof sens,TR("Speech detection sensitivity: %d%%","Sensibilidade de detecção: %d%%"),g_settings.mic_sensitivity);
-        setting_button(SA_SENS,cx,484,cw,40,sens,COL_ELEVATED,COL_TEXT_BRIGHT);
+        setting_button(SA_SENS,cx,484,bw,40,sens,COL_ELEVATED,COL_TEXT_BRIGHT);
+#if VD_HAVE_AEC
+        setting_button(SA_ECHO,cx+bw+10,484,bw,40,g_settings.echo_cancel?TR("Echo cancel: on","Cancelar eco: ligado"):TR("Echo cancel: off","Cancelar eco: desligado"),COL_ELEVATED,COL_TEXT_BRIGHT);
+#else
+        setting_button(SA_ECHO,cx+bw+10,484,bw,40,TR("Echo cancel unavailable","Cancelamento de eco indisponível"),COL_ELEVATED,COL_TEXT_MUTED);
+#endif
         return;
     }
     if(s_settings_page==7){ui_text_wrapped(cx,92,FS_BODY,COL_TEXT,TR("Sign out of the current account?","Sair da conta atual?"),cw,FS_BODY+6);setting_button(SA_LOGOUT,cx,170,cw,56,TR("Log out","Sair da conta"),COL_RED,COL_WHITE);return;}
@@ -5405,6 +5447,7 @@ static const char *status_label(int st)
 static void draw_friends(void)
 {
     if(!s_friends_open)return;
+    if(s_group_mode){group_draw();return;}
     ui_rect(0,0,SCREEN_W,SCREEN_H,COL_CHAT);
     ui_rect(0,0,SCREEN_W,54,COL_TOPBAR);
     char hdr[80];int count=__atomic_load_n(&s_friends_loading,__ATOMIC_ACQUIRE)?0:s_friends_n;snprintf(hdr,sizeof hdr,TR("Friends - %d","Amigos - %d"),count);
@@ -5413,6 +5456,7 @@ static void draw_friends(void)
     pi_draw(s_friend_tab?PI_CARET_LEFT:PI_PLUS,704,27,25,COL_WHITE);
     ui_text_clip(726,15,FS_SMALL,COL_WHITE,s_friend_tab?TR("Friends","Meus amigos"):TR("Add friend","Adicionar amigo"),157);
     pi_draw(PI_X,930,27,28,COL_TEXT_BRIGHT);
+    if(!s_friend_tab){ui_rounded_rect(490,7,185,40,9,COL_BLURPLE);ui_text_bold_clip(503,15,FS_SMALL,COL_WHITE,TR("New group","Novo grupo"),160);}
     if(s_friend_tab){
         ui_text_bold(24,70,FS_HEADER,COL_TEXT_BRIGHT,TR("Find people","Encontrar pessoas"));
         ui_text_wrapped(24,103,FS_SMALL,COL_TEXT_MUTED,TR("Send by exact @username or find people already seen in chats and servers.","Envie pelo @username exato ou busque pessoas já vistas em conversas e servidores."),912,FS_SMALL+5);
@@ -5494,7 +5538,7 @@ static void draw_friends(void)
     ui_text_clip(68,112,FS_BODY,COL_TEXT_BRIGHT,s_friend_query[0]?s_friend_query:TR("Search friends by name or username","Buscar amigos por nome ou @username"),800);
     pi_draw(PI_X,912,124,22,COL_TEXT_MUTED);
     ui_rect(0,506,SCREEN_W,38,COL_TOPBAR);
-    ui_text_clip(24,514,FS_TINY,COL_TEXT_MUTED,TR("Square: search   Triangle: add   Circle: close","Quadrado: buscar   Triângulo: adicionar   Círculo: fechar"),912);
+    ui_text_clip(24,514,FS_TINY,COL_TEXT_MUTED,TR("Square: search | Triangle: add | START: group | Circle: close","Quadrado: buscar | Triângulo: adicionar | START: grupo | Círculo: fechar"),912);
 }
 
 // Transient toast centered near the bottom of the message pane.

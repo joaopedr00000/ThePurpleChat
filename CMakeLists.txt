@@ -159,6 +159,13 @@ target_link_libraries(${PROJECT_NAME}
   m
 )
 
+# Optional echo cancellation, using the VitaSDK portlib if present.
+find_library(SPEEXDSP_LIB speexdsp)
+if(SPEEXDSP_LIB)
+  target_link_libraries(${PROJECT_NAME} ${SPEEXDSP_LIB})
+  target_compile_definitions(${PROJECT_NAME} PRIVATE VD_HAVE_AEC=1)
+endif()
+
 ## VPK assembly ---------------------------------------------------------------
 # Optional user-provided sound pack; files are PCM s16le mono 48kHz.
 set(SOUND_VPK_FILES)

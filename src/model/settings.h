@@ -21,6 +21,7 @@ typedef struct {
     int mic_source; // 0 automatic, 1 built-in, 2 wired headset
     int audio_prefs_version;
     int noise_reduction, push_to_talk, mic_sensitivity, perf_overlay;
+    int echo_cancel;
 } app_settings;
 
 extern app_settings g_settings;
