@@ -1,4 +1,5 @@
 #include "voice/voice_audio.h"
+#include "model/settings.h"
 #include "voice/voice_crypto.h"
 #if VOICE_DAVE_ENABLE
 #include "voice/dave_frame.h"
@@ -31,6 +32,7 @@ int voice_audio_selftest(void) { return voice_crypto_selftest(); }
 #define VA_MAX_SPEAKERS  8
 
 static volatile int  s_run;
+static int16_t gain_sample(int sample,int gain){int v=sample*gain/100;return (int16_t)(v>32767?32767:v< -32768?-32768:v);}
 static int           s_udp = -1;  // borrowed from voice.c
 static int           s_aport = -1;  // sceAudioOut port
 static int           s_mode_id;
@@ -157,6 +159,8 @@ static int rx_worker(SceSize sz, void *p)
                 mix[i] = (int16_t)(v > 32767 ? 32767 : (v < -32768 ? -32768 : v));
             }
         }
+        int gain=__atomic_load_n(&g_settings.output_gain,__ATOMIC_RELAXED);
+        for(int i=0;i<VA_FRAME_SAMPLES*2;i++)mix[i]=gain_sample(mix[i],gain);
         if (s_aport >= 0) {if(sceAudioOutOutput(s_aport,mix)<0){outfail++;sceKernelDelayThread(20000);}else s_played++;} // ~20ms
         else sceKernelDelayThread(20 * 1000);
         if(++ticks%250==0)console_logf("[voice-rx] UDP=%u outer_fail=%u no_key=%u inner_fail=%u opus=%u out_fail=%u",packets,outer,no_key,inner,decoded,outfail);
@@ -224,6 +228,8 @@ static int tx_worker(SceSize sz, void *p)
             sceKernelDelayThread(16000);continue;
         }
         if (sceAudioInInput(s_mic, in16) < 0) { sceKernelDelayThread(10 * 1000); continue; }
+        int gain=__atomic_load_n(&g_settings.mic_gain,__ATOMIC_RELAXED);
+        for(int i=0;i<VA_MIC_GRAIN;i++)in16[i]=gain_sample(in16[i],gain);
         for (int i = 0; i < VA_MIC_GRAIN && accn + 3 <= (int)(sizeof(acc)/sizeof(acc[0])); i++) {
             int a = in16[i], b = (i + 1 < VA_MIC_GRAIN) ? in16[i + 1] : in16[i];
             acc[accn++] = (int16_t)a;  // 16k -> 48k linear
@@ -355,4 +361,39 @@ void voice_audio_cue(int enter){
         int r=sceAudioOutOutput(port,pcm);if(r<0){fail=r;break;}
     }
     sceAudioOutOutput(port,NULL);sceAudioOutReleasePort(port);console_logf("[cue] result=%d",fail);
+}
+
+static volatile int s_test_run,s_test_level;
+static SceUID s_test_thread=-1;
+int voice_mic_test_active(void){return __atomic_load_n(&s_test_run,__ATOMIC_ACQUIRE);}
+int voice_mic_test_level(void){return __atomic_load_n(&s_test_level,__ATOMIC_RELAXED);}
+static int mic_test_worker(SceSize sz,void *arg){
+    (void)sz;(void)arg;
+    int mic=sceAudioInOpenPort(SCE_AUDIO_IN_PORT_TYPE_VOICE,256,16000,SCE_AUDIO_IN_PARAM_FORMAT_S16_MONO),out=-1;
+    if(mic>=0)out=sceAudioOutOpenPort(SCE_AUDIO_OUT_PORT_TYPE_MAIN,768,48000,SCE_AUDIO_OUT_MODE_STEREO);
+    if(mic>=0&&out>=0){
+        int vol[2]={SCE_AUDIO_VOLUME_0DB,SCE_AUDIO_VOLUME_0DB};
+        sceAudioOutSetVolume(out,SCE_AUDIO_VOLUME_FLAG_L_CH|SCE_AUDIO_VOLUME_FLAG_R_CH,vol);
+        int16_t in[256],pcm[1536];
+        while(voice_mic_test_active()){
+            if(sceAudioInInput(mic,in)<0)break;
+            int peak=0,ig=__atomic_load_n(&g_settings.mic_gain,__ATOMIC_RELAXED),og=__atomic_load_n(&g_settings.output_gain,__ATOMIC_RELAXED);
+            for(int i=0;i<256;i++){int v=gain_sample(in[i],ig),a=v<0?-v:v;if(a>peak)peak=a;
+                int16_t sample=gain_sample(v,og);for(int j=0;j<6;j++)pcm[i*6+j]=sample;}
+            __atomic_store_n(&s_test_level,peak*100/32768,__ATOMIC_RELAXED);
+            if(sceAudioOutOutput(out,pcm)<0)break;
+        }
+    }else console_logf("[mic-test] open failed mic=%d out=%d",mic,out);
+    if(out>=0)sceAudioOutReleasePort(out);if(mic>=0)sceAudioInReleasePort(mic);
+    __atomic_store_n(&s_test_level,0,__ATOMIC_RELAXED);__atomic_store_n(&s_test_run,0,__ATOMIC_RELEASE);return 0;
+}
+void voice_mic_test_stop(void){
+    __atomic_store_n(&s_test_run,0,__ATOMIC_RELEASE);
+    if(s_test_thread>=0){sceKernelWaitThreadEnd(s_test_thread,NULL,NULL);sceKernelDeleteThread(s_test_thread);s_test_thread=-1;}
+}
+int voice_mic_test_start(void){
+    if(s_run)return -1;voice_mic_test_stop();
+    s_test_thread=sceKernelCreateThread("cl_mic_test",mic_test_worker,0x40,0x10000,0,SCE_KERNEL_CPU_MASK_USER_2,NULL);
+    if(s_test_thread<0)return -1;__atomic_store_n(&s_test_run,1,__ATOMIC_RELEASE);
+    if(sceKernelStartThread(s_test_thread,0,NULL)<0){__atomic_store_n(&s_test_run,0,__ATOMIC_RELEASE);sceKernelDeleteThread(s_test_thread);s_test_thread=-1;return -1;}return 0;
 }

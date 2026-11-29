@@ -1,5 +1,7 @@
 #ifndef CORDLESS_MODEL_SETTINGS_H
 #define CORDLESS_MODEL_SETTINGS_H
+#include <stdint.h>
+#include <psp2/rtc.h>
 
 // App-local settings, saved to ux0:data/cordless/settings.bin.
 typedef struct {
@@ -11,6 +13,9 @@ typedef struct {
     int  open_last;    // 0 open Home, 1 open last channel
     int  low_battery;  // 1 idle frame-skip, 0 always 60fps
     int language; // 0 Portuguese (Brazil), 1 English
+    int mic_gain, output_gain;
+    uint64_t lock_salt;
+    unsigned char lock_hash[32];
 } app_settings;
 
 extern app_settings g_settings;
@@ -20,5 +25,10 @@ extern app_settings g_settings;
 void settings_load(void);
 // Persist g_settings to disk.
 void settings_save(void);
+int settings_locked(void);
+int settings_check_password(const char *password);
+void settings_set_password(const char *password);
+int settings_local_iso(const char *iso, SceDateTime *out);
+int settings_local_unix(long long seconds, SceDateTime *out);
 
 #endif  // CORDLESS_MODEL_SETTINGS_H

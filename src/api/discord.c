@@ -259,8 +259,9 @@ static void resolve_mentions(const char *raw, json_t *mentions, char *out, size_
                     // <t:unix:style> timestamp -> time-of-day UTC, 12/24h per settings.
                     long long ts = 0; const char *q = p + 3;
                     while (q < end && *q >= '0' && *q <= '9') ts = ts * 10 + (*q++ - '0');
-                    if (ts > 0) { int s = (int)(ts % 86400);
-                        int hr = s / 3600, mn = (s % 3600) / 60;
+                    SceDateTime local;
+                    if (ts > 0 && settings_local_unix(ts,&local)) {
+                        int hr = local.hour, mn = local.minute;
                         if (g_settings.clock_24h)
                             snprintf(rep, sizeof(rep), "%02d:%02d", hr, mn);
                         else { int h12 = hr % 12; if (h12 == 0) h12 = 12;  // 0->12, 13..23->1..11
@@ -341,6 +342,7 @@ void discord_json_to_message(json_t *m, message *out)
         }
     }
 
+    if(out->type==3&&!out->content[0]){json_t *call=json_object_get(m,"call");snprintf(out->content,sizeof out->content,"%s",json_is_string(json_object_get(call,"ended_timestamp"))?TR("Call ended","Chamada encerrada"):TR("Voice call","Chamada de voz"));}
     // First image attachment (png/jpeg/gif/webp).
     json_t *atts = json_object_get(m, "attachments");
     if (json_is_array(atts) && json_array_size(atts) >= 1) {
@@ -402,9 +404,9 @@ void discord_json_to_message(json_t *m, message *out)
                     snprintf(out->image_url, sizeof(out->image_url),
                              "%s%cwidth=%d&height=%d&format=png", purl,
                              strchr(purl, '?') ? '&' : '?', rw, rh);
-            } else if (fn) {  // non-image -> a file attachment
+            } else {  // non-image or media without usable URL
                 out->has_file = true;
-                snprintf(out->file_name, sizeof(out->file_name), "%s", fn);
+                snprintf(out->file_name, sizeof(out->file_name), "%s", fn ? fn : ct ? ct : TR("Unknown file","Arquivo desconhecido"));
                 out->file_size = (long long)json_integer_value(json_object_get(a0, "size"));
             }
         }
@@ -418,6 +420,7 @@ void discord_json_to_message(json_t *m, message *out)
             json_t *s0 = json_array_get(stk, 0);
             const char *sid = json_string_value(json_object_get(s0, "id"));
             int fmt = (int)json_integer_value(json_object_get(s0, "format_type"));
+            if(fmt==3&&!out->has_image){out->has_file=true;snprintf(out->file_name,sizeof out->file_name,"%s",json_string_value(json_object_get(s0,"name"))?:TR("Animated sticker (Lottie)","Figurinha animada (Lottie)"));}
             if (sid && sid[0] && fmt != 3) {
                 out->has_image = true;
                 out->img_w = out->img_h = 160;
@@ -472,6 +475,7 @@ void discord_json_to_message(json_t *m, message *out)
         // Prefer .image, fall back to .thumbnail (gifv/video use thumbnail).
         json_t *im = json_object_get(e0, "image");
         if (!json_is_object(im)) im = json_object_get(e0, "thumbnail");
+        if(!json_is_object(im))im=json_object_get(e0,"video");
         if (!out->has_image && json_is_object(im)) {
             // Fetch via proxy_url with format=png: transcodes any source
             // (webp/gif) to a resized, decodable PNG.
@@ -510,6 +514,11 @@ void discord_json_to_message(json_t *m, message *out)
         }
     }
 
+    if(!out->content[0]&&!out->has_image&&!out->has_file&&!out->has_video&&!out->has_embed&&json_is_array(embeds)&&json_array_size(embeds)){
+        json_t *e=json_array_get(embeds,0);const char *u=json_string_value(json_object_get(e,"url"));
+        snprintf(out->content,sizeof out->content,"%s",u&&u[0]?u:TR("Preview unavailable","Previa indisponivel"));
+    }
+    if(!out->content[0]&&!out->has_image&&!out->has_file&&!out->has_video&&!out->has_embed&&json_array_size(json_object_get(m,"components")))snprintf(out->content,sizeof out->content,"%s",TR("Interactive content (not supported)","Conteudo interativo (nao suportado)"));
     // Rich invite tile: detect a discord.gg / .../invite/ link in the content.
     {
         static const char *marks[] = { "discord.gg/", "discord.com/invite/",

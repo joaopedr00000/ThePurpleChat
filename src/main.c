@@ -478,6 +478,13 @@ int main(void)
     net_app_path(fatlas, sizeof(fatlas), "data/emoji_atlas.png");
     if (!ui_init(freg, fsemi, fatlas)) console_logf("ui_init: font load FAILED");
     settings_load();  // load settings + apply theme/font before first draw
+    while(settings_locked()) {
+        char password[256]={0};
+        int ok=ime_get_secret("VitaDiscord - Password / Senha",password,sizeof password)&&settings_check_password(password);
+        volatile char *wipe=password;for(size_t i=0;i<sizeof password;i++)wipe[i]=0;
+        if(ok)break;
+        sceKernelDelayThread(1000000);
+    }
 
     console_dbgf(TR("VitaDiscord booting...","Iniciando VitaDiscord..."));
     // Bring up sceNet + net_lock before imagecache_init spawns its TLS worker.

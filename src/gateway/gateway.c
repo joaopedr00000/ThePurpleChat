@@ -1583,10 +1583,17 @@ static int run_connection(bool resuming)
                     } else if (t && strcmp(t, "RESUMED") == 0) {
                         console_dbgf("[gw] RESUMED"); s_status = "Connected";
                         s_made_progress = true;
+                    } else if(t&&(!strcmp(t,"CALL_CREATE")||!strcmp(t,"CALL_UPDATE")||!strcmp(t,"CALL_DELETE"))){
+                        const char *cid=json_string_value(json_object_get(d,"channel_id"));
+                        json_t *ring=json_object_get(d,"ringing");int ringing=0;
+                        if(json_is_array(ring)){size_t i;json_t *v;json_array_foreach(ring,i,v){const char *uid=json_string_value(v);if(uid&&!strcmp(uid,store_me_id()))ringing=1;}}
+                        if(!strcmp(t,"CALL_DELETE")||json_is_array(ring))voice_incoming_update(cid,ringing);
+                        json_t *states=json_object_get(d,"voice_states");if(json_is_array(states)){size_t i;json_t *v;json_array_foreach(states,i,v){voice_peer_update(json_string_value(json_object_get(v,"user_id")),json_string_value(json_object_get(v,"channel_id"))?:cid,json_is_true(json_object_get(v,"self_stream")),json_is_true(json_object_get(v,"self_video")));}}
                     } else if(t&&!strcmp(t,"VOICE_STATE_UPDATE")){
                         const char *uid=json_string_value(json_object_get(d,"user_id"));
                         const char *cid=json_string_value(json_object_get(d,"channel_id"));
                         const char *sid=json_string_value(json_object_get(d,"session_id"));
+                        voice_peer_update(uid,cid,json_is_true(json_object_get(d,"self_stream")),json_is_true(json_object_get(d,"self_video")));
                         if(uid&&!strcmp(uid,store_me_id()))voice_on_state(cid,sid,uid);
                     } else if (t && strcmp(t, "VOICE_SERVER_UPDATE") == 0) {
                         // Voice gateway token + endpoint; the voice session_id is this gateway's.

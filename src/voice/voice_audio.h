@@ -31,6 +31,10 @@ unsigned voice_audio_received(void);
 
 // Play a local join (nonzero) or leave (zero) audio cue.
 void voice_audio_cue(int enter);
+int voice_mic_test_start(void);
+void voice_mic_test_stop(void);
+int voice_mic_test_active(void);
+int voice_mic_test_level(void);
 
 #if VOICE_DAVE_ENABLE
 // DAVE inner-layer key resolvers registered by voice.c (NULL restores passthrough).

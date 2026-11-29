@@ -1,6 +1,7 @@
 #include "api/discord.h"
 #include "voice/voice.h"
 #include "voice/voice_audio.h"
+#include "model/store.h"
 #include "voice/dave.h"
 #include "gateway/gateway.h"
 #include "tls/ws_client.h"
@@ -59,6 +60,16 @@ static char          s_local_ip[64];
 static int           s_local_port;
 
 static SceUID s_thread = -1;
+static voice_peer s_peers[128];
+static char s_incoming[24];
+void voice_incoming_update(const char *channel,int ringing){if(!channel)return;store_lock();if(ringing)snprintf(s_incoming,sizeof s_incoming,"%s",channel);else if(!strcmp(s_incoming,channel))s_incoming[0]=0;store_unlock();}
+int voice_incoming(char *channel){store_lock();snprintf(channel,24,"%s",s_incoming);store_unlock();return channel[0]!=0;}
+void voice_peer_update(const char *id,const char *channel,int streaming,int video){
+    if(!id||!id[0])return;store_lock();int slot=-1;
+    for(int i=0;i<128;i++){if(!strcmp(s_peers[i].id,id)){slot=i;break;}if(slot<0&&!s_peers[i].id[0])slot=i;}
+    if(slot>=0){voice_peer *p=&s_peers[slot];if(!channel||!channel[0])memset(p,0,sizeof *p);else{snprintf(p->id,sizeof p->id,"%s",id);snprintf(p->channel,sizeof p->channel,"%s",channel);p->streaming=streaming;p->video=video;}}store_unlock();
+}
+int voice_peers(const char *channel,voice_peer *out,int max){int n=0;store_lock();for(int i=0;i<128&&n<max;i++)if(s_peers[i].id[0]&&!strcmp(s_peers[i].channel,channel))out[n++]=s_peers[i];store_unlock();return n;}
 static ws_client *s_vws;  // voice-gateway ws (op5 Speaking from the TX thread)
 
 #if VOICE_DAVE_ENABLE
@@ -383,12 +394,12 @@ static int worker(SceSize argsz, void *argp)
     }
     if (!s_run) goto done;
     console_logf("[voice] state and server received");
-    voice_audio_cue(1);
     if(s_ring_private){int r=discord_ring_call(s_chan,s_token,s_cacert);console_logf("[voice] private ring HTTP=%d",r);s_ring_private=0;}
 
     // build a wss URL from the endpoint (may arrive as bare host[:port])
     char url[192];
-    snprintf(url, sizeof(url), "wss://%s/?v=8", s_endpoint);
+    const char *ep=s_endpoint;if(!strncmp(ep,"wss://",6))ep+=6;
+    snprintf(url,sizeof url,"wss://%s%s?v=8",ep,strchr(ep,'/')?"":"/");
     s_status = "Connecting";
     console_dbgf("[voice] connecting %s", url);
 
@@ -413,7 +424,10 @@ static int worker(SceSize argsz, void *argp)
     int hb = 0; int64_t last_hb = now_ms(); unsigned nonce = 1;
     int audio_started = 0; unsigned char audio_key[32] = {0};
 
+    int64_t handshake_start=now_ms();
     while (s_run) {
+        if(!s_connected&&now_ms()-handshake_start>30000){s_status="Voice handshake timeout";break;}
+        if(s_connected&&!s_media_ready&&now_ms()-handshake_start>45000){s_status="Voice encryption timeout";break;}
         int is_bin = 0;
         int n = vws_read(ws, &buf, &cap, 500, &is_bin);
         if (n < 0) { if (s_run) console_logf("[voice] ws closed by server (pre-connect=%d)", !s_connected); break; }
@@ -533,7 +547,10 @@ done:
 #endif
     if (s_udp >= 0) { close(s_udp); s_udp = -1; }
     s_connected=0;s_media_ready=0;
-    if(s_active&&s_run)s_status="Disconnected";
+    if(s_active&&s_run){
+        if(!strcmp(s_status,"Connecting")||!strcmp(s_status,"Transport ready")||!strcmp(s_status,"Starting audio"))s_status="Disconnected";
+        gateway_voice_update(s_guild, "");s_run=0;
+    }
     return 0;
 }
 
@@ -544,7 +561,8 @@ void voice_on_server(const char *token, const char *endpoint,
 {
     if (!s_active) return;
     if(s_guild[0]){if(!guild_id||strcmp(guild_id,s_guild))return;}
-    else{if(guild_id||!channel_id||strcmp(channel_id,s_chan))return;}
+    else{if((guild_id&&guild_id[0])||(channel_id&&channel_id[0]&&strcmp(channel_id,s_chan)))return;}
+    if(!token||!token[0]||!endpoint||!endpoint[0])return;
     snprintf(s_vtoken, sizeof(s_vtoken), "%s", token ? token : "");
     snprintf(s_endpoint, sizeof(s_endpoint), "%s", endpoint ? endpoint : "");
     (void)session_id;
@@ -565,6 +583,7 @@ static int voice_join_impl(const char *guild_id,const char *channel_id,const cha
         return -1;
     }
     if (s_active) voice_leave();
+    voice_mic_test_stop();
 
     // run the crypto self-tests once, on first join
     static int s_crypto_checked;
@@ -600,6 +619,8 @@ static int voice_join_impl(const char *guild_id,const char *channel_id,const cha
 
 int voice_join(const char *guild_id,const char *channel_id,const char *token,const char *ca){return voice_join_impl(guild_id,channel_id,token,ca,0);}
 int voice_join_private(const char *channel_id,const char *token,const char *ca){return voice_join_impl("",channel_id,token,ca,1);}
+
+int voice_accept(const char *channel,const char *token,const char *ca){int rc=voice_join_impl("",channel,token,ca,0);if(rc==0)voice_incoming_update(channel,0);return rc;}
 
 void voice_leave(void)
 {

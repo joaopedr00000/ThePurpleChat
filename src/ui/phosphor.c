@@ -44,6 +44,7 @@ static void init(void){
 }
 void pi_draw(phosphor_icon icon,int cx,int cy,int size,unsigned color){
     if(icon<0||icon>=PI_COUNT||size<=0)return;
+    if(size>=20&&size<=30)size+=3;
     init();if(!atlas)return;
     float sc=(float)size/CELL;
     vita2d_draw_texture_tint_part_scale(atlas,cx-size/2.f,cy-size/2.f,(icon%COLS)*CELL,(icon/COLS)*CELL,CELL,CELL,sc,sc,color);

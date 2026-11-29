@@ -1,6 +1,13 @@
 #ifndef CORDLESS_VOICE_VOICE_H
 #define CORDLESS_VOICE_VOICE_H
 
+typedef struct {char id[24];char channel[24];int streaming;int video;} voice_peer;
+void voice_peer_update(const char *id,const char *channel,int streaming,int video);
+int voice_peers(const char *channel,voice_peer *out,int max);
+void voice_incoming_update(const char *channel,int ringing);
+int voice_incoming(char *channel);
+int voice_accept(const char *channel,const char *token,const char *ca);
+
 // Discord voice client: join handshake (main-gateway op4 -> VOICE_SERVER_UPDATE
 // -> voice-gateway v8), UDP IP discovery, and the Opus + AEAD audio path.
 
