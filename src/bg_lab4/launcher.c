@@ -15,13 +15,6 @@ static int config(bg4_request *r){
  if(strcmp(g,"0"))snprintf(r->guild,sizeof r->guild,"%s",g);
  snprintf(r->channel,sizeof r->channel,"%s",c);return bg4_id(r->guild,1)&&bg4_id(r->channel,0);
 }
-static int sim_config(bg4_request *r){
- char b[40]={0},ip[24]={0},tail;
- SceUID f=sceIoOpen(BG4_WEBRTC,SCE_O_RDONLY,0);if(f<0)return 0;
- int n=sceIoRead(f,b,sizeof b-1);char extra;int end=sceIoRead(f,&extra,1);sceIoClose(f);
- if(n<=0||end!=0||sscanf(b,"%23s %c",ip,&tail)!=1||!bg4_private_ip(ip))return 0;
- snprintf(r->guild,sizeof r->guild,"%s",ip);r->mic=BG4_SIM_MODE;return 1;
-}
 int main(void){
  sceIoMkdir("ux0:data",0777);sceIoMkdir(BG4_DIR,0777);
  vita2d_init();vita2d_pgf *font=vita2d_load_default_pgf();if(!font){vita2d_fini();return 1;}
@@ -31,12 +24,12 @@ int main(void){
   SceCtrlData p={0};sceCtrlPeekBufferPositive(0,&p,1);unsigned press=p.buttons&~prev;prev=p.buttons;
   if(press&SCE_CTRL_CIRCLE)break;
   if(press&SCE_CTRL_SQUARE){unsigned char one=1;status=bg4_write(BG4_STOP,&one,1)?"Stop requested. Wait for END in log.":"Stop request failed";}
-  if(press&(SCE_CTRL_CROSS|SCE_CTRL_TRIANGLE|SCE_CTRL_START)){
+  if(press&(SCE_CTRL_CROSS|SCE_CTRL_TRIANGLE|SCE_CTRL_START|SCE_CTRL_SELECT)){
    bg4_request req={0};uint64_t last=0,now=sceKernelGetSystemTimeWide();
    if(bg4_read(BG4_ACTIVE,&last,sizeof last)&&now>=last&&now-last<12000000ULL){status="Service already active. Square stops it.";}
-   else if((press&SCE_CTRL_START)?!sim_config(&req):!config(&req))status=(press&SCE_CTRL_START)?"Missing/invalid ux0:data/TPC-BG4/webrtc.txt":"Missing/invalid ux0:data/TPC-BG4/channel.txt";
+   else if(!(press&(SCE_CTRL_START|SCE_CTRL_SELECT))&&!config(&req))status="Missing/invalid ux0:data/TPC-BG4/channel.txt";
    else{
-    req.magic=BG4_MAGIC;if(!(press&SCE_CTRL_START))req.mic=!!(press&SCE_CTRL_TRIANGLE);req.issued=now;
+    req.magic=BG4_MAGIC;req.mic=(press&SCE_CTRL_START)?BG4_SIM_MODE:(press&SCE_CTRL_SELECT)?BG4_SIM_MIC_MODE:!!(press&SCE_CTRL_TRIANGLE);req.issued=now;
     sceIoRemove(BG4_STOP);sceIoRemove(BG4_ACTIVE);
     if(!bg4_write(BG4_REQUEST,&req,sizeof req))status="Could not write one-time request";
     else{
@@ -53,9 +46,10 @@ int main(void){
   vita2d_pgf_draw_text(font,32,160,0xffffffff,1.0f,"X: join muted (listen only)");
   vita2d_pgf_draw_text(font,32,210,0xffffffff,1.0f,"Triangle: join with LIVE microphone after connection");
   vita2d_pgf_draw_text(font,32,260,0xffffffff,1.0f,"Square: stop background call | Circle: close launcher");
-  vita2d_pgf_draw_text(font,32,306,0xffffffff,0.95f,"START: WebRTC test bridge (synthetic audio, no account)");
-  vita2d_pgf_draw_text(font,32,360,0xffffffff,0.85f,status);
-  vita2d_pgf_draw_text(font,32,410,0xffffffff,0.85f,"No recording. Mic enabled only by Triangle. Leave lab LiveArea intact.");
+  vita2d_pgf_draw_text(font,32,306,0xffffffff,1.0f,"START: Offline simulated call (no mic)");
+  vita2d_pgf_draw_text(font,32,344,0xffffffff,1.0f,"SELECT: Offline simulated call + microphone test (not saved)");
+  vita2d_pgf_draw_text(font,32,395,0xffffffff,0.85f,status);
+  vita2d_pgf_draw_text(font,32,444,0xffffffff,0.85f,"Mic only in Triangle/SELECT modes. Leave lab LiveArea intact.");
   vita2d_end_drawing();vita2d_swap_buffers();sceKernelDelayThread(16000);
  }
  vita2d_free_pgf(font);vita2d_fini();sceKernelExitProcess(0);return 0;
