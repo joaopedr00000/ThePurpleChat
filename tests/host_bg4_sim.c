@@ -14,7 +14,12 @@ int main(void){
   int r=bg4_sim_delay(&q,pcm,out);assert(r==(i>=BG4_DELAY));ready+=r;
   for(unsigned j=0;j<BG4_N;j++)if(out[j])nonzero++;
  }
- assert(ready==497&&nonzero>1000);
+ assert(ready==500-BG4_DELAY&&nonzero>1000);
+ bg4_sim_flush(&q);assert(!bg4_sim_delay(&q,pcm,out));assert(!bg4_sim_delay(&q,pcm,out));assert(bg4_sim_delay(&q,pcm,out));
+ uint64_t next=100000;assert(bg4_skip_late(99999,&next)==0&&next==100000);
+ assert(bg4_skip_late(119999,&next)==0&&next==100000);
+ assert(bg4_skip_late(120000,&next)==1&&next==120000);
+ assert(bg4_skip_late(200001,&next)==4&&next==200000);
  opus_encoder_destroy(enc);opus_decoder_destroy(dec);
  printf("offline simulation: 500 encoded frames, %u returned after delay, %u nonzero samples\n",ready,nonzero);
  return 0;

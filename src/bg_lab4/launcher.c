@@ -23,7 +23,7 @@ static void launch_log(const char *stage,int rc){
 }
 int main(void){
  sceIoMkdir("ux0:data",0777);sceIoMkdir(BG4_DIR,0777);
- launch_log("PARTY-R2 launcher main entered",0);
+ launch_log("PARTY-R3 launcher main entered",0);
  vita2d_init();vita2d_pgf *font=vita2d_load_default_pgf();if(!font){vita2d_fini();return 1;}
  const char *status="Close the normal ThePurpleChat first. Read docs.";
  SceCtrlData pad={0};sceCtrlPeekBufferPositive(0,&pad,1);unsigned prev=pad.buttons;
@@ -65,9 +65,9 @@ int main(void){
    }
   }
   vita2d_start_drawing();vita2d_clear_screen();
-  vita2d_pgf_draw_text(font,32,55,0xffffffff,1.2f,"ThePurpleChat - Party R2");
+  vita2d_pgf_draw_text(font,32,55,0xffffffff,1.2f,"ThePurpleChat - Party R3");
   #ifdef TPC_BG4_PARTY_PROBE
-  vita2d_pgf_draw_text(font,32,110,0xffffffff,1.0f,"Party probe / low memory / offline / 5 minute limit");
+  vita2d_pgf_draw_text(font,32,110,0xffffffff,1.0f,"Latency lab / low memory / offline / 5 minute limit");
   vita2d_pgf_draw_text(font,32,160,0xffffffff,1.0f,"X: MAIN audio control test (no mic)");
   vita2d_pgf_draw_text(font,32,210,0xffffffff,1.0f,"Triangle: BGM audio comparison (no mic)");
   #else

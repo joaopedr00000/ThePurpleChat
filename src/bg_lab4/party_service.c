@@ -9,7 +9,7 @@ unsigned int _newlib_heap_size_user=4*1024*1024;
 int main(void){
  uint64_t start=(uint64_t)sceKernelGetSystemTimeWide();bg4_request req={0};
  sceIoMkdir(BG4_DIR,0777);
- const char entry[]="PARTY-R2 service main entered\n";bg4_write(BG4_ENTRY_LOG,entry,sizeof entry-1);
+ const char entry[]="PARTY-R3 service main entered\n";bg4_write(BG4_ENTRY_LOG,entry,sizeof entry-1);
  console_init(NULL);
  console_logf("[party-probe] START heap_kib=4096 requested_budget_kib=16384");
  SceAppMgrBudgetInfo budget={0};budget.size=sizeof budget;

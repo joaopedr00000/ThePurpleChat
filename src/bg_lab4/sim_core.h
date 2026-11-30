@@ -3,8 +3,18 @@
 #include <stdint.h>
 #include <string.h>
 #define BG4_N 320
-#define BG4_DELAY 3
+#define BG4_DELAY 2
+#define BG4_PERIOD_US 20000ULL
+#define BG4_BANK 100
+/* Absolute schedule: never play an expired backlog in bursts. */
+static inline unsigned bg4_skip_late(uint64_t now,uint64_t *next){
+ if(now<=*next)return 0;
+ uint64_t missed=(now-*next)/BG4_PERIOD_US;
+ *next+=missed*BG4_PERIOD_US;
+ return (unsigned)missed;
+}
 typedef struct{int16_t data[BG4_DELAY][BG4_N];unsigned index,count;} bg4_sim_queue;
+static inline void bg4_sim_flush(bg4_sim_queue *q){memset(q,0,sizeof *q);}
 static inline void bg4_sim_signal(unsigned frame,int16_t out[BG4_N]){
  /* Double pulse every 2s, unmistakable even over game music. */
  unsigned t=frame%100;

@@ -99,8 +99,8 @@ jobs:
           test -s build/discord.vpk
           python3 scripts/verify_modern_assets.py build/discord.vpk
           python3 scripts/verify_bg4_package.py build/discord.vpk
-          cp build/discord.vpk TPC-Party-R2.vpk
-          sha256sum TPC-Party-R2.vpk > TPC-Party-R2.sha256
+          cp build/discord.vpk TPC-Party-R3.vpk
+          sha256sum TPC-Party-R3.vpk > TPC-Party-R3.sha256
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: failure()
         with:
@@ -109,10 +109,10 @@ jobs:
           if-no-files-found: ignore
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: TPC-Party-R2
+          name: TPC-Party-R3
           path: |
-            TPC-Party-R2.vpk
-            TPC-Party-R2.sha256
+            TPC-Party-R3.vpk
+            TPC-Party-R3.sha256
             build/discord
             build/sbom.cdx.json
           if-no-files-found: error
