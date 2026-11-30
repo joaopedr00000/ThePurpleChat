@@ -27,9 +27,17 @@ int main(void){
   if(press&(SCE_CTRL_CROSS|SCE_CTRL_TRIANGLE|SCE_CTRL_START|SCE_CTRL_SELECT)){
    bg4_request req={0};uint64_t last=0,now=sceKernelGetSystemTimeWide();
    if(bg4_read(BG4_ACTIVE,&last,sizeof last)&&now>=last&&now-last<12000000ULL){status="Service already active. Square stops it.";}
+   #ifndef TPC_BG4_PARTY_PROBE
    else if(!(press&(SCE_CTRL_START|SCE_CTRL_SELECT))&&!config(&req))status="Missing/invalid ux0:data/TPC-BG4/channel.txt";
+   #endif
    else{
-    req.magic=BG4_MAGIC;req.mic=(press&SCE_CTRL_START)?BG4_SIM_MODE:(press&SCE_CTRL_SELECT)?BG4_SIM_MIC_MODE:!!(press&SCE_CTRL_TRIANGLE);req.issued=now;
+    req.magic=BG4_MAGIC;
+    #ifdef TPC_BG4_PARTY_PROBE
+    req.mic=(press&SCE_CTRL_START)?BG4_SIM_MODE:(press&SCE_CTRL_SELECT)?BG4_SIM_MIC_MODE:(press&SCE_CTRL_CROSS)?BG4_MAIN_PROBE:BG4_BGM_PROBE;
+    #else
+    req.mic=(press&SCE_CTRL_START)?BG4_SIM_MODE:(press&SCE_CTRL_SELECT)?BG4_SIM_MIC_MODE:!!(press&SCE_CTRL_TRIANGLE);
+    #endif
+    req.issued=now;
     sceIoRemove(BG4_STOP);sceIoRemove(BG4_ACTIVE);
     if(!bg4_write(BG4_REQUEST,&req,sizeof req))status="Could not write one-time request";
     else{
@@ -42,14 +50,20 @@ int main(void){
   }
   vita2d_start_drawing();vita2d_clear_screen();
   vita2d_pgf_draw_text(font,32,55,0xffffffff,1.2f,"ThePurpleChat - BG Lab 4");
+  #ifdef TPC_BG4_PARTY_PROBE
+  vita2d_pgf_draw_text(font,32,110,0xffffffff,1.0f,"Party probe / low memory / offline / 5 minute limit");
+  vita2d_pgf_draw_text(font,32,160,0xffffffff,1.0f,"X: MAIN audio control test (no mic)");
+  vita2d_pgf_draw_text(font,32,210,0xffffffff,1.0f,"Triangle: BGM audio comparison (no mic)");
+  #else
   vita2d_pgf_draw_text(font,32,110,0xffffffff,1.0f,"Experimental real voice / no chat UI / 5 minute limit");
   vita2d_pgf_draw_text(font,32,160,0xffffffff,1.0f,"X: join muted (listen only)");
   vita2d_pgf_draw_text(font,32,210,0xffffffff,1.0f,"Triangle: join with LIVE microphone after connection");
+  #endif
   vita2d_pgf_draw_text(font,32,260,0xffffffff,1.0f,"Square: stop background call | Circle: close launcher");
-  vita2d_pgf_draw_text(font,32,306,0xffffffff,1.0f,"START: Offline simulated call (no mic)");
-  vita2d_pgf_draw_text(font,32,344,0xffffffff,1.0f,"SELECT: Offline simulated call + microphone test (not saved)");
+  vita2d_pgf_draw_text(font,32,306,0xffffffff,1.0f,"START: VOICE audio (no mic)");
+  vita2d_pgf_draw_text(font,32,344,0xffffffff,1.0f,"SELECT: VOICE audio + microphone probe (not saved)");
   vita2d_pgf_draw_text(font,32,395,0xffffffff,0.85f,status);
-  vita2d_pgf_draw_text(font,32,444,0xffffffff,0.85f,"Mic only in Triangle/SELECT modes. Leave lab LiveArea intact.");
+  vita2d_pgf_draw_text(font,32,444,0xffffffff,0.85f,"Keep lab LiveArea intact. No network in Party probe.");
   vita2d_end_drawing();vita2d_swap_buffers();sceKernelDelayThread(16000);
  }
  vita2d_free_pgf(font);vita2d_fini();sceKernelExitProcess(0);return 0;

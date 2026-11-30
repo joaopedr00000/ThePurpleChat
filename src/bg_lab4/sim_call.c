@@ -42,19 +42,19 @@ static int mic_worker(SceSize args,void *arg){
  console_logf("[offline] mic released");
  return 0;
 }
-void bg4_sim_call(int test_mic,uint64_t deadline){
+void bg4_sim_call(int test_mic,uint64_t deadline,int profile){
  int port=-1,err=0;SceUID mic=-1;
  OpusEncoder *enc=NULL;OpusDecoder *dec=NULL;bg4_sim_queue q={0};
  unsigned frames=0,rx=0,codec_fail=0,outfail=0,missed=0,max_gap=0,max_work=0;
  uint64_t start=(uint64_t)sceKernelGetSystemTimeWide(),last=start,report=0;
  int16_t in[BG4_N],decoded[BG4_N],play[BG4_N],pcm48[960];unsigned char op[400];
- console_logf("[offline] START mic_test=%d",test_mic);
+ console_logf("[offline] START mic_test=%d profile=%d",test_mic,profile);
  enc=opus_encoder_create(16000,1,OPUS_APPLICATION_VOIP,&err);
  if(!enc||err!=OPUS_OK){console_logf("[offline] encoder rc=%d",err);goto done;}
  dec=opus_decoder_create(16000,1,&err);
  if(!dec||err!=OPUS_OK){console_logf("[offline] decoder rc=%d",err);goto done;}
  opus_encoder_ctl(enc,OPUS_SET_BITRATE(24000));
- port=sceAudioOutOpenPort(SCE_AUDIO_OUT_PORT_TYPE_MAIN,960,48000,SCE_AUDIO_OUT_MODE_MONO);
+ port=sceAudioOutOpenPort(profile,960,48000,SCE_AUDIO_OUT_MODE_MONO);
  console_logf("[offline] audio port=%d",port);
  if(port<0)goto done;
  {int vol[2]={8192,8192};sceAudioOutSetVolume(port,SCE_AUDIO_VOLUME_FLAG_L_CH|SCE_AUDIO_VOLUME_FLAG_R_CH,vol);}
@@ -75,7 +75,8 @@ void bg4_sim_call(int test_mic,uint64_t deadline){
   for(unsigned i=0;i<BG4_N;i++)pcm48[3*i]=pcm48[3*i+1]=pcm48[3*i+2]=play[i];
   unsigned work=(unsigned)(((uint64_t)sceKernelGetSystemTimeWide()-now)/1000);
   if(work>max_work)max_work=work;
-  if(sceAudioOutOutput(port,pcm48)<0){outfail++;sceKernelDelayThread(20000);}
+  int output_rc=sceAudioOutOutput(port,pcm48);
+  if(output_rc<0){if(outfail==0||outfail%50==0)console_logf("[offline] output error=%d",output_rc);outfail++;sceKernelDelayThread(20000);}
   frames++;
   now=(uint64_t)sceKernelGetSystemTimeWide();
   if(now-report>=1000000ULL){

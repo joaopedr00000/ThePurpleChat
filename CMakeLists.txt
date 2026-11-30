@@ -38,7 +38,12 @@ option(CORDLESS_INSECURE_TLS "Obsolete insecure TLS option (rejected)" OFF)
 
 ## Sources --------------------------------------------------------------------
 if(TPC_BG_LAB4)
-  set(TPC_ENTRY src/bg_lab4/service.c src/bg_lab4/sim_call.c)
+  option(TPC_BG4_PARTY_PROBE "Minimal offline Party-style probe" ON)
+  if(TPC_BG4_PARTY_PROBE)
+    set(TPC_ENTRY src/bg_lab4/party_service.c src/bg_lab4/sim_call.c src/bg_lab4/party_log.c src/log_format.c)
+  else()
+    set(TPC_ENTRY src/bg_lab4/service.c src/bg_lab4/sim_call.c)
+  endif()
 else()
   set(TPC_ENTRY src/main.c)
 endif()
@@ -90,6 +95,12 @@ add_executable(${PROJECT_NAME}
   third_party/qrcodegen.c
   third_party/stb_impl.c
 )
+
+if(TPC_BG_LAB4 AND TPC_BG4_PARTY_PROBE)
+  # Replace the full app source list, rather than relying on linker dead-code elimination.
+  set_property(TARGET ${PROJECT_NAME} PROPERTY SOURCES ${TPC_ENTRY})
+  target_compile_definitions(${PROJECT_NAME} PRIVATE TPC_BG4_PARTY_PROBE=1)
+endif()
 
 # Embed original SVG paths into a generated C string array.
 set(PI_NAMES chat-circle users compass notepad plus gear microphone microphone-slash phone phone-disconnect push-pin magnifying-glass caret-left caret-right hash user shield paint-brush monitor translate code sign-out smiley image at x list text-aa arrow-down speaker-slash speaker-high headphones headphones-slash star star-fill)
@@ -245,18 +256,30 @@ if(TPC_BG_LAB4)
   # Independent BG process; no assumptions about older tools silently accepting flags.
   add_executable(tpc_bg_launcher src/bg_lab4/launcher.c)
   target_include_directories(tpc_bg_launcher PRIVATE src)
+  if(TPC_BG4_PARTY_PROBE)
+    target_compile_definitions(tpc_bg_launcher PRIVATE TPC_BG4_PARTY_PROBE=1)
+    set(BG4_BUDGET 16384)
+    set(BG4_SFO_ATTR 528384)
+  else()
+    set(BG4_BUDGET 65536)
+    set(BG4_SFO_ATTR 17305600)
+  endif()
   target_link_options(tpc_bg_launcher PRIVATE "-Wl,--defsym=__sce_headroom=0x4000")
   target_link_libraries(tpc_bg_launcher vita2d freetype png jpeg webp pthread bz2 z ScePgf_stub ScePvf_stub SceDisplay_stub SceGxm_stub SceCtrl_stub SceAppMgr_stub SceLibKernel_stub SceKernelThreadMgr_stub SceProcessmgr_stub SceIofilemgr_stub SceSysmodule_stub SceBgAppUtil_stub SceRtc_stub ScePower_stub SceCommonDialog_stub m)
   add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/eboot2.bin"
     COMMAND ${VITA_ELF_CREATE} $<TARGET_FILE:${PROJECT_NAME}> "${CMAKE_CURRENT_BINARY_DIR}/bg4-service.velf"
-    COMMAND ${VITA_MAKE_FSELF} -c -m 65536 -at 3 "${CMAKE_CURRENT_BINARY_DIR}/bg4-service.velf" "${CMAKE_CURRENT_BINARY_DIR}/eboot2.bin"
+    COMMAND ${VITA_MAKE_FSELF} -c -m ${BG4_BUDGET} -at 3 "${CMAKE_CURRENT_BINARY_DIR}/bg4-service.velf" "${CMAKE_CURRENT_BINARY_DIR}/eboot2.bin"
     DEPENDS ${PROJECT_NAME} VERBATIM)
   add_custom_target(tpc_bg_service_self ALL DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/eboot2.bin")
   add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/param2.sfo"
-    COMMAND ${VITA_MKSFOEX} -s APP_VER=01.15 -d ATTRIBUTE=17305600 -s CATEGORY=gdd -s INSTALL_DIR_ADDCONT=TPCBG0004 -s INSTALL_DIR_SAVEDATA=TPCBG0004 -s TITLE_ID=TPCBG0005 -s STITLE=TPC-BG4 -s TITLE=TPC-BG4-Service TPC-BG4-Service "${CMAKE_CURRENT_BINARY_DIR}/param2.sfo" VERBATIM)
+    COMMAND ${VITA_MKSFOEX} -s APP_VER=01.15 -d ATTRIBUTE=${BG4_SFO_ATTR} -s CATEGORY=gdd -s INSTALL_DIR_ADDCONT=TPCBG0004 -s INSTALL_DIR_SAVEDATA=TPCBG0004 -s TITLE_ID=TPCBG0005 -s STITLE=TPC-BG4 -s TITLE=TPC-BG4-Service TPC-BG4-Service "${CMAKE_CURRENT_BINARY_DIR}/param2.sfo" VERBATIM)
   add_custom_target(tpc_bg_param ALL DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/param2.sfo")
   vita_create_self(${PROJECT_NAME}.self tpc_bg_launcher UNSAFE)
-  set(VITA_MKSFOEX_FLAGS "-d ATTRIBUTE=16809984 -s CATEGORY=gdc -s PUBTOOLINFO=has_bg=1")
+  if(TPC_BG4_PARTY_PROBE)
+    set(VITA_MKSFOEX_FLAGS "-d ATTRIBUTE=16814080 -d ATTRIBUTE_MINOR=17 -s CATEGORY=gdc -s PUBTOOLINFO=has_bg=1")
+  else()
+    set(VITA_MKSFOEX_FLAGS "-d ATTRIBUTE=16809984 -s CATEGORY=gdc -s PUBTOOLINFO=has_bg=1")
+  endif()
   set(TPC_BG_VPK_FILES FILE "${CMAKE_CURRENT_BINARY_DIR}/eboot2.bin" eboot2.bin FILE "${CMAKE_CURRENT_BINARY_DIR}/param2.sfo" sce_sys/param2.sfo)
 elseif(VD_UNSAFE_VPK)
   target_compile_definitions(${PROJECT_NAME} PRIVATE VD_UNSAFE_VPK=1)

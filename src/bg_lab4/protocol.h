@@ -11,6 +11,8 @@
 #define BG4_CONFIG BG4_DIR "/channel.txt"
 #define BG4_SIM_MODE 2u
 #define BG4_SIM_MIC_MODE 3u
+#define BG4_MAIN_PROBE 4u
+#define BG4_BGM_PROBE 5u
 #define BG4_STOP BG4_DIR "/stop"
 #define BG4_ACTIVE BG4_DIR "/active"
 #define BG4_MAGIC 0x54424734u
