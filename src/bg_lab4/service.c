@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT -- real voice-only background service, experimental. */
 #include "bg_lab4/protocol.h"
+#include "bg_lab4/sim_call.h"
 #include "model/settings.h"
 #include "model/store.h"
 #include "auth/tokenstore.h"
@@ -28,8 +29,9 @@ int main(void){
  sceIoMkdir(BG4_DIR,0777);console_init(NULL);
  console_logf("[bg4] START");
  if(!bg4_read(BG4_REQUEST,&req,sizeof req)){console_logf("[bg4] no request");goto end;}
- if(sceIoRemove(BG4_REQUEST)<0||req.magic!=BG4_MAGIC||req.mic>1||start<req.issued||start-req.issued>30000000ULL||!bg4_id(req.guild,1)||!bg4_id(req.channel,0)||bg4_stopping()){console_logf("[bg4] invalid or expired request");goto end;}
+ if(sceIoRemove(BG4_REQUEST)<0||req.magic!=BG4_MAGIC||req.mic>BG4_SIM_MODE||start<req.issued||start-req.issued>30000000ULL||(req.mic==BG4_SIM_MODE?(!bg4_private_ip(req.guild)||req.channel[0]):(!bg4_id(req.guild,1)||!bg4_id(req.channel,0)))||bg4_stopping()){console_logf("[bg4] invalid or expired request");goto end;}
  if(!bg4_write(BG4_ACTIVE,&start,sizeof start))goto end;
+ if(req.mic==BG4_SIM_MODE){bg4_sim_call(req.guild,deadline);goto end;}
  settings_load();
  if(settings_locked()||tokenstore_protection()!=TOKENSTORE_AUTOMATIC||!tokenstore_open(NULL,false)||!tokenstore_load(token,sizeof token)){
   console_logf("[bg4] saved automatic account unavailable or app locked; no bypass");goto end;

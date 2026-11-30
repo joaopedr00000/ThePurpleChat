@@ -22,6 +22,11 @@ jobs:
       - run: bash tests/host_i18n.sh
       - run: bash tests/host_notice.sh
       - run: bash tests/host_logs.sh
+      - name: Verify local WebRTC audio roundtrip
+        run: |
+          python3 -m venv /tmp/tpc-webrtc
+          /tmp/tpc-webrtc/bin/pip install aiortc==1.14.0
+          /tmp/tpc-webrtc/bin/python labs/background-voice/webrtc_bridge.py --self-test --port 0
   build:
     needs: vault-host
     runs-on: ubuntu-latest

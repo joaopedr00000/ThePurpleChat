@@ -38,7 +38,7 @@ option(CORDLESS_INSECURE_TLS "Obsolete insecure TLS option (rejected)" OFF)
 
 ## Sources --------------------------------------------------------------------
 if(TPC_BG_LAB4)
-  set(TPC_ENTRY src/bg_lab4/service.c)
+  set(TPC_ENTRY src/bg_lab4/service.c src/bg_lab4/sim_call.c)
 else()
   set(TPC_ENTRY src/main.c)
 endif()
