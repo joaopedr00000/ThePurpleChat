@@ -1,5 +1,12 @@
 #include "ui/camera.h"
 #include "console.h"
+#include "ui/ui.h"
+#include "ui/theme.h"
+#include "model/settings.h"
+#include <psp2/camera.h>
+#include <psp2/ctrl.h>
+#include <stdint.h>
+#include <stdio.h>
 
 #include <stdlib.h>
 #include <string.h>
@@ -190,4 +197,77 @@ bool camera_capture(unsigned char **out, int *out_len)
         sceKernelDelayThread(8000);
     }
     return ok;
+}
+
+/* Local camera capture lab: no network or storage. */
+#define LAB_W 320
+#define LAB_H 240
+#define LAB_Y (LAB_W*LAB_H)
+#define LAB_U (LAB_Y/4)
+static unsigned char lab_clip(int v){return v<0?0:v>255?255:(unsigned char)v;}
+static void lab_convert(vita2d_texture *tex,const unsigned char *src){
+    unsigned char *dst=vita2d_texture_get_datap(tex);
+    unsigned stride=vita2d_texture_get_stride(tex);
+    for(int y=0;y<LAB_H;y++)for(int x=0;x<LAB_W;x++){
+        int c=(int)src[y*LAB_W+x]-16;
+        int u=(int)src[LAB_Y+(y/2)*(LAB_W/2)+x/2]-128;
+        int v=(int)src[LAB_Y+LAB_U+(y/2)*(LAB_W/2)+x/2]-128;
+        if(c<0)c=0;
+        unsigned char *p=dst+y*stride+x*4;
+        p[0]=lab_clip((298*c+409*v+128)>>8);
+        p[1]=lab_clip((298*c-100*u-208*v+128)>>8);
+        p[2]=lab_clip((298*c+516*u+128)>>8);p[3]=255;
+    }
+}
+void camera_preview_lab(void){
+    unsigned long long start=sceKernelGetProcessTimeWide(),last_read=0,last_frame=~0ULL;
+    SceUID mem=sceKernelAllocMemBlock("tpc_cam_lab",SCE_KERNEL_MEMBLOCK_TYPE_USER_MAIN_PHYCONT_NC_RW,2*1024*1024,NULL);
+    void *raw=NULL;vita2d_texture *tex=NULL;
+    if(mem>=0&&sceKernelGetMemBlockBase(mem,&raw)>=0&&raw)tex=vita2d_create_empty_texture(LAB_W,LAB_H);
+    int dev=SCE_CAMERA_DEVICE_FRONT,opened=0,started=0,rc=tex?0:-1,frames=0,errors=0,have=0,change=1;
+    if(!tex)console_logf("[video-lab] allocation failed rc=%d",(int)mem);
+    SceCtrlData pad={0};sceCtrlPeekBufferPositive(0,&pad,1);unsigned prev=pad.buttons;
+    int prev_touch=1;
+    while(sceKernelGetProcessTimeWide()-start<30000000ULL){
+        SceCtrlData cur={0};sceCtrlPeekBufferPositive(0,&cur,1);unsigned p=cur.buttons&~prev;prev=cur.buttons;
+        SceTouchData td={0};int touch=sceTouchPeek(SCE_TOUCH_PORT_FRONT,&td,1)>=0&&td.reportNum>0;
+        if(touch&&!prev_touch){int x=td.report[0].x*960/1920,y=td.report[0].y*544/1088;if(y>=460){if(x<480)p|=SCE_CTRL_TRIANGLE;else p|=SCE_CTRL_CIRCLE;}}
+        prev_touch=touch;
+        if(p&SCE_CTRL_CIRCLE)break;
+        if(p&SCE_CTRL_TRIANGLE){
+            if(started)sceCameraStop(dev);if(opened)sceCameraClose(dev);
+            started=opened=have=0;dev=dev==SCE_CAMERA_DEVICE_FRONT?SCE_CAMERA_DEVICE_BACK:SCE_CAMERA_DEVICE_FRONT;change=1;
+        }
+        if(change&&tex){
+            change=0;last_frame=~0ULL;memset(raw,0,LAB_Y+2*LAB_U);
+            SceCameraInfo info={0};info.size=sizeof info;info.priority=SCE_CAMERA_PRIORITY_SHARE;
+            info.format=SCE_CAMERA_FORMAT_YUV420_PLANE;info.resolution=SCE_CAMERA_RESOLUTION_320_240;
+            info.framerate=SCE_CAMERA_FRAMERATE_15_FPS;info.width=LAB_W;info.height=LAB_H;info.range=1;
+            info.sizeIBase=LAB_Y;info.sizeUBase=LAB_U;info.sizeVBase=LAB_U;
+            info.pIBase=raw;info.pUBase=(unsigned char*)raw+LAB_Y;info.pVBase=(unsigned char*)raw+LAB_Y+LAB_U;
+            rc=sceCameraOpen(dev,&info);
+            if(rc>=0){opened=1;rc=sceCameraStart(dev);if(rc>=0)started=1;}
+            console_logf("[video-lab] device=%d open=%d start=%d rc=%d",dev,opened,started,rc);
+        }
+        unsigned long long now=sceKernelGetProcessTimeWide();
+        if(started&&now-last_read>=66000ULL){
+            last_read=now;SceCameraRead rd={0};rd.size=sizeof rd;rd.mode=1;
+            rc=sceCameraRead(dev,&rd);
+            if(rc>=0&&rd.frame!=last_frame){vita2d_wait_rendering_done();lab_convert(tex,raw);last_frame=rd.frame;frames++;have=1;}
+            else if(rc<0){errors++;if(errors==1||errors%60==0)console_logf("[video-lab] read error rc=%d count=%d",rc,errors);}
+        }
+        vita2d_start_drawing();vita2d_clear_screen();ui_rect(0,0,960,544,COL_CHAT);
+        ui_text_bold(24,18,FS_TITLE,COL_TEXT_BRIGHT,TR("Video lab - local camera","Laboratório de vídeo - câmera local"));
+        ui_text_clip(24,60,FS_SMALL,COL_TEXT_MUTED,TR("Local only. Nothing is transmitted or saved.","Somente local. Nada é transmitido ou salvo."),912);
+        if(have)vita2d_draw_texture_scale(tex,240,96,1.4f,1.4f);
+        else ui_text_clip(240,250,FS_BODY,COL_TEXT_MUTED,rc<0?TR("Camera unavailable - see diagnostics","Câmera indisponível - veja o diagnóstico"):TR("Waiting for camera frames","Aguardando quadros da câmera"),680);
+        char status[120];snprintf(status,sizeof status,"%s | 320x240 / 15 fps | frames=%d | errors=%d | %us/30s",dev==SCE_CAMERA_DEVICE_FRONT?"FRONT":"REAR",frames,errors,(unsigned)((now-start)/1000000ULL));
+        ui_text_clip(24,434,FS_TINY,COL_TEXT_MUTED,status,912);
+        ui_rounded_rect(24,460,444,60,10,COL_ELEVATED);ui_text_clip(40,477,FS_BODY,COL_TEXT_BRIGHT,TR("Triangle: switch camera","Triângulo: trocar câmera"),412);
+        ui_rounded_rect(492,460,444,60,10,COL_BLURPLE);ui_text_clip(508,477,FS_BODY,COL_WHITE,TR("Circle: return to call","Círculo: voltar à chamada"),412);
+        vita2d_end_drawing();vita2d_swap_buffers();sceDisplayWaitVblankStart();
+    }
+    if(started)sceCameraStop(dev);if(opened)sceCameraClose(dev);
+    vita2d_wait_rendering_done();if(tex)vita2d_free_texture(tex);if(mem>=0)sceKernelFreeMemBlock(mem);
+    console_logf("[video-lab] end frames=%d errors=%d elapsed_ms=%u",frames,errors,(unsigned)((sceKernelGetProcessTimeWide()-start)/1000ULL));
 }

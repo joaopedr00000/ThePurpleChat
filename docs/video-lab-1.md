@@ -1,0 +1,3 @@
+# Video lab 1
+
+Experimental build, existing title ID VDSC00001. Tap the purple microphone to record WAV; Cross stops and then sends, Circle cancels. Gallery is under +. During a voice call select Camera lab (local) in expanded call controls using touch or START and D-pad. Front/rear switch with Triangle, Circle exits; 30-second timeout. Requested 320x240 at 15 FPS, no transmission, no recording, no geographic inference. Live video remains unavailable everywhere. Test both cameras, frame count/colors, voice continuity, memory recovery, and repeat entry. Enable detailed diagnostics and share reviewed [video-lab] lines. Do not share credentials.

@@ -162,7 +162,7 @@ target_link_libraries(${PROJECT_NAME}
   SceRtc_stub SceCommonDialog_stub SceIme_stub
   SceDisplay_stub SceGxm_stub SceCtrl_stub
   SceAppMgr_stub SceAppUtil_stub SceTouch_stub SceHid_stub ScePower_stub
-  SceVideodec_stub SceCodecEngine_stub
+  SceVideodec_stub SceCodecEngine_stub SceCamera_stub
   SceAudiodec_stub SceAudio_stub SceAudioIn_stub
   SceClipboard_stub
   m

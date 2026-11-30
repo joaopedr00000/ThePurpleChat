@@ -364,7 +364,7 @@ static bool s_call_panel;
 static int s_call_sel,s_call_hang_armed;
 static bool s_call_controls,s_pad_options;
 static int s_call_control,s_pad_option_sel;
-static int s_call_control_rect[3][4],s_pad_option_rect[6][4];
+static int s_call_control_rect[4][4],s_pad_option_rect[6][4];
 #define CALL_COMPACT_H 176
 static int s_call_compact_rect[4],s_call_compact_buttons[4][4];
 static int s_call_tiles[12][4],s_call_gains[12][4];
@@ -2618,7 +2618,8 @@ static void call_control_activate(int id){
             voice_set_muted(!voice_audio_muted());
         s_call_hang_armed=0;
     }else if(id==1){voice_set_deafened(!voice_deafened());s_call_hang_armed=0;}
-    else if(id==2){
+    else if(id==2){s_call_hang_armed=0;camera_preview_lab();}
+    else if(id==3){
         if(s_call_hang_armed){voice_leave();s_call_panel=false;s_call_hang_armed=0;}
         else s_call_hang_armed=1;
     }
@@ -2640,7 +2641,7 @@ void browser_input(unsigned pressed, unsigned held, int ly)
             if(s_call_controls){
                 if((pressed&SCE_CTRL_UP)&&s_call_hit_n>0)s_call_controls=false;
                 else if((pressed&SCE_CTRL_LEFT)&&s_call_control>0)s_call_control--;
-                else if((pressed&SCE_CTRL_RIGHT)&&s_call_control<2)s_call_control++;
+                else if((pressed&SCE_CTRL_RIGHT)&&s_call_control<3)s_call_control++;
             }else{
                 if((pressed&SCE_CTRL_LEFT)&&s_call_sel>0)s_call_sel--;
                 else if((pressed&SCE_CTRL_RIGHT)&&s_call_sel+1<s_call_hit_n)s_call_sel++;
@@ -2882,7 +2883,7 @@ void browser_touch(int x, int y, int dy, bool tap)
         if(tap){
             if(y<64&&x>SCREEN_W-84){s_call_panel=false;s_call_hang_armed=0;return;}
             if(y>=SCREEN_H-65){
-                for(int i=0;i<3;i++){int *r=s_call_control_rect[i];if(x>=r[0]&&x<r[0]+r[2]&&y>=r[1]&&y<r[1]+r[3]){s_call_controls=true;s_call_control=i;call_control_activate(i);break;}}
+                for(int i=0;i<4;i++){int *r=s_call_control_rect[i];if(x>=r[0]&&x<r[0]+r[2]&&y>=r[1]&&y<r[1]+r[3]){s_call_controls=true;s_call_control=i;call_control_activate(i);break;}}
                 return;
             }
             for(int i=0;i<s_call_hit_n;i++){
@@ -3286,7 +3287,7 @@ void browser_touch(int x, int y, int dy, bool tap)
             int left=g_msg_x+6,right=msg_right0-6;
             if(x<left+COMPOSE_SLOT){if(!__atomic_load_n(&s_uploading,__ATOMIC_ACQUIRE)){s_attach_open=1;s_attach_sel=0;}return;}
             if(x>=right-COMPOSE_SLOT){s_emoji_compose=true;s_menu=3;s_menu_sel=0;s_emoji_scroll=0;return;}
-            if(x>=right-2*COMPOSE_SLOT){if(!__atomic_load_n(&s_uploading,__ATOMIC_ACQUIRE))attach_photo();return;}
+            if(x>=right-2*COMPOSE_SLOT){attach_recording();return;}
             if(x>=right-3*COMPOSE_SLOT){open_mention_picker();return;}
             compose_message();return;
         }
@@ -4965,11 +4966,11 @@ static void draw_messages(void)
         ui_rounded_rect(inputx,compose_y,inputw,h,9,COL_ELEVATED);
         if(c)ui_text_clip(inputx+12,compose_y+(h-FS_BODY)/2,FS_BODY,COL_TEXT_MUTED,TR("Message...","Mensagem..."),inputw-24);
     }
-    const phosphor_icon tools[]={PI_AT,PI_IMAGE,PI_SMILEY};
+    const phosphor_icon tools[]={PI_AT,PI_MICROPHONE,PI_SMILEY};
     for(int i=0;i<3;i++){
         int x=right-(3-i)*slot;
-        ui_rounded_rect(x,compose_y,slot-4,h,9,COL_ELEVATED);
-        pi_draw(tools[i],x+(slot-4)/2,compose_y+h/2,23,COL_TEXT_BRIGHT);
+        ui_rounded_rect(x,compose_y,slot-4,h,9,i==1?COL_BLURPLE:COL_ELEVATED);
+        pi_draw(tools[i],x+(slot-4)/2,compose_y+h/2,23,i==1?COL_WHITE:COL_TEXT_BRIGHT);
     }
 }
 
@@ -6386,7 +6387,8 @@ static void draw_call_panel(void){
     }
     if(!n)call_center_text(SCREEN_W/2,196,FS_BODY,COL_TEXT_MUTED,TR("Waiting for voice states","Aguardando participantes"),SCREEN_W-48);
     ui_text_clip(24,456,FS_TINY,COL_TEXT_MUTED,TR("D-pad: select | X: confirm | O: back | L/R: volume | START: controls","Direcional: selecionar | X: confirmar | O: voltar | L/R: volume | START: controles"),912);
-    ui_text_clip(410,SCREEN_H-44,FS_TINY,COL_TEXT_MUTED,g_settings.push_to_talk?TR("SELECT: PTT | Square: mic","SELECT: PTT | Quadrado: mic"):TR("Square: mic | Triangle: deafen","Quadrado: mic | Triângulo: áudio"),330);
+    ui_rounded_rect(400,SCREEN_H-60,230,48,10,COL_ELEVATED);
+    ui_text_bold_clip(412,SCREEN_H-46,FS_SMALL,COL_TEXT_BRIGHT,TR("Camera lab (local)","Câmera (teste local)"),206);
     ui_rounded_rect(20,SCREEN_H-60,156,48,10,voice_audio_muted()?COL_RED:COL_ELEVATED);
     pi_draw(voice_audio_muted()?PI_MICROPHONE_SLASH:PI_MICROPHONE,42,SCREEN_H-36,26,COL_WHITE);
     ui_text_clip(62,SCREEN_H-46,FS_SMALL,COL_WHITE,voice_audio_muted()?TR("Unmute","Ativar mic"):TR("Mute","Silenciar"),106);
@@ -6395,7 +6397,7 @@ static void draw_call_panel(void){
     ui_text_clip(234,SCREEN_H-46,FS_SMALL,COL_WHITE,voice_deafened()?TR("Undeafen","Ativar áudio"):TR("Deafen","Silenciar tudo"),142);
     ui_rounded_rect(SCREEN_W-198,SCREEN_H-60,178,48,10,COL_RED);
     ui_text_bold_clip(SCREEN_W-186,SCREEN_H-46,FS_SMALL,COL_WHITE,s_call_hang_armed?TR("Confirm leave","Confirmar saída"):TR("Leave call","Encerrar"),154);
-    int rects[3][4]={{20,SCREEN_H-60,156,48},{190,SCREEN_H-60,194,48},{SCREEN_W-198,SCREEN_H-60,178,48}};memcpy(s_call_control_rect,rects,sizeof rects);
+    int rects[4][4]={{20,SCREEN_H-60,156,48},{190,SCREEN_H-60,194,48},{400,SCREEN_H-60,230,48},{SCREEN_W-198,SCREEN_H-60,178,48}};memcpy(s_call_control_rect,rects,sizeof rects);
     if(s_call_controls)focus_outline(s_call_control_rect[s_call_control]);
     draw_toast();
 }

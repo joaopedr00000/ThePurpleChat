@@ -7,4 +7,6 @@
 // returns true and a malloc'd JPEG (caller frees) in *out and *out_len.
 bool camera_capture(unsigned char **out, int *out_len);
 
+void camera_preview_lab(void);
+
 #endif  // CORDLESS_UI_CAMERA_H
