@@ -963,11 +963,17 @@ static int handle_big_message(char *buf, int len)
             if (rurl2[0]) snprintf(s_resume_url,  sizeof s_resume_url,  "%s", rurl2);
             console_dbgf("[gw] READY %d bytes -> jsmn %d tokens in %lld ms (parse core %d)",
                          len, r, (long long)(now_ms() - t0), sceKernelGetCpuId());
+            #ifdef TPC_BG_LAB4
+            store_lock();store_set_ready(true);store_unlock();
+            #else
             parse_ready_js(dd);
+            #endif
             s_status = "Connected"; s_made_progress = true;
             handled = 1;
         } else if (strcmp(t, "READY_SUPPLEMENTAL") == 0) {
+            #ifndef TPC_BG_LAB4
             parse_ready_supplemental_js(jt_get(0, "d"));
+            #endif
             handled = 1;
         }
     }
@@ -1600,12 +1606,19 @@ static int run_connection(bool resuming)
                 } else if (op == 0) {  // dispatch
                     const char *t = json_string_value(json_object_get(root, "t"));
                     json_t *d = json_object_get(root, "d");
+                    #ifdef TPC_BG_LAB4
+                    if(t && strcmp(t,"READY") && strcmp(t,"RESUMED") && strcmp(t,"VOICE_STATE_UPDATE") && strcmp(t,"VOICE_SERVER_UPDATE") && strcmp(t,"CALL_CREATE") && strcmp(t,"CALL_UPDATE") && strcmp(t,"CALL_DELETE")) t=NULL;
+                    #endif
                     if (t && strcmp(t, "READY") == 0) {
                         const char *sid = json_string_value(json_object_get(d, "session_id"));
                         const char *rurl2 = json_string_value(json_object_get(d, "resume_gateway_url"));
                         if (sid) snprintf(s_session_id, sizeof(s_session_id), "%s", sid);
                         if (rurl2) snprintf(s_resume_url, sizeof(s_resume_url), "%s", rurl2);
+                        #ifdef TPC_BG_LAB4
+                        store_lock();store_set_ready(true);store_unlock();
+                        #else
                         parse_ready(d);
+                        #endif
                         s_status = "Connected";
                         s_made_progress = true;
                     } else if (t && strcmp(t, "READY_SUPPLEMENTAL") == 0) {

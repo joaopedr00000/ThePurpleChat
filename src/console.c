@@ -11,7 +11,11 @@
 #include <psp2/io/fcntl.h>
 #include <psp2/io/stat.h>
 
+#ifdef TPC_BG_LAB4
+#define LOG_DIR "ux0:data/TPC-BG4/"
+#else
 #define LOG_DIR "ux0:data/discord/logs/"
+#endif
 #define LOG_PATH LOG_DIR "log.txt"
 #define PREV_PATH LOG_DIR "log.prev.txt"
 #define EXPORT_PATH LOG_DIR "diagnostics.txt"

@@ -320,7 +320,11 @@ bool tokenstore_open(const char *password,bool create){
             }
             wipe(b,sizeof b);wipe(key,sizeof key);wipe(&candidate,sizeof candidate);
         }
+        #ifdef TPC_BG_LAB4
+        if(upgrade)goto fail; /* read-only lab: never migrate or write shared account data */
+        #else
         if(unlocked&&upgrade&&!persist(&state))goto fail;
+        #endif
         if(!unlocked)goto fail;
         wipe(ring,sizeof ring);wipe(root,sizeof root);return true;
     }

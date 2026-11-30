@@ -6,12 +6,21 @@
 // Shared, mutex-protected model of the user's Discord state. Bracket all
 // access with store_lock()/store_unlock().
 
+#ifdef TPC_BG_LAB4
+#define MAX_GUILDS 2
+#define MAX_CHANNELS 8
+#define MAX_DMS 4
+#define MAX_MESSAGES 4
+#define MAX_MEMBERS 8
+#define MAX_FRIENDS 8
+#else
 #define MAX_GUILDS      100
 #define MAX_CHANNELS    500  // per guild
 #define MAX_DMS         100
 #define MAX_MESSAGES    300  // kept for the open channel (scroll-back)
 #define MAX_MEMBERS     200  // member-list rows for the open guild
 #define MAX_FRIENDS     512  // friends list (relationship type 1)
+#endif
 
 // Discord channel types we care about.
 #define CH_TEXT            0
@@ -127,6 +136,9 @@ typedef struct {
 } message;
 
 void store_init(void);
+#ifdef TPC_BG_LAB4
+int store_bg_initialized(void);
+#endif
 
 void store_lock(void);
 void store_unlock(void);

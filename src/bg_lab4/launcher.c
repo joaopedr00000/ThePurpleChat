@@ -1,0 +1,54 @@
+/* SPDX-License-Identifier: MIT -- independent BGFTP/BG-App-PSV inspired launcher. */
+#include "bg_lab4/protocol.h"
+#include <vita2d.h>
+#include <psp2/ctrl.h>
+#include <psp2/sysmodule.h>
+#include <psp2/bgapputil.h>
+#include <psp2/kernel/processmgr.h>
+#include <stdio.h>
+#include <stdlib.h>
+static int config(bg4_request *r){
+ char b[64]={0};SceUID f=sceIoOpen(BG4_CONFIG,SCE_O_RDONLY,0);if(f<0)return 0;
+ int n=sceIoRead(f,b,sizeof b-1);char extra;int end=sceIoRead(f,&extra,1);sceIoClose(f);if(n<=0||end!=0)return 0;
+ char g[24]={0},c[24]={0},tail;
+ if(sscanf(b,"%23s %23s %c",g,c,&tail)!=2)return 0;
+ if(strcmp(g,"0"))snprintf(r->guild,sizeof r->guild,"%s",g);
+ snprintf(r->channel,sizeof r->channel,"%s",c);return bg4_id(r->guild,1)&&bg4_id(r->channel,0);
+}
+int main(void){
+ sceIoMkdir("ux0:data",0777);sceIoMkdir(BG4_DIR,0777);
+ vita2d_init();vita2d_pgf *font=vita2d_load_default_pgf();if(!font){vita2d_fini();return 1;}
+ const char *status="Close the normal ThePurpleChat first. Read docs.";
+ SceCtrlData pad={0};sceCtrlPeekBufferPositive(0,&pad,1);unsigned prev=pad.buttons;
+ for(;;){
+  SceCtrlData p={0};sceCtrlPeekBufferPositive(0,&p,1);unsigned press=p.buttons&~prev;prev=p.buttons;
+  if(press&SCE_CTRL_CIRCLE)break;
+  if(press&SCE_CTRL_SQUARE){unsigned char one=1;status=bg4_write(BG4_STOP,&one,1)?"Stop requested. Wait for END in log.":"Stop request failed";}
+  if(press&(SCE_CTRL_CROSS|SCE_CTRL_TRIANGLE)){
+   bg4_request req={0};uint64_t last=0,now=sceKernelGetSystemTimeWide();
+   if(bg4_read(BG4_ACTIVE,&last,sizeof last)&&now>=last&&now-last<12000000ULL){status="Service already active. Square stops it.";}
+   else if(!config(&req))status="Missing/invalid ux0:data/TPC-BG4/channel.txt";
+   else{
+    req.magic=BG4_MAGIC;req.mic=!!(press&SCE_CTRL_TRIANGLE);req.issued=now;
+    sceIoRemove(BG4_STOP);sceIoRemove(BG4_ACTIVE);
+    if(!bg4_write(BG4_REQUEST,&req,sizeof req))status="Could not write one-time request";
+    else{
+     int rc=sceSysmoduleLoadModule(SCE_SYSMODULE_BG_APP_UTIL);
+     if(rc>=0){rc=sceBgAppUtilStartBgApp(0);if((unsigned)rc==0x80106502u)rc=sceBgAppUtilStartBgApp(1);}
+     if(rc>=0)break;
+     sceIoRemove(BG4_REQUEST);static char err[80];snprintf(err,sizeof err,"BG start failed: 0x%08X",(unsigned)rc);status=err;
+    }
+   }
+  }
+  vita2d_start_drawing();vita2d_clear_screen();
+  vita2d_pgf_draw_text(font,32,55,0xffffffff,1.2f,"ThePurpleChat - BG Lab 4");
+  vita2d_pgf_draw_text(font,32,110,0xffffffff,1.0f,"Experimental real voice / no chat UI / 5 minute limit");
+  vita2d_pgf_draw_text(font,32,160,0xffffffff,1.0f,"X: join muted (listen only)");
+  vita2d_pgf_draw_text(font,32,210,0xffffffff,1.0f,"Triangle: join with LIVE microphone after connection");
+  vita2d_pgf_draw_text(font,32,260,0xffffffff,1.0f,"Square: stop background call | Circle: close launcher");
+  vita2d_pgf_draw_text(font,32,330,0xffffffff,0.85f,status);
+  vita2d_pgf_draw_text(font,32,390,0xffffffff,0.85f,"No recording. Mic enabled only by Triangle. Leave lab LiveArea intact.");
+  vita2d_end_drawing();vita2d_swap_buffers();sceKernelDelayThread(16000);
+ }
+ vita2d_free_pgf(font);vita2d_fini();sceKernelExitProcess(0);return 0;
+}

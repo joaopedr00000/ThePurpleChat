@@ -16,6 +16,11 @@ include("${VITASDK}/share/vita.cmake" REQUIRED)
 ## App identity ---------------------------------------------------------------
 set(VITA_APP_NAME  "Discord")
 set(VITA_TITLEID   "VDSC00001")
+option(TPC_BG_LAB4 "Isolated background voice lab package" ON)
+if(TPC_BG_LAB4)
+  set(VITA_APP_NAME "TPC BG Lab 4")
+  set(VITA_TITLEID "TPCBG0004")
+endif()
 set(VITA_VERSION   "01.15" CACHE STRING "Monotonic VPK APP_VER (NN.NN)")
 
 set(CMAKE_C_STANDARD 11)
@@ -32,8 +37,13 @@ option(CORDLESS_AUTOEXIT "Exit after auto-running spikes (for Vita3K capture)" O
 option(CORDLESS_INSECURE_TLS "Obsolete insecure TLS option (rejected)" OFF)
 
 ## Sources --------------------------------------------------------------------
+if(TPC_BG_LAB4)
+  set(TPC_ENTRY src/bg_lab4/service.c)
+else()
+  set(TPC_ENTRY src/main.c)
+endif()
 add_executable(${PROJECT_NAME}
-  src/main.c
+  ${TPC_ENTRY}
   src/storage.c
   src/update/updater.c
   src/update/notice.c
@@ -113,6 +123,13 @@ if(NOT TPC_REVISION MATCHES "^[0-9a-f]+$")
 endif()
 target_compile_definitions(${PROJECT_NAME} PRIVATE APP_TITLEID="${VITA_TITLEID}" APP_VERSION="${VITA_VERSION}" APP_RELEASE="1.0.1-beta.1" APP_REVISION="${TPC_REVISION}")
 
+if(TPC_BG_LAB4)
+  if(NOT VOICE_JOIN_ENABLE OR NOT VOICE_DAVE_ENABLE)
+    # The options are supplied by the existing voice-experimental CI.
+    message(FATAL_ERROR "BG Lab 4 requires both voice and DAVE enabled")
+  endif()
+  target_compile_definitions(${PROJECT_NAME} PRIVATE TPC_BG_LAB4=1)
+endif()
 if(CORDLESS_AUTOEXIT)
   target_compile_definitions(${PROJECT_NAME} PRIVATE CORDLESS_AUTOEXIT=1)
 endif()
@@ -222,7 +239,26 @@ foreach(SOUND mute unmute message join leave ring ringback)
   endif()
 endforeach()
 option(VD_UNSAFE_VPK "Allow elevated Vita homebrew permissions" ON)
-if(VD_UNSAFE_VPK)
+if(TPC_BG_LAB4)
+  target_compile_definitions(${PROJECT_NAME} PRIVATE VD_UNSAFE_VPK=1)
+  # Explicit SELF flags: current VitaSDK supports -m (KiB) and -at (attribute).
+  # Independent BG process; no assumptions about older tools silently accepting flags.
+  add_executable(tpc_bg_launcher src/bg_lab4/launcher.c)
+  target_include_directories(tpc_bg_launcher PRIVATE src)
+  target_link_options(tpc_bg_launcher PRIVATE "-Wl,--defsym=__sce_headroom=0x4000")
+  target_link_libraries(tpc_bg_launcher vita2d freetype png jpeg webp pthread bz2 z ScePgf_stub ScePvf_stub SceDisplay_stub SceGxm_stub SceCtrl_stub SceAppMgr_stub SceLibKernel_stub SceKernelThreadMgr_stub SceProcessmgr_stub SceIofilemgr_stub SceSysmodule_stub SceBgAppUtil_stub SceRtc_stub ScePower_stub m)
+  add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/eboot2.bin"
+    COMMAND ${VITA_ELF_CREATE} $<TARGET_FILE:${PROJECT_NAME}> "${CMAKE_CURRENT_BINARY_DIR}/bg4-service.velf"
+    COMMAND ${VITA_MAKE_FSELF} -c -m 65536 -at 3 "${CMAKE_CURRENT_BINARY_DIR}/bg4-service.velf" "${CMAKE_CURRENT_BINARY_DIR}/eboot2.bin"
+    DEPENDS ${PROJECT_NAME} VERBATIM)
+  add_custom_target(tpc_bg_service_self ALL DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/eboot2.bin")
+  add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/param2.sfo"
+    COMMAND ${VITA_MKSFOEX} -s APP_VER=01.15 -d ATTRIBUTE=17305600 -s CATEGORY=gdd -s INSTALL_DIR_ADDCONT=TPCBG0004 -s INSTALL_DIR_SAVEDATA=TPCBG0004 -s TITLE_ID=TPCBG0005 -s STITLE=TPC-BG4 -s TITLE=TPC-BG4-Service TPC-BG4-Service "${CMAKE_CURRENT_BINARY_DIR}/param2.sfo" VERBATIM)
+  add_custom_target(tpc_bg_param ALL DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/param2.sfo")
+  vita_create_self(${PROJECT_NAME}.self tpc_bg_launcher UNSAFE)
+  set(VITA_MKSFOEX_FLAGS "-d ATTRIBUTE=16809984 -s CATEGORY=gdc -s PUBTOOLINFO=has_bg=1")
+  set(TPC_BG_VPK_FILES FILE "${CMAKE_CURRENT_BINARY_DIR}/eboot2.bin" eboot2.bin FILE "${CMAKE_CURRENT_BINARY_DIR}/param2.sfo" sce_sys/param2.sfo)
+elseif(VD_UNSAFE_VPK)
   target_compile_definitions(${PROJECT_NAME} PRIVATE VD_UNSAFE_VPK=1)
   vita_create_self(${PROJECT_NAME}.self ${PROJECT_NAME} UNSAFE)
 else()
@@ -233,6 +269,7 @@ vita_create_vpk(${PROJECT_NAME}.vpk ${VITA_TITLEID} ${PROJECT_NAME}.self
   VERSION ${VITA_VERSION}
   NAME    ${VITA_APP_NAME}
   ${SOUND_VPK_FILES}
+  ${TPC_BG_VPK_FILES}
   # Custom LiveArea art (scripts/gen_livearea.py).
   FILE    sce_sys/icon0.png                     sce_sys/icon0.png
   FILE    sce_sys/pic0.png                      sce_sys/pic0.png

@@ -79,6 +79,10 @@ void store_init(void)
     s_mutex = sceKernelCreateMutex("cordless_store", 0, 0, NULL);
 }
 
+#ifdef TPC_BG_LAB4
+int store_bg_initialized(void){return S!=NULL&&s_mutex>=0;}
+#endif
+
 void store_notice_set(const char *cid,const char *mid,const char *author,const char *preview){if(!cid||!mid)return;snprintf(S->notice.cid,24,"%s",cid);snprintf(S->notice.mid,24,"%s",mid);snprintf(S->notice.author,80,"%s",author?author:"");snprintf(S->notice.preview,192,"%s",preview?preview:"");store_touch();}
 int store_notice_take(store_notice *out){if(!S->notice.mid[0]||!out)return 0;*out=S->notice;memset(&S->notice,0,sizeof S->notice);return 1;}
 void store_lock(void)   { sceKernelLockMutex(s_mutex, 1, NULL); }
