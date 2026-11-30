@@ -18,6 +18,7 @@
 #include <psp2/touch.h>
 #include <psp2/kernel/sysmem.h>  // memblocks
 #include <psp2/kernel/threadmgr.h>
+#include <psp2/kernel/processmgr.h>
 #include <psp2/kernel/clib.h>  // sceClibMemset
 
 // Structs adapted from LifeLua (github.com/HarommelRabbid/LifeLua).
@@ -235,7 +236,8 @@ void camera_preview_lab(void){
         prev_touch=touch;
         if(p&SCE_CTRL_CIRCLE)break;
         if(p&SCE_CTRL_TRIANGLE){
-            if(started)sceCameraStop(dev);if(opened)sceCameraClose(dev);
+            if(started)sceCameraStop(dev);
+            if(opened)sceCameraClose(dev);
             started=opened=have=0;dev=dev==SCE_CAMERA_DEVICE_FRONT?SCE_CAMERA_DEVICE_BACK:SCE_CAMERA_DEVICE_FRONT;change=1;
         }
         if(change&&tex){
@@ -267,7 +269,8 @@ void camera_preview_lab(void){
         ui_rounded_rect(492,460,444,60,10,COL_BLURPLE);ui_text_clip(508,477,FS_BODY,COL_WHITE,TR("Circle: return to call","Círculo: voltar à chamada"),412);
         vita2d_end_drawing();vita2d_swap_buffers();sceDisplayWaitVblankStart();
     }
-    if(started)sceCameraStop(dev);if(opened)sceCameraClose(dev);
+    if(started)sceCameraStop(dev);
+    if(opened)sceCameraClose(dev);
     vita2d_wait_rendering_done();if(tex)vita2d_free_texture(tex);if(mem>=0)sceKernelFreeMemBlock(mem);
     console_logf("[video-lab] end frames=%d errors=%d elapsed_ms=%u",frames,errors,(unsigned)((sceKernelGetProcessTimeWide()-start)/1000ULL));
 }
