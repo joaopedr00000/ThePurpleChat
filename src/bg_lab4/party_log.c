@@ -10,7 +10,7 @@
 void console_init(vita2d_pgf *font){
  (void)font;
  sceIoRemove(PREV);sceIoRename(LOG,PREV);
- const char header[]="TPC-BG4 PARTY PROBE\n";
+ const char header[]="TPC PARTY R2 PROBE\n";
  bg4_write(LOG,header,sizeof header-1);
 }
 static void log_line(const char *fmt,va_list ap){

@@ -15,8 +15,15 @@ static int config(bg4_request *r){
  if(strcmp(g,"0"))snprintf(r->guild,sizeof r->guild,"%s",g);
  snprintf(r->channel,sizeof r->channel,"%s",c);return bg4_id(r->guild,1)&&bg4_id(r->channel,0);
 }
+static void launch_log(const char *stage,int rc){
+ char line[128];int n=snprintf(line,sizeof line,"%s rc=0x%08X\n",stage,(unsigned)rc);
+ if(n<=0||n>=(int)sizeof line)return;
+ SceUID fd=sceIoOpen(BG4_LAUNCH_LOG,SCE_O_WRONLY|SCE_O_CREAT|SCE_O_APPEND,0666);
+ if(fd>=0){sceIoWrite(fd,line,n);sceIoSyncByFd(fd,0);sceIoClose(fd);}
+}
 int main(void){
  sceIoMkdir("ux0:data",0777);sceIoMkdir(BG4_DIR,0777);
+ launch_log("PARTY-R2 launcher main entered",0);
  vita2d_init();vita2d_pgf *font=vita2d_load_default_pgf();if(!font){vita2d_fini();return 1;}
  const char *status="Close the normal ThePurpleChat first. Read docs.";
  SceCtrlData pad={0};sceCtrlPeekBufferPositive(0,&pad,1);unsigned prev=pad.buttons;
@@ -38,18 +45,27 @@ int main(void){
     req.mic=(press&SCE_CTRL_START)?BG4_SIM_MODE:(press&SCE_CTRL_SELECT)?BG4_SIM_MIC_MODE:!!(press&SCE_CTRL_TRIANGLE);
     #endif
     req.issued=now;
-    sceIoRemove(BG4_STOP);sceIoRemove(BG4_ACTIVE);
+    sceIoRemove(BG4_STOP);sceIoRemove(BG4_ACTIVE);sceIoRemove(BG4_READY);sceIoRemove(BG4_ENTRY_LOG);
+    launch_log("request mode",(int)req.mic);
     if(!bg4_write(BG4_REQUEST,&req,sizeof req))status="Could not write one-time request";
     else{
      int rc=sceSysmoduleLoadModule(SCE_SYSMODULE_BG_APP_UTIL);
-     if(rc>=0){rc=sceBgAppUtilStartBgApp(0);if((unsigned)rc==0x80106502u)rc=sceBgAppUtilStartBgApp(1);}
-     if(rc>=0)break;
+     launch_log("load BgAppUtil",rc);
+     if(rc>=0){rc=sceBgAppUtilStartBgApp(0);launch_log("start mode 0",rc);if((unsigned)rc==0x80106502u){rc=sceBgAppUtilStartBgApp(1);launch_log("start mode 1",rc);}}
+     if(rc>=0){
+      /* Await an explicit entry marker briefly, not just a successful launch request. */
+      uint64_t until=(uint64_t)sceKernelGetSystemTimeWide()+5000000ULL;
+      while((uint64_t)sceKernelGetSystemTimeWide()<until&&!bg4_exists(BG4_READY))sceKernelDelayThread(100000);
+      if(bg4_exists(BG4_READY)){launch_log("service confirmed; launcher exiting",0);break;}
+      launch_log("no service acknowledgement",-1);status="No service acknowledgement. Send launcher.txt and service-entry.txt.";
+      continue;
+     }
      sceIoRemove(BG4_REQUEST);static char err[80];snprintf(err,sizeof err,"BG start failed: 0x%08X",(unsigned)rc);status=err;
     }
    }
   }
   vita2d_start_drawing();vita2d_clear_screen();
-  vita2d_pgf_draw_text(font,32,55,0xffffffff,1.2f,"ThePurpleChat - BG Lab 4");
+  vita2d_pgf_draw_text(font,32,55,0xffffffff,1.2f,"ThePurpleChat - Party R2");
   #ifdef TPC_BG4_PARTY_PROBE
   vita2d_pgf_draw_text(font,32,110,0xffffffff,1.0f,"Party probe / low memory / offline / 5 minute limit");
   vita2d_pgf_draw_text(font,32,160,0xffffffff,1.0f,"X: MAIN audio control test (no mic)");
@@ -66,5 +82,5 @@ int main(void){
   vita2d_pgf_draw_text(font,32,444,0xffffffff,0.85f,"Keep lab LiveArea intact. No network in Party probe.");
   vita2d_end_drawing();vita2d_swap_buffers();sceKernelDelayThread(16000);
  }
- vita2d_free_pgf(font);vita2d_fini();sceKernelExitProcess(0);return 0;
+ launch_log("launcher exit",0);vita2d_free_pgf(font);vita2d_fini();sceKernelExitProcess(0);return 0;
 }
