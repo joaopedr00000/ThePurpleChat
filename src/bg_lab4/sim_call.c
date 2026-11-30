@@ -4,6 +4,7 @@
 #include "net_common.h"
 #include "console.h"
 #include <psp2/audioout.h>
+#include <psp2/net/net.h>
 #include <psp2/kernel/rng.h>
 #include <opus/opus.h>
 #include <sys/socket.h>
@@ -30,7 +31,16 @@ void bg4_sim_call(const char *ip,uint64_t deadline){
  fd=socket(AF_INET,SOCK_DGRAM,IPPROTO_UDP);if(fd<0)goto done;
  struct sockaddr_in addr={0};addr.sin_family=AF_INET;addr.sin_port=htons(BG4_SIM_PORT);
  if(inet_pton(AF_INET,ip,&addr.sin_addr)!=1||connect(fd,(struct sockaddr*)&addr,sizeof addr)<0)goto done;
- int fl=fcntl(fd,F_GETFL,0);if(fl<0||fcntl(fd,F_SETFL,fl|O_NONBLOCK)<0)goto done;
+ int one=1;
+#if defined(SO_NONBLOCK)
+ int nb=setsockopt(fd,SOL_SOCKET,SO_NONBLOCK,&one,sizeof one);
+#elif defined(SO_NBIO)
+ int nb=setsockopt(fd,SOL_SOCKET,SO_NBIO,&one,sizeof one);
+#else
+ int nb=setsockopt(fd,SOL_SOCKET,SCE_NET_SO_NBIO,&one,sizeof one);
+#endif
+ if(nb<0){int fl=fcntl(fd,F_GETFL,0);if(fl>=0)nb=fcntl(fd,F_SETFL,fl|O_NONBLOCK);}
+ console_logf("[sim] nonblocking rc=%d",nb);if(nb<0)goto done;
  enc=opus_encoder_create(16000,1,OPUS_APPLICATION_VOIP,&err);if(!enc||err!=OPUS_OK)goto done;
  dec=opus_decoder_create(16000,1,&err);if(!dec||err!=OPUS_OK)goto done;
  opus_encoder_ctl(enc,OPUS_SET_BITRATE(24000));
