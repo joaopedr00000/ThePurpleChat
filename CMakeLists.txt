@@ -246,7 +246,7 @@ if(TPC_BG_LAB4)
   add_executable(tpc_bg_launcher src/bg_lab4/launcher.c)
   target_include_directories(tpc_bg_launcher PRIVATE src)
   target_link_options(tpc_bg_launcher PRIVATE "-Wl,--defsym=__sce_headroom=0x4000")
-  target_link_libraries(tpc_bg_launcher vita2d freetype png jpeg webp pthread bz2 z ScePgf_stub ScePvf_stub SceDisplay_stub SceGxm_stub SceCtrl_stub SceAppMgr_stub SceLibKernel_stub SceKernelThreadMgr_stub SceProcessmgr_stub SceIofilemgr_stub SceSysmodule_stub SceBgAppUtil_stub SceRtc_stub ScePower_stub m)
+  target_link_libraries(tpc_bg_launcher vita2d freetype png jpeg webp pthread bz2 z ScePgf_stub ScePvf_stub SceDisplay_stub SceGxm_stub SceCtrl_stub SceAppMgr_stub SceLibKernel_stub SceKernelThreadMgr_stub SceProcessmgr_stub SceIofilemgr_stub SceSysmodule_stub SceBgAppUtil_stub SceRtc_stub ScePower_stub SceCommonDialog_stub m)
   add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/eboot2.bin"
     COMMAND ${VITA_ELF_CREATE} $<TARGET_FILE:${PROJECT_NAME}> "${CMAKE_CURRENT_BINARY_DIR}/bg4-service.velf"
     COMMAND ${VITA_MAKE_FSELF} -c -m 65536 -at 3 "${CMAKE_CURRENT_BINARY_DIR}/bg4-service.velf" "${CMAKE_CURRENT_BINARY_DIR}/eboot2.bin"

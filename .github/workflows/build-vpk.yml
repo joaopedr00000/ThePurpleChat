@@ -94,8 +94,9 @@ jobs:
           ' bash "$voice" "$unsafe"
           test -s build/discord.vpk
           python3 scripts/verify_modern_assets.py build/discord.vpk
-          cp build/discord.vpk "Discord-${VARIANT}.vpk"
-          sha256sum "Discord-${VARIANT}.vpk" > "Discord-${VARIANT}.sha256"
+          python3 scripts/verify_bg4_package.py build/discord.vpk
+          cp build/discord.vpk TPC-BG-Lab4.vpk
+          sha256sum TPC-BG-Lab4.vpk > TPC-BG-Lab4.sha256
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: failure()
         with:
@@ -104,10 +105,10 @@ jobs:
           if-no-files-found: ignore
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: Discord-${{ matrix.variant }}
+          name: TPC-BG-Lab4
           path: |
-            Discord-${{ matrix.variant }}.vpk
-            Discord-${{ matrix.variant }}.sha256
+            TPC-BG-Lab4.vpk
+            TPC-BG-Lab4.sha256
             build/discord
             build/sbom.cdx.json
           if-no-files-found: error

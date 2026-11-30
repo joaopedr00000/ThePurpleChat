@@ -17,7 +17,7 @@
 unsigned int _newlib_heap_size_user=40*1024*1024;
 #define BG4_MAX_US 300000000ULL
 static int wait_gateway(uint64_t deadline){
- while(sceKernelGetSystemTimeWide()<deadline&&!bg4_stopping()&&!gateway_auth_failed()){
+ while((uint64_t)sceKernelGetSystemTimeWide()<deadline&&!bg4_stopping()&&!gateway_auth_failed()){
   if(!strcmp(gateway_status(),"Connected"))return 1;
   sceKernelDelayThread(100000);
  }return 0;
@@ -42,12 +42,13 @@ int main(void){
  discord_user me={0};int rc=discord_get_me(token,ca,&me);
  console_logf("[bg4] identity HTTP=%d",rc);if(rc!=200)goto end;
  store_lock();store_set_me(me.username,me.global_name,me.id,me.avatar);store_unlock();
- if(gateway_start(token,ca)!=0)goto end;gw=1;
+ if(gateway_start(token,ca)!=0)goto end;
+ gw=1;
  if(!wait_gateway(sceKernelGetSystemTimeWide()+30000000ULL))goto end;
  if(voice_join(req.guild,req.channel,token,ca)!=0){console_logf("[bg4] voice join refused");goto end;}joined=1;
  mbedtls_platform_zeroize(token,sizeof token);
  int was_ready=0;uint64_t last=0;
- while(sceKernelGetSystemTimeWide()<deadline&&!bg4_stopping()&&voice_active()&&!gateway_auth_failed()){
+ while((uint64_t)sceKernelGetSystemTimeWide()<deadline&&!bg4_stopping()&&voice_active()&&!gateway_auth_failed()){
   uint64_t now=sceKernelGetSystemTimeWide();int ready=voice_media_ready();
   if(ready&&!was_ready){
    console_logf("[bg4] media ready mic_requested=%d",req.mic);
@@ -62,7 +63,9 @@ int main(void){
  }
 end:
  if(joined){voice_set_muted(1);voice_leave();sceKernelDelayThread(500000);}
- if(gw)gateway_stop();if(net)net_finish();tokenstore_lock();mbedtls_platform_zeroize(token,sizeof token);
+ if(gw)gateway_stop();
+ if(net)net_finish();
+ tokenstore_lock();mbedtls_platform_zeroize(token,sizeof token);
  sceIoRemove(BG4_ACTIVE);sceIoRemove(BG4_REQUEST);
  console_logf("[bg4] END elapsed_ms=%u",(unsigned)((sceKernelGetSystemTimeWide()-start)/1000ULL));
  sceKernelDelayThread(2500000);return sceAppMgrDestroyAppByAppId(-2);

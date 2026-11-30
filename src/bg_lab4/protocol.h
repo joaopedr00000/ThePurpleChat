@@ -14,7 +14,10 @@
 typedef struct {uint32_t magic,mic;uint64_t issued;char guild[24],channel[24];} bg4_request;
 static inline int bg4_id(const char *s,int empty){
  size_t n=strnlen(s,24);if(!n)return empty;if(n<15||n>22)return 0;
- for(size_t i=0;i<n;i++)if(s[i]<'0'||s[i]>'9')return 0;return 1;
+ for(size_t i=0;i<n;i++){
+  if(s[i]<'0'||s[i]>'9')return 0;
+ }
+ return 1;
 }
 static inline int bg4_read(const char *path,void *out,int size){
  SceUID f=sceIoOpen(path,SCE_O_RDONLY,0);if(f<0)return 0;
