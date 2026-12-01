@@ -65,6 +65,9 @@ typedef struct {
 
 #define MAX_REACTIONS 16
 #define MAX_POLL_ANSWERS 10
+#define MAX_ATTACHMENTS 10
+// Keep only stable metadata in the message cache, never signed download URLs.
+typedef struct { char id[24], name[128]; long long size; } message_attachment;
 
 typedef struct {
     char name[64];  // unicode emoji chars, or custom-emoji name
@@ -92,7 +95,9 @@ typedef struct {
     char reply_to_id[24];  // referenced message id (tap the preview to jump)
     bool edited;
     bool mentions_me;  // @-mentions the current user (or @everyone/@here)
-    bool has_image;  // first attachment is a PNG/JPEG image
+    int attachment_count;
+    message_attachment attachments[MAX_ATTACHMENTS];
+    bool has_image;  // legacy preview of first supported attachment
     char image_url[600];  // proxy/base URL (external-proxy URLs are long)
     int  img_w, img_h;
     bool has_file;  // first attachment is a non-image file

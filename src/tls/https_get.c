@@ -11,6 +11,7 @@
 #include <sys/time.h>
 #include <stdarg.h>
 #include <psp2/kernel/processmgr.h>
+#include <psp2/io/fcntl.h>
 
 #include <mbedtls/ssl.h>
 #include <mbedtls/entropy.h>
@@ -176,6 +177,124 @@ static void collect_cookies(const char *hdr, int hdr_len, char *jar, size_t cap)
     }
 }
 
+
+typedef struct {
+    int fd;
+    long long expected;
+    int (*progress)(long long,long long,void*);
+    void *ctx;
+} file_sink;
+
+/* A small bounded streaming reader. CDN objects normally include Content-Length;
+ * support chunked framing as well, and verify the exact attachment size. */
+typedef struct {
+    mbedtls_ssl_context *ssl;
+    unsigned char buf[16384];
+    int pos,end;
+    file_sink *sink;
+    long long written;
+} file_reader;
+static int file_refill(file_reader *r) {
+    if(r->pos<r->end)return 1;
+    unsigned long long end=deadline_ms()+20000;
+    int n;
+    do {
+        if(r->sink->progress&&!r->sink->progress(r->written,r->sink->expected,r->sink->ctx))return -1;
+        n=mbedtls_ssl_read(r->ssl,r->buf,sizeof r->buf);
+    }while((n==MBEDTLS_ERR_SSL_WANT_READ||n==MBEDTLS_ERR_SSL_WANT_WRITE)&&deadline_ms()<end);
+    if(n<=0)return -1;
+    r->pos=0;r->end=n;return 1;
+}
+static int file_line(file_reader *r,char *line,int cap) {
+    int n=0;
+    while(n+1<cap){
+        if(file_refill(r)<0)return -1;
+        unsigned char c=r->buf[r->pos++];
+        if(c=='\n'){
+            if(n==0||line[n-1]!='\r')return -1;
+            line[n-1]=0;return n-1;
+        }
+        if(!c)return -1;
+        line[n++]=(char)c;
+    }
+    return -1;
+}
+static int file_copy(file_reader *r,long long count){
+    if(count<0||count>r->sink->expected-r->written)return -1;
+    while(count){
+        if(file_refill(r)<0)return -1;
+        int n=r->end-r->pos;
+        if((long long)n>count)n=(int)count;
+        int off=0;
+        while(off<n){
+            int w=sceIoWrite(r->sink->fd,r->buf+r->pos+off,n-off);
+            if(w<=0||w>n-off)return -1;
+            off+=w;
+        }
+        r->pos+=n;r->written+=n;count-=n;
+        if(r->sink->progress&&!r->sink->progress(r->written,r->sink->expected,r->sink->ctx))return -1;
+    }
+    return 0;
+}
+static int read_file_response(mbedtls_ssl_context *ssl,file_sink *sink,long *http_code){
+    file_reader *r=calloc(1,sizeof *r);if(!r)return -1;
+    r->ssl=ssl;r->sink=sink;
+    char line[4096];int n,ret=-1,chunked=0,have_length=0,headers=0;
+    long code=0;long long length=0;
+    n=file_line(r,line,sizeof line);
+    if(n<0||sscanf(line,"HTTP/%*d.%*d %ld",&code)!=1)goto done;
+    if(http_code)*http_code=code;
+    if(code!=200)goto done;
+    for(;;){
+        n=file_line(r,line,sizeof line);
+        if(n<0||(headers+=n+2)>65536)goto done;
+        if(!n)break;
+        if(!strncasecmp(line,"Content-Length:",15)){
+            const char *p=line+15;while(*p==' '||*p=='\t')p++;
+            char *end=NULL;
+            if(*p<'0'||*p>'9')goto done;
+            long long v=strtoll(p,&end,10);
+            if(*end||v<0||v!=sink->expected||(have_length&&v!=length))goto done;
+            length=v;have_length=1;
+        }else if(!strncasecmp(line,"Transfer-Encoding:",18)){
+            const char *p=line+18;while(*p==' '||*p=='\t')p++;
+            if(strcasecmp(p,"chunked"))goto done;
+            chunked=1;
+        }else if(!strncasecmp(line,"Content-Encoding:",17)){
+            const char *p=line+17;while(*p==' '||*p=='\t')p++;
+            if(strcasecmp(p,"identity"))goto done;
+        }
+    }
+    if(chunked){
+        if(have_length)goto done;
+        for(;;){
+            n=file_line(r,line,sizeof line);if(n<=0)goto done;
+            unsigned long long sz=0;int digits=0;
+            for(const unsigned char *p=(const unsigned char*)line;*p&&*p!=';';p++){
+                unsigned d;
+                if(*p>='0'&&*p<='9')d=*p-'0';
+                else if(*p>='a'&&*p<='f')d=*p-'a'+10;
+                else if(*p>='A'&&*p<='F')d=*p-'A'+10;
+                else goto done;
+                if(++digits>15)goto done;
+                sz=sz*16+d;
+            }
+            if(!digits||sz>(unsigned long long)(sink->expected-r->written))goto done;
+            if(!sz){
+                int trailer=0;
+                do{n=file_line(r,line,sizeof line);if(n<0||(trailer+=n+2)>65536)goto done;}while(n);
+                break;
+            }
+            if(file_copy(r,(long long)sz)<0||file_line(r,line,sizeof line)!=0)goto done;
+        }
+    }else{
+        if(!have_length||file_copy(r,length)<0)goto done;
+    }
+    if(r->written==sink->expected)ret=0;
+done:
+    free(r);return ret;
+}
+
 // Core HTTPS request. `follow` chases 3xx as GET; `only_200` returns a body only on
 // 200 (else any status with a body); `cookie_jar`, if set, collects Set-Cookie pairs.
 static int do_request(const char *method, const char *url, const char *cacert_path,
@@ -183,7 +302,7 @@ static int do_request(const char *method, const char *url, const char *cacert_pa
                       unsigned char **out, int *out_len, long *http_code,
                       int max_bytes, int depth, int follow, int only_200,
                       char *cookie_jar, size_t cookie_cap,https_update_progress progress,
-                      https_body_reader reader,https_body_progress sent_cb,void *reader_ctx)
+                      https_body_reader reader,https_body_progress sent_cb,void *reader_ctx,file_sink *sink)
 {
     if (depth > 5 || max_bytes <= 0 || max_bytes > 0x3FFFFFFF) return -1;
     if (!url || strpbrk(url, "\r\n\t ")) return -1;
@@ -203,6 +322,7 @@ static int do_request(const char *method, const char *url, const char *cacert_pa
     char host[128], port[8], path[4096];
     if (parse_url(url, host, sizeof(host), port, sizeof(port), path, sizeof(path)) != 0)
         return -1;
+    if(sink&&(strcmp(port,"443")||strcmp(host,"cdn.discordapp.com")||strncmp(path,"/attachments/",13)))return -1;
 
     if (headers) for (int i = 0; headers[i]; ++i) {
         if (strpbrk(headers[i], "\r\n")) return -1;
@@ -283,6 +403,8 @@ static int do_request(const char *method, const char *url, const char *cacert_pa
         free(chunk);if(sent!=body_len)goto done;
     }
 
+    if(sink){ret=read_file_response(&ssl,sink,http_code);goto done;}
+
     // Stop at the HTTP message boundary rather than waiting for TCP EOF.
     int cap = 16384, n = 0, hdr_len = 0, chunked = 0, complete = 0;
     long expected = -1, code = 0;
@@ -344,7 +466,7 @@ static int do_request(const char *method, const char *url, const char *cacert_pa
         free(resp);
         if (loc[0]) ret = do_request("GET", loc, cacert_path, headers, NULL, 0,
                                      out, out_len, http_code, max_bytes, depth+1, follow, only_200,
-                                     cookie_jar, cookie_cap,progress,NULL,NULL,NULL);
+                                     cookie_jar, cookie_cap,progress,NULL,NULL,NULL,NULL);
         goto done;
     }
 
@@ -379,13 +501,13 @@ int https_get_mbedtls(const char *url, const char *cacert_path, unsigned char **
     static const char *img_hdrs[] = { "User-Agent: Cordless", "Accept: image/*,*/*", NULL };
     return do_request("GET", url, cacert_path, img_hdrs, NULL, 0,
                       out, out_len, http_code, max_bytes, 0, 1 /*follow*/, 1 /*only_200*/,
-                      NULL, 0,NULL,NULL,NULL,NULL);
+                      NULL, 0,NULL,NULL,NULL,NULL,NULL);
 }
 int https_get_update(const char *url,const char *ca,unsigned char **out,int *len,int max_bytes,https_update_progress progress){
     long code=0;*out=NULL;*len=0;
     static const char *hdr[]={"User-Agent: ThePurpleChat-Updater","Accept: application/json, application/octet-stream, */*",NULL};
     if(!progress)return -1;
-    return do_request("GET",url,ca,hdr,NULL,0,out,len,&code,max_bytes,0,1,1,NULL,0,progress,NULL,NULL,NULL);
+    return do_request("GET",url,ca,hdr,NULL,0,out,len,&code,max_bytes,0,1,1,NULL,0,progress,NULL,NULL,NULL,NULL);
 }
 
 int https_request(const char *method, const char *url, const char *cacert_path,
@@ -406,7 +528,7 @@ int https_request_cookies(const char *method, const char *url, const char *cacer
     unsigned char *o = NULL; int ol = 0;
     int r = do_request(method, url, cacert_path, headers, body, body_len,
                        &o, &ol, http_code, max_bytes, 0, 0 /*no follow*/, 0 /*any status*/,
-                       cookie_jar, cookie_cap,NULL,NULL,NULL,NULL);
+                       cookie_jar, cookie_cap,NULL,NULL,NULL,NULL,NULL);
     if (out) *out = o; else free(o);
     if (out_len) *out_len = ol;
     return r;
@@ -415,6 +537,16 @@ int https_request_cookies(const char *method, const char *url, const char *cacer
 int https_request_stream(const char *method,const char *url,const char *ca,const char *const *headers,int body_len,https_body_reader reader,https_body_progress progress,void *ctx,long *http_code,int max_bytes){
     unsigned char *o=NULL;int n=0;if(http_code)*http_code=-1;
     if(!reader)return -1;
-    int rc=do_request(method,url,ca,headers,NULL,body_len,&o,&n,http_code,max_bytes,0,0,0,NULL,0,NULL,reader,progress,ctx);
+    int rc=do_request(method,url,ca,headers,NULL,body_len,&o,&n,http_code,max_bytes,0,0,0,NULL,0,NULL,reader,progress,ctx,NULL);
     free(o);return rc;
+}
+
+int https_download_discord_file(const char *url,const char *ca,int fd,long long expected,
+                                long *http_code,int (*progress)(long long,long long,void*),void *ctx){
+    if(http_code)*http_code=0;
+    if(!url||strncmp(url,"https://cdn.discordapp.com/attachments/",sizeof("https://cdn.discordapp.com/attachments/")-1)||fd<0||expected<0)return -1;
+    file_sink sink={fd,expected,progress,ctx};
+    static const char *headers[]={"User-Agent: ThePurpleChat","Accept: */*",NULL};
+    unsigned char *out=NULL;int len=0;
+    return do_request("GET",url,ca,headers,NULL,0,&out,&len,http_code,1,0,0,1,NULL,0,NULL,NULL,NULL,NULL,&sink);
 }
