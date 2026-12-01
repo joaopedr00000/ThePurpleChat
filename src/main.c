@@ -53,8 +53,14 @@
 #include "ui/browser.h"
 #include "qrcodegen.h"
 
-// Heap for TLS + image/video buffers.
+// Leave more USER_RW headroom for the optional SceShell voice service.
+// 01.55 trial: reduce foreground heap reservation by 32 MiB; hardware
+// regression tests of large READY payloads, images and videos are required.
+#ifdef TPC_SHELL_VOICE_UI
+unsigned int _newlib_heap_size_user = 160 * 1024 * 1024;
+#else
 unsigned int _newlib_heap_size_user = 192 * 1024 * 1024;
+#endif
 
 typedef enum {
     ST_BOOT, ST_NONET, ST_QR, ST_VALIDATING, ST_HOME
