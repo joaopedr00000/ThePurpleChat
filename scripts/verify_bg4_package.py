@@ -21,7 +21,12 @@ def read_sfo(data):
         require(length <= maxlen and val_off + v + length <= len(data), "Invalid SFO value")
         name = data[start:end].decode('ascii')
         require(name not in result, "Duplicate SFO key")
-        result[name] = data[val_off + v:val_off + v + length].rstrip(b'\0').decode('ascii', errors='replace')
+        raw = data[val_off + v:val_off + v + length]
+        if fmt == 0x0404:
+            require(length == 4 and maxlen == 4, "Invalid DWORD: " + name)
+            result[name] = struct.unpack('<I', raw)[0]
+        else:
+            result[name] = raw.rstrip(b'\0').decode('ascii', errors='replace')
     return result
 
 with ZipFile(sys.argv[1]) as z:
@@ -35,4 +40,11 @@ with ZipFile(sys.argv[1]) as z:
     require(bg.get('TITLE_ID') == 'TPCBG0010' and bg.get('CATEGORY') == 'gdd', "Incorrect service ID/category")
     for name in ('INSTALL_DIR_ADDCONT', 'INSTALL_DIR_SAVEDATA'):
         require(bg.get(name) == 'VDSC00001', "Incorrect service pairing: " + name)
-    print("Verified experimental launcher and service pair VDSC00001/TPCBG0010")
+    for manifest, tid, attr in ((main, 'VDSC00001', 16814080), (bg, 'TPCBG0010', 528384)):
+        require(manifest.get('CONTENT_ID') == 'HB0001-' + tid + '_00-0000000000000000', "Invalid content ID: " + tid)
+        require(manifest.get('ATTRIBUTE') == attr, "Invalid ATTRIBUTE: " + tid)
+        require(manifest.get('ATTRIBUTE2') == 0, "Unexpected enlarged memory request: " + tid)
+        require(manifest.get('APP_VER') == '01.25', "Incorrect version: " + tid)
+        require(manifest.get('PARENTAL_LEVEL') == 1, "Incorrect parental level: " + tid)
+    require(main.get('ATTRIBUTE_MINOR') == 17, "Incorrect launcher minor attribute")
+    print("Verified experimental VPK pair VDSC00001/TPCBG0010, distinct content IDs, no enlarged memory")
