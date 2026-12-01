@@ -717,7 +717,7 @@ done:
     s_connected=0;s_media_ready=0;__atomic_store_n(&s_ping_ms,-1,__ATOMIC_RELAXED);
     store_lock();ringback_stop_locked();store_unlock();
     if(s_run&&s_active&&(recover||!net_is_connected())&&retries<3){
-        retries++;console_logf("[voice] reconnect attempt=%d",retries);s_status="Reconnecting (muted)";voice_audio_set_muted(1);voice_audio_set_deafened(0);s_mute_before_deaf=1;
+        retries++;console_logf("[voice] reconnect attempt=%d",retries);s_status="Reconnecting (muted)";voice_audio_set_muted(1);s_mute_before_deaf=1;
         int64_t deadline=now_ms()+60000;while(s_run&&now_ms()<deadline&&(!net_is_connected()||strcmp(gateway_status(),"Connected")))sceKernelDelayThread(250000);
         if(s_run&&net_is_connected()&&!strcmp(gateway_status(),"Connected")){s_have_server=s_have_state=s_have_secret=s_media_ready=0;s_ring_private=0;gateway_voice_update(s_guild,s_chan);goto retry;}
     }

@@ -14,6 +14,7 @@
 #include <psp2/kernel/clib.h>  // sceClibMspace*
 #include <psp2/kernel/modulemgr.h>
 #include <psp2/kernel/sysmem.h>  // sceKernelAllocMemBlock
+#include <psp2/kernel/rng.h>
 #include <jansson.h>
 
 #include "console.h"
@@ -566,49 +567,75 @@ static void bg_screen(void){
         vita2d_end_drawing();vita2d_swap_buffers();sceKernelDelayThread(100000);
     }
 }
+#ifdef TPC_SHELL_VOICE_UI
+static SceUID bg_auth_offer(bg4_request *req,tpc_auth_block **out){
+    unsigned char random[12];static const char hex[]="0123456789abcdef";
+    if(sceKernelGetRandomNumber(random,sizeof random)<0)return -1;
+    memcpy(req->auth_name,"TPC-",4);
+    for(unsigned i=0;i<sizeof random;i++){req->auth_name[4+2*i]=hex[random[i]>>4];req->auth_name[5+2*i]=hex[random[i]&15];}
+    req->auth_name[28]=0;
+    SceKernelAllocMemBlockOpt opt={0};opt.size=sizeof opt;
+    opt.attr=SCE_KERNEL_ALLOC_MEMBLOCK_ATTR_ENABLE_OPEN;opt.flags=TPC_AUTH_OPEN_FLAGS;
+    SceUID block=sceKernelAllocMemBlock(req->auth_name,SCE_KERNEL_MEMBLOCK_TYPE_USER_RW_UNCACHE,TPC_AUTH_BLOCK_SIZE,&opt);
+    if(block<0)return block;
+    void *base=NULL;if(sceKernelGetMemBlockBase(block,&base)<0||!base){sceKernelFreeMemBlock(block);return -1;}
+    tpc_auth_block *p=base;tpc_auth_wipe(p,sizeof *p);
+    p->magic=TPC_AUTH_MAGIC;p->issued=req->issued;snprintf(p->token,sizeof p->token,"%s",g_token);
+    tpc_auth_set(p,TPC_AUTH_OFFER);*out=p;return block;
+}
+static void bg_auth_release(SceUID block,tpc_auth_block *p){
+    if(p)tpc_auth_wipe(p,sizeof *p);
+    if(block>=0)sceKernelFreeMemBlock(block);
+}
+#endif
 static void bg_handoff(void){
-    bg4_request req={0};char saved[128]={0};
-    if(!voice_media_ready()||voice_deafened()||settings_locked()||g_settings.push_to_talk||tokenstore_protection()!=TOKENSTORE_AUTOMATIC||
-       !tokenstore_load(saved,sizeof saved)||strcmp(saved,g_token)){
-        nl_wipe(saved,sizeof saved);browser_notify(TR("Background needs connected call, automatic vault, no app lock/PTT/deafen","Segundo plano exige chamada conectada, cofre automatico, sem bloqueio/PTT/ensurdecer"));return;
-    }
-    nl_wipe(saved,sizeof saved);
+    bg4_request req={0};
+    if(!voice_media_ready()){browser_notify(TR("Wait for connected voice","Aguarde a chamada conectar"));return;}
+    if(!tpc_auth_token_valid(g_token)){browser_notify(TR("Active session unavailable","Sessao ativa indisponivel"));return;}
     snprintf(req.guild,sizeof req.guild,"%s",voice_guild_id());snprintf(req.channel,sizeof req.channel,"%s",voice_channel_id());
-    snprintf(req.account,sizeof req.account,"%s",g_me.id);req.mic=!voice_audio_muted();req.magic=BG4_MAGIC;
+    snprintf(req.account,sizeof req.account,"%s",g_me.id);req.mic=!voice_audio_muted();req.ptt=!!g_settings.push_to_talk;req.deaf=!!voice_deafened();req.magic=BG4_MAGIC;
     if(!bg4_id(req.guild,1)||!bg4_id(req.channel,0)||!bg4_id(req.account,0)||bg4_live()||bg4_pending()){browser_notify(TR("Background unavailable","Segundo plano indisponivel"));return;}
     sceIoMkdir(BG4_DIR,0777);
     if(sceIoGetstat(BG4_DIR,&(SceIoStat){0})<0){browser_notify(TR("Background storage unavailable","Armazenamento indisponivel"));return;}
+    req.peer_count=voice_peer_audio_snapshot(req.peers,VOICE_PEER_AUDIO_MAX);
     #ifdef TPC_SHELL_VOICE_UI
     char loader_version[sizeof(APP_VERSION)-1];
     if(!bg4_exists("ur0:tai/VitaPartyVoice.suprx")||!bg4_read(BG4_DIR "/shell-loader-ready",loader_version,sizeof loader_version)||memcmp(loader_version,APP_VERSION,sizeof loader_version)){browser_notify(TR("Install VitaParty and reboot first","Instale VitaParty e reinicie primeiro"));return;}
-    int rc=0;
-    #else
-    int rc=sceSysmoduleLoadModule(SCE_SYSMODULE_BG_APP_UTIL);
-    if(rc<0){console_logf("[bg-handoff] module rc=%d",rc);browser_notify(TR("Background module failed","Falha no modulo de segundo plano"));return;}
-    #endif
-    req.peer_count=voice_peer_audio_snapshot(req.peers,VOICE_PEER_AUDIO_MAX);
+    sceIoRemove(BG4_STOP);sceIoRemove(BG4_READY);sceIoRemove(BG4_MEDIA);sceIoRemove(BG4_FAILED);sceIoRemove(BG4_ACTIVE);
+    req.issued=sceKernelGetSystemTimeWide();tpc_auth_block *auth=NULL;
+    SceUID block=bg_auth_offer(&req,&auth);
+    if(block<0){console_logf("[bg-handoff] RAM offer allocation rc=%08x",(unsigned)block);browser_notify(TR("Voice transfer memory unavailable","Memoria para transferencia indisponivel"));return;}
+    if(!bg4_write(BG4_REQUEST,&req,sizeof req)){bg_auth_release(block,auth);browser_notify(TR("Could not request transfer","Falha ao solicitar transferencia"));return;}
+    uint64_t until=sceKernelGetSystemTimeWide()+6000000ULL;
+    while(sceKernelGetSystemTimeWide()<until&&tpc_auth_state(auth)==TPC_AUTH_OFFER&&!bg4_exists(BG4_FAILED))sceKernelDelayThread(50000);
+    if(tpc_auth_state(auth)!=TPC_AUTH_ACK||bg4_exists(BG4_FAILED)||!voice_media_ready()){
+        tpc_auth_set(auth,TPC_AUTH_CANCEL);sceIoRemove(BG4_REQUEST);bg_auth_release(block,auth);
+        console_logf("[bg-handoff] shell did not accept RAM offer; keeping call");
+        browser_notify(TR("Transfer not accepted; call kept in app","Transferencia recusada; chamada mantida no app"));return;
+    }
+    /* The resident loader has copied the session into private RAM and
+       accepted the memory preflight. Only now release foreground voice. */
     tpc_fg_publish(0);
     voice_set_muted(1);voice_leave();gateway_stop();tokenstore_lock();nl_wipe(g_token,sizeof g_token);
+    tpc_auth_set(auth,TPC_AUTH_COMMIT);
+    until=sceKernelGetSystemTimeWide()+3000000ULL;
+    while(sceKernelGetSystemTimeWide()<until&&tpc_auth_state(auth)==TPC_AUTH_COMMIT)sceKernelDelayThread(50000);
+    console_logf("[bg-handoff] RAM authorization commit state=%u",tpc_auth_state(auth));
+    bg_auth_release(block,auth);console_pump();
+    #else
+    /* Obsolete separate-process test path does not support RAM authorization.
+       Never weaken a password vault just to start the old service. */
+    char saved[128]={0};int ok=tokenstore_protection()==TOKENSTORE_AUTOMATIC&&tokenstore_load(saved,sizeof saved)&&!strcmp(saved,g_token);
+    nl_wipe(saved,sizeof saved);
+    if(!ok){browser_notify(TR("Update to the integrated voice plugin","Atualize para o plugin de voz integrado"));return;}
+    int rc=sceSysmoduleLoadModule(SCE_SYSMODULE_BG_APP_UTIL);
+    if(rc<0){browser_notify(TR("Background module failed","Falha no modulo de segundo plano"));return;}
+    tpc_fg_publish(0);voice_set_muted(1);voice_leave();gateway_stop();tokenstore_lock();nl_wipe(g_token,sizeof g_token);
     sceIoRemove(BG4_STOP);sceIoRemove(BG4_READY);sceIoRemove(BG4_MEDIA);sceIoRemove(BG4_FAILED);sceIoRemove(BG4_ACTIVE);
     req.issued=sceKernelGetSystemTimeWide();
-    #ifdef TPC_SHELL_VOICE_UI
-    /* Request contains IDs and mic choice only, never tokens or media keys. */
-    rc=bg4_write(BG4_REQUEST,&req,sizeof req)?0:-1;
-    console_logf("[shell-voice] handoff request=%d",rc);
+    if(bg4_write(BG4_REQUEST,&req,sizeof req)){rc=sceBgAppUtilStartBgApp(0);if((unsigned)rc==0x80106502u)rc=sceBgAppUtilStartBgApp(1);}else rc=-1;
     if(rc<0)sceIoRemove(BG4_REQUEST);
-    console_pump();
-    #else
-    if(bg4_write(BG4_REQUEST,&req,sizeof req)){
-        rc=sceBgAppUtilStartBgApp(0);
-        if((unsigned)rc==0x80106502u)rc=sceBgAppUtilStartBgApp(1);
-    }else rc=-1;
-    console_logf("[bg-handoff] start rc=%d",rc);
-    if(rc>=0){
-        uint64_t until=sceKernelGetSystemTimeWide()+5000000ULL;
-        while(sceKernelGetSystemTimeWide()<until&&!bg4_exists(BG4_READY)&&!bg4_exists(BG4_FAILED))sceKernelDelayThread(100000);
-    }else sceIoRemove(BG4_REQUEST);
     #endif
-    /* Don't restart the UI gateway while the service may be starting. */
     vita2d_fini();sceKernelExitProcess(0);
 }
 #endif

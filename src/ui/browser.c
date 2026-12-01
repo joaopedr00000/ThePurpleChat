@@ -2809,7 +2809,7 @@ bool browser_wants_background_voice(void){int r=bg_handoff_requested;bg_handoff_
 static void call_control_activate(int id){
     if(id!=4)bg_handoff_armed=0;
 #ifdef TPC_INTEGRATED_BG
-    if(id==4){if(!voice_media_ready()){set_toast(TR("Wait for encrypted audio","Aguarde audio criptografado"));return;}if(bg_handoff_armed){bg_handoff_requested=1;bg_handoff_armed=0;}else{bg_handoff_armed=1;set_toast(TR("Confirm: reconnect in background with current mic state","Confirme: reconectar em segundo plano com microfone atual"));}return;}
+    if(id==4){if(!voice_media_ready()){set_toast(TR("Wait for encrypted audio","Aguarde audio criptografado"));return;}if(bg_handoff_armed){bg_handoff_requested=1;bg_handoff_armed=0;}else{bg_handoff_armed=1;set_toast(TR("Confirm: transfer current session; PTT stays muted","Confirme: transferir sessao atual; PTT fica silenciado"));}return;}
 #endif
     if(id==0){
         if(voice_audio_mic_available()&&(!voice_audio_muted()||voice_media_ready()))

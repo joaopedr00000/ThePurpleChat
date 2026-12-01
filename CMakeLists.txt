@@ -16,7 +16,7 @@ include("${VITASDK}/share/vita.cmake" REQUIRED)
 ## App identity ---------------------------------------------------------------
 set(VITA_APP_NAME  "Discord")
 set(VITA_TITLEID   "VDSC00001")
-set(VITA_VERSION   "01.52" CACHE STRING "Monotonic VPK APP_VER (NN.NN)")
+set(VITA_VERSION   "01.53" CACHE STRING "Monotonic VPK APP_VER (NN.NN)")
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_CXX_STANDARD 17)
@@ -159,7 +159,7 @@ target_link_libraries(${PROJECT_NAME}
   # Sce stubs
   SceNet_stub SceNetCtl_stub
   SceLibKernel_stub SceKernelThreadMgr_stub SceKernelModulemgr_stub
-  SceSysmodule_stub SceProcessmgr_stub SceIofilemgr_stub
+  SceSysmodule_stub SceProcessmgr_stub SceIofilemgr_stub SceSysmem_stub
   SceRtc_stub SceCommonDialog_stub SceIme_stub
   SceDisplay_stub SceGxm_stub SceCtrl_stub
   SceAppMgr_stub SceAppUtil_stub SceTouch_stub SceHid_stub ScePower_stub

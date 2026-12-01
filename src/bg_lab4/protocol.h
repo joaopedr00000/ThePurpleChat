@@ -1,6 +1,7 @@
 #ifndef TPC_BG4_PROTOCOL_H
 #define TPC_BG4_PROTOCOL_H
 #include "voice/peer_audio.h"
+#include "party_lab/handoff_auth.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -21,8 +22,8 @@
 #define BG4_BGM_PROBE 5u
 #define BG4_STOP BG4_DIR "/stop"
 #define BG4_ACTIVE BG4_DIR "/active"
-#define BG4_MAGIC 0x54424736u
-typedef struct {uint32_t magic,mic;uint64_t issued;char guild[24],channel[24],account[24];uint32_t peer_count;voice_peer_audio peers[VOICE_PEER_AUDIO_MAX];} bg4_request;
+#define BG4_MAGIC TPC_BG_MAGIC
+typedef struct {uint32_t magic,mic;uint64_t issued;char auth_name[32];uint32_t ptt,deaf;char guild[24],channel[24],account[24];uint32_t peer_count;voice_peer_audio peers[VOICE_PEER_AUDIO_MAX];} bg4_request;
 static inline int bg4_id(const char *s,int empty){
  size_t n=strnlen(s,24);if(!n)return empty;if(n<15||n>22)return 0;
  for(size_t i=0;i<n;i++){

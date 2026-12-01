@@ -4,6 +4,7 @@
  * This button tests the resident Bridge, not a live Discord call. */
 #include "common.h"
 #include "foreground.h"
+#include "handoff_auth.h"
 #include <psp2/kernel/sysmem.h>
 #define LOG PARTY_DIR "/quickmenu-" TPC_LAB_VERSION ".log"
 #define EARLY "ur0:tai/TPC-quickmenu-" TPC_LAB_VERSION ".log"
@@ -33,43 +34,66 @@ static volatile int separator=-1,button=-1;
 static SceUID loader=-1;
 static int attempted=0,loader_state=0;
 static void state_log(const char *msg){party_write(EARLY,msg);party_log(LOG,msg);}
-static int fresh_request(void){
-    struct {uint32_t magic,mic;uint64_t issued;} h;
+static int read_offer(tpc_auth_header *h){
     SceUID f=sceIoOpen(REQ,SCE_O_RDONLY,0);if(f<0)return 0;
-    int n=sceIoRead(f,&h,sizeof h);sceIoClose(f);
+    int n=sceIoRead(f,h,sizeof *h);sceIoClose(f);
     uint64_t now=sceKernelGetSystemTimeWide();
-    return n==sizeof h&&h.magic==0x54424736u&&h.mic<=1&&now>=h.issued&&now-h.issued<30000000ULL;
+    return n==sizeof *h&&h->magic==TPC_BG_MAGIC&&h->mic<=1&&now>=h->issued&&now-h->issued<30000000ULL&&tpc_auth_name_valid(h->auth_name);
 }
-static void fail_request(const char *msg){
-    state_log(msg);sceIoRemove(REQ);party_write(FAILED,"1");
+static int fresh_request(void){tpc_auth_header h;return read_offer(&h);}
+static void fail_request(const char *msg){state_log(msg);sceIoRemove(REQ);party_write(FAILED,"1");}
+static int receive_offer(const tpc_auth_header *h,tpc_auth_payload *auth){
+    SceUID block=sceKernelOpenMemBlock(h->auth_name,TPC_AUTH_OPEN_FLAGS);
+    if(block<0){char msg[100];sceClibSnprintf(msg,sizeof msg,"[loader] RAM open rc=%08x\n",(unsigned)block);state_log(msg);return 0;}
+    void *base=NULL;int ok=0;
+    if(sceKernelGetMemBlockBase(block,&base)>=0&&base){
+        SceKernelMemBlockInfo info;sceClibMemset(&info,0,sizeof info);info.size=sizeof info;
+        if(sceKernelGetMemBlockInfoByAddr(base,&info)>=0&&info.mappedSize>=sizeof(tpc_auth_block)){
+            tpc_auth_block *p=base;
+            if(tpc_auth_state(p)==TPC_AUTH_OFFER&&p->magic==TPC_AUTH_MAGIC&&p->issued==h->issued&&tpc_auth_token_valid(p->token)){
+                auth->issued=h->issued;sceClibMemcpy(auth->token,p->token,sizeof auth->token);
+                tpc_auth_wipe(p->token,sizeof p->token);tpc_auth_set(p,TPC_AUTH_ACK);
+                state_log("[loader] RAM offer acknowledged\n");
+                uint64_t until=h->issued+25000000ULL;
+                while(sceKernelGetSystemTimeWide()<until&&tpc_auth_state(p)==TPC_AUTH_ACK&&!party_exists(STOP))sceKernelDelayThread(50000);
+                if(tpc_auth_state(p)==TPC_AUTH_COMMIT&&!party_exists(STOP)){tpc_auth_set(p,TPC_AUTH_TAKEN);ok=1;}
+                else tpc_auth_set(p,TPC_AUTH_CANCEL);
+            }
+        }
+    }
+    sceKernelCloseMemBlock(block);if(!ok)tpc_auth_wipe(auth,sizeof *auth);
+    return ok;
 }
 static int load_voice(SceSize argc,void *args){
     (void)argc;(void)args;
     sceIoMkdir("ux0:data/discord",0777);sceIoMkdir(BG,0777);
     sceIoRemove(READY);sceIoRemove(REQ);sceIoRemove(ACTIVE);sceIoRemove(MEDIA);sceIoRemove(TPC_FG_FILE);sceIoRemove(TPC_FG_TRANSFER);
     party_write(READY,TPC_LAB_VERSION);
-    state_log("[loader] ready for real Discord voice handoff\n");
+    state_log("[loader] ready for RAM-authorized voice handoff\n");
     while(__atomic_load_n(&loader_state,__ATOMIC_ACQUIRE)){
-        if(fresh_request()){
-            if(attempted){fail_request("[loader] voice module already attempted this boot; reboot required\n");}
+        tpc_auth_header h;
+        if(read_offer(&h)){
+            if(attempted)fail_request("[loader] voice module already attempted this boot; reboot required\n");
             else {
-                sceKernelDelayThread(3000000);
-                if(fresh_request()&&!party_exists(STOP)){
-                    SceKernelFreeMemorySizeInfo mem;sceClibMemset(&mem,0,sizeof mem);mem.size=sizeof mem;
-                    int rc=sceKernelGetFreeMemorySize(&mem);char msg[160];
-                    sceClibSnprintf(msg,sizeof msg,"[loader] preflight rc=%08x user=%d\n",(unsigned)rc,mem.size_user);state_log(msg);
-                    if(rc<0||mem.size_user<24*1024*1024){fail_request("[loader] insufficient free USER_RW for real voice core (24 MiB floor)\n");}
-                    else{
-                        attempted=1;
-                        int status=0;
-                        int mod=sceKernelLoadStartModule("ur0:tai/VitaPartyVoice.suprx",0,NULL,0,NULL,&status);
-                        sceClibSnprintf(msg,sizeof msg,"[loader] voice load=%08x start=%08x\n",(unsigned)mod,(unsigned)status);state_log(msg);
-                        if(mod<0||status<0)fail_request("[loader] voice module rejected\n");
-                        else {
-                            for(int j=0;j<60&&party_exists(REQ)&&!party_exists(FAILED);j++)sceKernelDelayThread(100000);
-                            if(party_exists(REQ))fail_request("[loader] core did not consume request\n");
-                        }
+                SceKernelFreeMemorySizeInfo mem;sceClibMemset(&mem,0,sizeof mem);mem.size=sizeof mem;
+                int rc=sceKernelGetFreeMemorySize(&mem);char msg[160];
+                sceClibSnprintf(msg,sizeof msg,"[loader] preflight rc=%08x user=%d\n",(unsigned)rc,mem.size_user);state_log(msg);
+                if(rc<0||mem.size_user<24*1024*1024)fail_request("[loader] insufficient free USER_RW for voice core (24 MiB floor)\n");
+                else {
+                    tpc_auth_payload auth;sceClibMemset(&auth,0,sizeof auth);
+                    if(!receive_offer(&h,&auth))fail_request("[loader] RAM authorization failed or cancelled\n");
+                    else {
+                        sceKernelDelayThread(1000000);
+                        if(fresh_request()&&!party_exists(STOP)){
+                            attempted=1;int status=0;
+                            int mod=sceKernelLoadStartModule("ur0:tai/VitaPartyVoice.suprx",sizeof auth,&auth,0,NULL,&status);
+                            tpc_auth_wipe(&auth,sizeof auth);
+                            sceClibSnprintf(msg,sizeof msg,"[loader] voice load=%08x start=%08x\n",(unsigned)mod,(unsigned)status);state_log(msg);
+                            if(mod<0||status<0)fail_request("[loader] voice module rejected\n");
+                            else {for(int j=0;j<60&&party_exists(REQ)&&!party_exists(FAILED);j++)sceKernelDelayThread(100000);if(party_exists(REQ))fail_request("[loader] core did not consume request\n");}
+                        }else fail_request("[loader] transfer expired or stopped\n");
                     }
+                    tpc_auth_wipe(&auth,sizeof auth);
                 }
             }
         }else if(party_exists(REQ))sceIoRemove(REQ);
