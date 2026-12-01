@@ -89,6 +89,7 @@ jobs:
             cmake --build /tmp/vita-toolchain/build --target vita-elf-create -j2
             converter=/tmp/vita-toolchain/build/src/vita-elf-create
             test -x "$converter"
+            bash scripts/build_dave.sh
             cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE="$VITASDK/share/vita.toolchain.cmake" -DVITA_ELF_CREATE="$converter" -DVOICE_JOIN_ENABLE="$1" -DVOICE_DAVE_ENABLE="$1" -DVD_UNSAFE_VPK="$2" -DTPC_INTEGRATED_BG="$3" -DVD_NOTICE_PUBLIC_KEY="$VD_NOTICE_PUBLIC_KEY"
             cmake --build build --target discord -j2
             arm-vita-eabi-readelf -r build/discord > build/relocations.txt

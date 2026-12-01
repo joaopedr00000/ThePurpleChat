@@ -12,7 +12,8 @@ VENDOR="$ROOT/third_party/mlspp"
 MBEDTLS_INC="$ROOT/third_party/mbedtls/include"
 
 # Mirror the mlspp tree to a space-free cache dir and build there.
-M="$HOME/.cache/dave_mlspp"
+M="$(mktemp -d)"
+trap 'rm -rf "$M"' EXIT
 rm -rf "$M"; mkdir -p "$M"
 cp -r "$VENDOR/." "$M/"
 
@@ -31,7 +32,7 @@ INCFLAGS=(
 
 # C++ compile flags.
 CXXFLAGS=(
-    -std=c++17 -frtti -O2 -DNDEBUG -fno-pic -fno-pie
+    -std=c++17 -frtti -O2 -DNDEBUG -DDISABLE_GREASE=1 -fno-pic -fno-pie
     -ffunction-sections -fdata-sections -Wno-psabi
     "${INCFLAGS[@]}"
 )
@@ -60,7 +61,7 @@ done
 sources=("${core_sources[@]}" "${hpke_sources[@]}")
 
 OBJ="$(mktemp -d)"
-trap 'rm -rf "$OBJ"' EXIT
+trap 'rm -rf "$OBJ" "$M"' EXIT
 
 echo ">> compiling ${#sources[@]} sources (MLS core + mbedTLS HPKE shim) for arm-vita-eabi"
 for f in "${sources[@]}"; do
