@@ -575,7 +575,9 @@ static SceUID bg_auth_offer(bg4_request *req,tpc_auth_block **out){
     for(unsigned i=0;i<sizeof random;i++){req->auth_name[4+2*i]=hex[random[i]>>4];req->auth_name[5+2*i]=hex[random[i]&15];}
     req->auth_name[28]=0;
     SceKernelAllocMemBlockOpt opt={0};opt.size=sizeof opt;
-    opt.attr=SCE_KERNEL_ALLOC_MEMBLOCK_ATTR_ENABLE_OPEN;opt.flags=TPC_AUTH_OPEN_FLAGS;
+    /* VitaSDK headers before the enum rename may not expose ENABLE_OPEN.
+       Upstream psp2common/kernel/sysmem.h defines its ABI bit as 0x00004000U. */
+    opt.attr=0x00004000U;opt.flags=TPC_AUTH_OPEN_FLAGS;
     SceUID block=sceKernelAllocMemBlock(req->auth_name,SCE_KERNEL_MEMBLOCK_TYPE_USER_RW_UNCACHE,TPC_AUTH_BLOCK_SIZE,&opt);
     if(block<0)return block;
     void *base=NULL;if(sceKernelGetMemBlockBase(block,&base)<0||!base){sceKernelFreeMemBlock(block);return -1;}
