@@ -101,6 +101,7 @@ typedef struct {
     char reply_to_id[24];  // referenced message id (tap the preview to jump)
     bool edited;
     bool mentions_me;  // @-mentions the current user (or @everyone/@here)
+    bool has_attachments; // actual message attachments, not embeds or stickers
     bool has_image;  // first attachment is a PNG/JPEG image
     char image_url[600];  // proxy/base URL (external-proxy URLs are long)
     int  img_w, img_h;

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Repack a BG VPK with fresh title IDs only; installation diagnosis, not a release."""
+import copy
 import hashlib
 import struct
 import sys
@@ -54,7 +55,7 @@ def main(src, dst):
         with ZipFile(dst, 'w') as probe:
             for info in original.infolist():
                 data = patched[info.filename] if info.filename in patched else original.read(info)
-                probe.writestr(info, data)
+                probe.writestr(copy.copy(info), data)
         with ZipFile(dst) as probe:
             require(probe.testzip() is None and probe.namelist()==names, 'probe ZIP mismatch')
             for name in names:

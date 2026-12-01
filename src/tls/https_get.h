@@ -34,4 +34,10 @@ int https_request_stream(const char *method,const char *url,const char *ca,
 // progress and cancellation. Callback returns nonzero to continue.
 typedef int (*https_update_progress)(int received,int total);
 int https_get_update(const char *url,const char *ca,unsigned char **out,int *len,int max_bytes,https_update_progress progress);
+/* Bounded original attachment download, with no auth headers or redirects.
+ * The sink returns nonzero on success; progress returns nonzero to continue. */
+typedef int (*https_file_sink)(void *ctx,const unsigned char *data,int len);
+typedef int (*https_file_progress)(void *ctx,int received,int total);
+int https_get_attachment(const char *url,const char *ca,int expected,
+                         https_file_sink sink,https_file_progress progress,void *ctx,long *http_code);
 #endif  // CORDLESS_TLS_HTTPS_GET_H

@@ -44,6 +44,11 @@ typedef struct {
 } discord_discovery_guild;
 int discord_discover(const char *query,discord_discovery_guild *out,int cap,const char *token,const char *ca);
 
+/* Refresh attachment URLs from the selected message; save original files.
+ * Returns number saved, or negative error. failed receives skipped count. */
+typedef int (*discord_download_progress)(int index,int count,int received,int total);
+int discord_download_attachments(const char *cid,const char *mid,const char *token,const char *ca,
+                                  discord_download_progress progress,int *failed);
 int discord_send_message(const char *channel_id, const char *content,
                          const char *token, const char *cacert_path);
 

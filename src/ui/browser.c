@@ -16,6 +16,7 @@
 #include "media/video_player.h"
 #include "media/audio_player.h"
 #include "media/record.h"
+#include "media/download_policy.h"
 #include "model/store.h"
 #include "model/settings.h"
 #include "api/discord.h"
@@ -1098,6 +1099,7 @@ static int s_video_n,s_video_sel,s_video_scroll,s_video_scanned;
 static int s_video_mode,s_video_pct,s_video_http; /* 0 off, 1 picker, 2 sending, 3 success, 4 failure */
 static char s_video_name[256],s_video_cid[24];
 static int s_video_total,s_video_sent;
+static int s_dl_cancel,s_dl_index,s_dl_count,s_dl_received,s_dl_total,s_dl_saved,s_dl_failed;
 bool browser_video_modal_active(void){return __atomic_load_n(&s_video_mode,__ATOMIC_ACQUIRE)!=0;}
 static void video_mode_set(int mode){__atomic_store_n(&s_video_mode,mode,__ATOMIC_RELEASE);}
 static const char *video_basename(const char *p){const char *b=strrchr(p,'/');return b?b+1:p;}
@@ -1154,6 +1156,34 @@ static void video_upload_start(void){
     if(t>=0)sceKernelDeleteThread(t);memset(u->token,0,sizeof u->token);free(u);
     __atomic_store_n(&s_uploading,0,__ATOMIC_RELEASE);video_mode_set(4);
 }
+typedef struct {char cid[24],mid[24],token[128],ca[256];} download_job;
+static int download_progress(int index,int count,int received,int total){
+    __atomic_store_n(&s_dl_index,index,__ATOMIC_RELAXED);
+    __atomic_store_n(&s_dl_count,count,__ATOMIC_RELAXED);
+    __atomic_store_n(&s_dl_received,received,__ATOMIC_RELAXED);
+    __atomic_store_n(&s_dl_total,total,__ATOMIC_RELEASE);
+    return !__atomic_load_n(&s_dl_cancel,__ATOMIC_ACQUIRE);
+}
+static int download_worker(SceSize sz,void *arg){
+    (void)sz;download_job *j=*(download_job**)arg;int failed=0;
+    int saved=discord_download_attachments(j->cid,j->mid,j->token,j->ca,download_progress,&failed);
+    mbedtls_platform_zeroize(j->token,sizeof j->token);free(j);
+    __atomic_store_n(&s_dl_saved,saved,__ATOMIC_RELAXED);__atomic_store_n(&s_dl_failed,failed,__ATOMIC_RELAXED);
+    video_mode_set(6);return sceKernelExitDeleteThread(0);
+}
+static void start_message_download(const char *cid,const char *mid){
+    if(browser_video_modal_active()||!download_id(cid)||!download_id(mid))return;
+    download_job *j=calloc(1,sizeof *j);if(!j)return;
+    snprintf(j->cid,sizeof j->cid,"%s",cid);snprintf(j->mid,sizeof j->mid,"%s",mid);
+    snprintf(j->token,sizeof j->token,"%s",s_token);snprintf(j->ca,sizeof j->ca,"%s",s_cacert);
+    __atomic_store_n(&s_dl_cancel,0,__ATOMIC_RELEASE);download_progress(0,0,0,0);
+    audio_player_close();imagecache_pause(true);video_mode_set(5);
+    SceUID t=sceKernelCreateThread("tpc_download",download_worker,0x60,0x40000,0,0,NULL);
+    if(t>=0&&sceKernelStartThread(t,sizeof j,&j)>=0)return;
+    if(t>=0)sceKernelDeleteThread(t);
+    mbedtls_platform_zeroize(j->token,sizeof j->token);free(j);
+    __atomic_store_n(&s_dl_saved,-1,__ATOMIC_RELAXED);__atomic_store_n(&s_dl_failed,0,__ATOMIC_RELAXED);video_mode_set(6);
+}
 static void attach_video(void){
     if(!s_have_open||!s_open_ch.id[0]||__atomic_load_n(&s_uploading,__ATOMIC_ACQUIRE))return;
     audio_player_close();
@@ -1165,6 +1195,8 @@ static void attach_video(void){
 }
 void browser_video_modal_input(unsigned pressed,int tap_x,int tap_y,bool tap){
     int mode=__atomic_load_n(&s_video_mode,__ATOMIC_ACQUIRE);
+    if(mode==5){if((pressed&SCE_CTRL_CIRCLE)||(tap&&tap_y>=440))__atomic_store_n(&s_dl_cancel,1,__ATOMIC_RELEASE);return;}
+    if(mode==6){if((pressed&(SCE_CTRL_CROSS|SCE_CTRL_CIRCLE))||(tap&&tap_y>=440))video_modal_close();return;}
     if(mode==2)return; /* No interaction, including cancel, until HTTP completes. */
     if(mode==3||mode==4){
         if((pressed&(SCE_CTRL_CROSS|SCE_CTRL_CIRCLE))||(tap&&tap_y>=440))video_modal_close();
@@ -1188,6 +1220,30 @@ void browser_video_modal_input(unsigned pressed,int tap_x,int tap_y,bool tap){
 void browser_video_modal_draw(void){
     int mode=__atomic_load_n(&s_video_mode,__ATOMIC_ACQUIRE);
     ui_rect(0,0,SCREEN_W,SCREEN_H,COL_CHAT);
+    if(mode==5||mode==6){
+        ui_text_bold(40,36,FS_TITLE,COL_TEXT_BRIGHT,TR("Download attachments","Baixar anexos"));
+        ui_text_clip(40,80,FS_SMALL,COL_TEXT_MUTED,TPC_DOWNLOAD_DIR "/",880);
+        char detail[160];
+        if(mode==5){
+            int total=__atomic_load_n(&s_dl_total,__ATOMIC_ACQUIRE),received=__atomic_load_n(&s_dl_received,__ATOMIC_RELAXED);
+            int index=__atomic_load_n(&s_dl_index,__ATOMIC_RELAXED),count=__atomic_load_n(&s_dl_count,__ATOMIC_RELAXED);
+            int pct=total>0?(int)((long long)received*100/total):0;if(pct>100)pct=100;
+            if(count)snprintf(detail,sizeof detail,TR("File %d/%d | %d%% | %.1f / %.1f MiB","Arquivo %d/%d | %d%% | %.1f / %.1f MiB"),index,count,pct,(double)received/1048576.0,(double)total/1048576.0);
+            else snprintf(detail,sizeof detail,"%s",TR("Fetching original attachments...","Buscando anexos originais..."));
+            ui_text_clip(120,220,FS_BODY,COL_TEXT_BRIGHT,detail,720);
+            ui_rounded_rect(120,272,720,22,11,COL_ELEVATED);
+            if(pct>0)ui_rounded_rect(120,272,720*pct/100,22,11,COL_BLURPLE);
+            ui_text_wrapped(120,326,FS_SMALL,COL_TEXT_MUTED,TR("Saved files stay in Downloads. Cancellation may wait for the network.","Arquivos concluídos ficam em Downloads. Cancelar pode aguardar a rede."),720,FS_SMALL+6);
+        }else{
+            int saved=__atomic_load_n(&s_dl_saved,__ATOMIC_RELAXED),failed=__atomic_load_n(&s_dl_failed,__ATOMIC_RELAXED);
+            if(saved>=0)snprintf(detail,sizeof detail,TR("Saved: %d | Not saved: %d","Salvos: %d | Não salvos: %d"),saved,failed);
+            else snprintf(detail,sizeof detail,TR("Download failed (code %d).","Falha no download (código %d)."),saved);
+            ui_text_wrapped(120,260,FS_BODY,saved>0&&!failed?COL_GREEN:COL_RED,detail,720,FS_BODY+6);
+        }
+        ui_rounded_rect(320,444,320,62,10,COL_BLURPLE);
+        ui_text_bold_clip(340,462,FS_BODY,COL_WHITE,mode==6?TR("Return to chat (X)","Voltar ao chat (X)"):__atomic_load_n(&s_dl_cancel,__ATOMIC_ACQUIRE)?TR("Cancelling...","Cancelando..."):TR("Cancel (O)","Cancelar (O)"),280);
+        return;
+    }
     if(mode==1){
         ui_text_bold(40,25,FS_TITLE,COL_TEXT_BRIGHT,TR("Video library","Galeria de vídeos"));
         ui_text_clip(40,62,FS_SMALL,COL_TEXT_MUTED,TR("MP4 only - up to 20 MB","Apenas MP4 - até 20 MB"),880);
@@ -2524,8 +2580,9 @@ static void open_forward(const char *src_cid, const char *src_mid);
 // action-menu items in display order; draw_action_menu builds s_menu_acts[]
 // and menu_do dispatches on it
 enum { ACT_REACT, ACT_REPLY, ACT_THREAD, ACT_FORWARD, ACT_PIN, ACT_COPY, ACT_COPYLINK,
-       ACT_PUBLISH, ACT_EDIT, ACT_DELETE, ACT_AUDIO };
-static int s_menu_acts[11];
+       ACT_PUBLISH, ACT_EDIT, ACT_DELETE, ACT_AUDIO, ACT_DOWNLOAD };
+static int s_menu_acts[12];
+static int menu_has_download(void){int found=0,n=0;store_lock();message *ms=store_messages(&n);for(int i=0;i<n;i++)if(!strcmp(ms[i].id,s_act_msg)){found=ms[i].has_attachments;break;}store_unlock();return found;}
 static int menu_audio_attachment(char *url,char *name){int found=0,n=0;store_lock();message *ms=store_messages(&n);for(int i=0;i<n;i++)if(!strcmp(ms[i].id,s_act_msg)&&ms[i].has_audio){if(url)snprintf(url,600,"%s",ms[i].video_url);if(name)snprintf(name,96,"%s",ms[i].file_name);found=1;break;}store_unlock();return found;}
 static void menu_do(int sel)
 {
@@ -2534,6 +2591,7 @@ static void menu_do(int sel)
     if (!cid || !cid[0] || !s_act_msg[0]) { s_menu = 0; return; }
     if (sel < 0 || sel >= s_menu_rows) { s_menu = 0; return; }
     switch (s_menu_acts[sel]) {
+    case ACT_DOWNLOAD:s_menu=0;start_message_download(cid,s_act_msg);return;
     case ACT_AUDIO:{char url[600],name[96];s_menu=0;if(menu_audio_attachment(url,name)&&!audio_player_open(url,name,s_cacert))set_toast(TR("Audio unavailable","Áudio indisponível"));return;}
     case ACT_REACT: s_emoji_compose=false; s_menu = 2; s_menu_sel = 0; return;  // emoji picker
     case ACT_REPLY:
@@ -5040,8 +5098,9 @@ static void draw_action_menu(void)
 {
     if (!s_menu) return;
     if (s_menu == 1) {
-        const char *items[11]; int n = 0;
+        const char *items[12]; int n = 0;
         #define ADD_ACT(lbl, code) do { items[n] = (lbl); s_menu_acts[n] = (code); n++; } while (0)
+        if(menu_has_download())ADD_ACT(TR("Download attachments","Baixar anexos"), ACT_DOWNLOAD);
         if(menu_audio_attachment(NULL,NULL))ADD_ACT(TR("Play audio","Reproduzir áudio"), ACT_AUDIO);
         ADD_ACT(TR("Add Reaction","Adicionar reação"), ACT_REACT);
         ADD_ACT(TR("Reply","Responder"), ACT_REPLY);
@@ -5059,7 +5118,7 @@ static void draw_action_menu(void)
             ADD_ACT(TR("Publish","Publicar"), ACT_PUBLISH);
         if (s_act_own) { ADD_ACT(TR("Edit","Editar"), ACT_EDIT); ADD_ACT(TR("Delete","Excluir"), ACT_DELETE); }
         #undef ADD_ACT
-        int w = 220, rowh = 36, h = n * rowh + 12;
+        int w = 250, rowh = 36, h = n * rowh + 12;
         int x = s_menu_x, yy = s_menu_y;
         if (x + w > SCREEN_W - 8) x = SCREEN_W - 8 - w;
         if (yy + h > SCREEN_H - 8) yy = SCREEN_H - 8 - h;
