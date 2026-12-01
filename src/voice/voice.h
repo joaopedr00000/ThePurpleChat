@@ -44,6 +44,8 @@ void voice_on_state(const char *channel_id,const char *session_id,const char *us
 int         voice_active(void);
 int voice_session_running(void);
 int voice_clock_started(void);
+int voice_clock_global(void);
+void voice_call_origin(const char *cid,const char *mid,int ended);
 unsigned voice_elapsed_seconds(void);
 int         voice_connected(void);
 const char *voice_guild_id(void);

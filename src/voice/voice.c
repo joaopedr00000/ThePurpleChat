@@ -3,6 +3,7 @@
 #include "voice/voice_audio.h"
 #include "media/sounds.h"
 #include "model/store.h"
+#include "model/settings.h"
 #include "voice/dave.h"
 #include "gateway/gateway.h"
 #include "tls/ws_client.h"
@@ -75,6 +76,25 @@ int voice_peer_toggle_mute(const char *id){store_lock();int r=peer_audio_toggle(
 unsigned voice_peer_audio_snapshot(voice_peer_audio *out,unsigned cap){store_lock();unsigned n=peer_audio_snapshot(s_peer_gain,out,cap);store_unlock();return n;}
 int voice_peer_audio_restore(const voice_peer_audio *in,unsigned count){store_lock();int r=peer_audio_restore(s_peer_gain,in,count);store_unlock();return r;}
 static voice_peer s_peers[128];
+static struct {char channel[24],message[24];uint64_t tick;} s_call_origins[32];
+static unsigned s_origin_next;
+static void voice_transport_peer(const char *id,int present){
+ if(!id||!id[0])return;
+ store_lock();int slot=-1,empty=-1;for(int k=0;k<128;k++){if(!strcmp(s_peers[k].id,id)){slot=k;break;}if(empty<0&&!s_peers[k].id[0])empty=k;}
+ if(present){if(slot<0)slot=empty;if(slot>=0){voice_peer *p=&s_peers[slot];if(strcmp(p->channel,s_chan)){memset(p,0,sizeof *p);snprintf(p->id,sizeof p->id,"%s",id);snprintf(p->channel,sizeof p->channel,"%s",s_chan);}}}
+ else if(slot>=0&&!strcmp(s_peers[slot].channel,s_chan))memset(&s_peers[slot],0,sizeof s_peers[slot]);
+ store_unlock();
+}
+void voice_call_origin(const char *cid,const char *mid,int ended){
+ if(!cid||!cid[0])return;uint64_t tick=0;
+ if(!ended){if(!mid||strlen(mid)<15||strlen(mid)>22)return;char *end;unsigned long long id=strtoull(mid,&end,10);if(*end||!id)return;SceRtcTick epoch={0},now={0};if(!settings_utc_tick("2015-01-01T00:00:00.000Z",&epoch)||sceRtcGetCurrentTick(&now)<0)return;tick=epoch.tick+(id>>22)*1000ULL;if(tick>now.tick||now.tick-tick>30ULL*86400*1000000)return;}
+ store_lock();int slot=-1;for(int k=0;k<32;k++)if(!strcmp(s_call_origins[k].channel,cid)){slot=k;break;}
+ if(ended){if(slot>=0&&(!mid||!strcmp(mid,s_call_origins[slot].message)))memset(&s_call_origins[slot],0,sizeof s_call_origins[slot]);}
+ else{if(slot<0)slot=s_origin_next++%32;snprintf(s_call_origins[slot].channel,24,"%s",cid);snprintf(s_call_origins[slot].message,24,"%s",mid);s_call_origins[slot].tick=tick;}
+ store_unlock();
+}
+static uint64_t call_origin_tick(void){uint64_t t=0;store_lock();for(int k=0;k<32;k++)if(!strcmp(s_call_origins[k].channel,s_chan)){t=s_call_origins[k].tick;break;}store_unlock();return t;}
+int voice_clock_global(void){return voice_active()&&call_origin_tick()!=0;}
 static char s_incoming[24];
 static int s_outgoing_wait,s_outgoing_ringing_seen;
 int voice_outgoing_waiting(void){store_lock();int waiting=s_outgoing_wait;store_unlock();return waiting&&voice_active();}
@@ -169,7 +189,7 @@ static int64_t now_ms(void)
 int         voice_active(void)     { return s_active&&s_run; }
 static unsigned voice_clock_ms(void){return (unsigned)(sceKernelGetSystemTimeWide()/1000ULL);}
 int voice_clock_started(void){return voice_active()&&__atomic_load_n(&s_call_clock_set,__ATOMIC_ACQUIRE);}
-unsigned voice_elapsed_seconds(void){if(!voice_clock_started())return 0;return (voice_clock_ms()-__atomic_load_n(&s_call_started_ms,__ATOMIC_RELAXED))/1000u;}
+unsigned voice_elapsed_seconds(void){if(!voice_clock_started())return 0;uint64_t t=call_origin_tick();SceRtcTick now={0};if(t&&sceRtcGetCurrentTick(&now)>=0&&now.tick>=t)return (unsigned)((now.tick-t)/1000000ULL);return (voice_clock_ms()-__atomic_load_n(&s_call_started_ms,__ATOMIC_RELAXED))/1000u;}
 /* Only the first successful transport starts the clock and entry sound.
  * MLS rekeys, an empty roster and automatic reconnects do not reset it. */
 static void voice_start_clock(void){
@@ -638,6 +658,7 @@ retry:
                     if(audio_started){s_connected=1;s_status="Transport ready";if(!had_call){had_call=1;voice_start_clock();}
                     }
                 } else if (op == 11) {
+                    json_t *roster=json_object_get(d,"user_ids");size_t ri;json_t *rv;json_array_foreach(roster,ri,rv)voice_transport_peer(json_string_value(rv),1);
 #if VOICE_DAVE_ENABLE
                     json_t *ids=json_object_get(d,"user_ids");size_t i;json_t *id;
                     dave_lock();
@@ -645,6 +666,7 @@ retry:
                     dave_unlock();console_logf("[voice] clients connect count=%u",(unsigned)json_array_size(ids));
 #endif
                 } else if (op == 13) {
+                    voice_transport_peer(json_string_value(json_object_get(d,"user_id")),0);
 #if VOICE_DAVE_ENABLE
                     const char *uid=json_string_value(json_object_get(d,"user_id"));
                     dave_lock();
@@ -652,6 +674,7 @@ retry:
                     dave_unlock();console_logf("[voice] client disconnect");
 #endif
                 } else if (op == 5) {  // incoming Speaking: ssrc<->user_id
+                    voice_transport_peer(json_string_value(json_object_get(d,"user_id")),1);
 #if VOICE_DAVE_ENABLE
                     dave_lock();dave_note_speaker(d);dave_unlock();
 #endif

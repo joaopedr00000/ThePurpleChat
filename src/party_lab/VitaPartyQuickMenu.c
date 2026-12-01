@@ -46,7 +46,7 @@ static void fail_request(const char *msg){
 static int load_voice(SceSize argc,void *args){
     (void)argc;(void)args;
     sceIoMkdir("ux0:data/discord",0777);sceIoMkdir(BG,0777);
-    sceIoRemove(READY);sceIoRemove(REQ);sceIoRemove(ACTIVE);sceIoRemove(MEDIA);sceIoRemove(TPC_FG_FILE);
+    sceIoRemove(READY);sceIoRemove(REQ);sceIoRemove(ACTIVE);sceIoRemove(MEDIA);sceIoRemove(TPC_FG_FILE);sceIoRemove(TPC_FG_TRANSFER);
     party_write(READY,TPC_LAB_VERSION);
     state_log("[loader] ready for real Discord voice handoff\n");
     while(__atomic_load_n(&loader_state,__ATOMIC_ACQUIRE)){
@@ -79,7 +79,7 @@ static int load_voice(SceSize argc,void *args){
 }
 static void on_load(const char *id){
     int fg=tpc_fg_status();
-    const char *label=party_exists(MEDIA)?"Discord - End voice call":party_exists(ACTIVE)||fresh_request()?"Discord - Stop connecting":fg==2?"Discord - Call in app (Play to transfer)":fg==1?"Discord - Connecting in app":party_exists(FAILED)?"Discord - Voice failed (log)":"Discord - No active call";
+    const char *label=party_exists(MEDIA)?"Discord - End voice call":party_exists(ACTIVE)||fresh_request()?"Discord - Stop connecting":fg==2?"Discord - Transfer call (close menu)":fg==1?"Discord - Connecting in app":party_exists(FAILED)?"Discord - Voice failed (log)":"Discord - No active call";
     QuickMenuRebornSetWidgetLabel(id,label);
 }
 static void on_press(const char *id,SceInt32 hash,SceInt32 event,void *user){
@@ -87,7 +87,8 @@ static void on_press(const char *id,SceInt32 hash,SceInt32 event,void *user){
     if(party_exists(ACTIVE)||fresh_request()){
         int rc=party_write(STOP,"1");
         QuickMenuRebornSetWidgetLabel(id,rc>=0?"Discord - Ending call":"Discord - Stop failed");
-    }else on_load(id);
+    }else if(tpc_fg_status()==2){int ok=tpc_fg_transfer_request();state_log(ok?"[menu] foreground transfer requested\n":"[menu] transfer request failed\n");QuickMenuRebornSetWidgetLabel(id,ok?"Discord - Close menu to transfer":"Discord - Transfer request failed");}
+    else on_load(id);
 }
 static void cleanup(void){
     if(button){QuickMenuRebornUnregisterWidget(BTN);button=0;}

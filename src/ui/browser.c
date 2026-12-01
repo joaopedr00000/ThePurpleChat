@@ -6605,7 +6605,7 @@ static void draw_call_compact(int x,int w){
     ui_rect(x,y,w,CALL_COMPACT_H,RGBA8(12,12,15,255));
     const char *status=voice_outgoing_waiting()?TR("Calling...","Chamando..."):voice_media_ready()?TR("Voice connected","Chamada conectada"):voice_status();
     char status_clock[160];
-    if(voice_clock_started()){unsigned sec=voice_elapsed_seconds();snprintf(status_clock,sizeof status_clock,"%s | %02u:%02u",status,sec/60,sec%60);status=status_clock;}
+    if(voice_clock_started()){unsigned sec=voice_elapsed_seconds();snprintf(status_clock,sizeof status_clock,"%s | %s%02u:%02u",status,voice_clock_global()?"":TR("Local ","Local "),sec/60,sec%60);status=status_clock;}
     call_center_text(cx,y+5,FS_TINY,COL_TEXT_MUTED,status,w-12);
     call_tile tiles[12];int n=call_tiles(voice_channel_id(),tiles,12);
     int shown=n>4?4:n,step=w/(shown?shown:1);if(step>100)step=100;

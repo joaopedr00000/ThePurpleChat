@@ -915,8 +915,20 @@ static void parse_ready_js(int d)
         if (on > 0) store_set_guild_order((const char (*)[24])order, on);
     }
 }
+static void seed_voice_states_js(int arr,int depth){
+ if(depth>3)return;
+ JT_FOREACH(arr,vs){
+  if(jt_is_arr(vs)){seed_voice_states_js(vs,depth+1);continue;}
+  if(!jt_is_obj(vs))continue;
+  int nested=jt_get(vs,"voice_states");if(jt_is_arr(nested)){seed_voice_states_js(nested,depth+1);continue;}
+  char uid[24],cid[24];jt_gets(vs,"user_id",uid,sizeof uid);jt_gets(vs,"channel_id",cid,sizeof cid);
+  if(uid[0]&&cid[0])voice_peer_update(uid,cid,0,0,0,0);
+ }
+}
 static void parse_ready_supplemental_js(int d)
 {
+    seed_voice_states_js(jt_get(d,"voice_states"),0);
+    seed_voice_states_js(jt_get(d,"guilds"),0);
     int mp = jt_get(d, "merged_presences");
     if (!jt_is_obj(mp)) { console_dbgf("[gw] READY_SUPPLEMENTAL(jsmn): no merged_presences"); return; }
     int nf, ng = 0;
@@ -1688,6 +1700,7 @@ static int run_connection(bool resuming)
                         s_made_progress = true;
                     } else if(t&&(!strcmp(t,"CALL_CREATE")||!strcmp(t,"CALL_UPDATE")||!strcmp(t,"CALL_DELETE"))){
                         const char *cid=json_string_value(json_object_get(d,"channel_id"));
+                        voice_call_origin(cid,json_string_value(json_object_get(d,"message_id")),!strcmp(t,"CALL_DELETE"));
                         json_t *ring=json_object_get(d,"ringing");int ringing=0;
                         if(json_is_array(ring)){size_t i;json_t *v;json_array_foreach(ring,i,v){const char *uid=json_string_value(v);if(uid&&!strcmp(uid,store_me_id()))ringing=1;}}
                         if(!strcmp(t,"CALL_DELETE")||json_is_array(ring))voice_incoming_update(cid,ringing);

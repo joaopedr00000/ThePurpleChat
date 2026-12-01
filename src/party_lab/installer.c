@@ -7,6 +7,7 @@
 #include "console.h"
 #include <vita2d.h>
 #include <psp2/ctrl.h>
+#include <psp2/power.h>
 #include <psp2/touch.h>
 #include <psp2/io/fcntl.h>
 #include <psp2/io/stat.h>
@@ -16,6 +17,7 @@
 #include <stdint.h>
 #include <string.h>
 #define MARK "ux0:data/discord/settings/party-installer-seen-" APP_VERSION
+#define OPTIN "ux0:data/discord/settings/party-auto-update"
 #define CAP 65536
 #define PLUGIN_CAP (16*1024*1024)
 #define CFG_UR "ur0:tai/config.txt"
@@ -133,7 +135,9 @@ void party_installer_screen(int force){
     if(!force&&stat_path(MARK)!=0)return;
     sceTouchSetSamplingState(SCE_TOUCH_PORT_FRONT,SCE_TOUCH_SAMPLING_STATE_START);
     /* This is a lab installer, not the completed voice feature. */
-    int result=-999,finished=0;unsigned prev=0;int touch_prev=0,armed=0;
+    int result=-999,finished=0,reboot_rc=0;unsigned prev=0;int touch_prev=0,armed=0;
+    /* Prior opt-in authorizes replacing only the bundled VitaParty files on new versions. */
+    if(!force&&stat_path(OPTIN)==1){result=install();finished=1;if(result>=0)mark_seen();}
     for(;;){
         SceCtrlData p={0};sceCtrlPeekBufferPositive(0,&p,1);
         unsigned press=p.buttons&~prev;prev=p.buttons;
@@ -141,26 +145,30 @@ void party_installer_screen(int force){
         int tap=touch&&!touch_prev;touch_prev=touch;
         int x=touch?td.report[0].x/2:0,y=touch?td.report[0].y/2:0;
         if(!armed){if(!p.buttons&&!touch)armed=1;press=0;tap=0;}
-        if(press&SCE_CTRL_CIRCLE||(tap&&x>=498&&x<=880&&y>=440&&y<=506)){mark_seen();return;}
+        if(press&SCE_CTRL_CIRCLE||(tap&&x>=498&&x<=880&&y>=440&&y<=506)){if(!finished||result>=0)mark_seen();return;}
         if(!finished&&(press&SCE_CTRL_CROSS||(tap&&x>=80&&x<=462&&y>=440&&y<=506))){
-            result=install();finished=1;if(result>=0)mark_seen();
+            result=install();finished=1;if(result>=0){mark_seen();if(stat_path(OPTIN)==0){const char yes=1;write_new(OPTIN,&yes,1);}}
             continue; /* show result before accepting another press */
         }
-        if(finished&&(press&SCE_CTRL_CROSS))return;
+        if(finished&&result>=0&&(press&SCE_CTRL_CROSS||(tap&&x>=80&&x<=462&&y>=440&&y<=506))){
+            if(sceIoSync("ur0:",0)>=0&&sceIoSync("ux0:",0)>=0){reboot_rc=scePowerRequestColdReset();console_logf("[party-install] cold reset rc=%08x",(unsigned)reboot_rc);if(reboot_rc>=0){sceKernelDelayThread(1500000);return;}}
+            else reboot_rc=-1;
+        }
         vita2d_start_drawing();vita2d_clear_screen();
         ui_rounded_rect(50,34,860,476,16,COL_ELEVATED);
         ui_text_bold(80,60,28,COL_TEXT_BRIGHT,"VitaParty Bridge / CangacoDev BR");
         if(!finished){
             ui_text_wrapped(80,112,20,COL_TEXT,TR("Optional experimental plugin. Tests native voice audio in the background and a QuickMenuReborn button. Real voice handoff is experimental; may fail due to memory. Timer and audio priority not available.","Plugin experimental opcional. Testa audio nativo em segundo plano e um botao via QuickMenuReborn. Transferencia real experimental; pode falhar por memoria. Contador e prioridade de audio indisponiveis."),800,27);
-            ui_text_wrapped(80,230,19,COL_TEXT_MUTED,TR("Installs the bundled Bridge, QuickMenuReborn and menu client, backs up tai config, and updates *main. Reboot manually after installing. No separate downloads or changes without confirmation.","Instala Bridge, QuickMenuReborn e cliente do menu inclusos, faz backup do config tai e atualiza *main. Reinicie manualmente. Sem downloads separados ou alteracoes sem confirmacao."),800,26);
+            ui_text_wrapped(80,230,19,COL_TEXT_MUTED,TR("Installs the bundled Bridge, QuickMenuReborn and menu client, backs up tai config, and updates *main. Future bundled plugin updates run automatically after this opt-in. You can choose when to restart.","Instala Bridge, QuickMenuReborn e cliente do menu inclusos, faz backup do config tai e atualiza *main. Atualizacoes futuras dos plugins inclusos serao automaticas apos esta autorizacao. Voce escolhe quando reiniciar."),800,26);
             ui_rounded_rect(80,440,382,64,8,COL_BLURPLE);ui_text_bold(100,458,22,COL_WHITE,TR("X  Install / update","X  Instalar / atualizar"));
             ui_rounded_rect(498,440,382,64,8,COL_SIDEBAR);ui_text(518,458,22,COL_TEXT_BRIGHT,TR("O  Not now","O  Agora nao"));
         }else{
             char detail[128];snprintf(detail,sizeof detail,TR("Installer result: %d","Resultado da instalacao: %d"),result);
             ui_text_bold(80,120,24,result>=0?COL_GREEN:COL_RED,detail);
-            const char *msg=result==1?TR("Bridge, voice core and QuickMenu installed. Reboot the Vita.","Bridge, motor de voz e cliente do menu instalados. Reinicie o Vita."):result==-515||result==-615?TR("Existing QuickMenuReborn differs from bundled V2.5. Preserved; check the installation before retrying.","QuickMenuReborn existente difere da V2.5 inclusa. Preservado; confira a instalacao antes de tentar novamente."):result==-106?TR("Conflicting menu client in the other storage. Preserved; check diagnostic log.","Cliente do menu em outro armazenamento. Preservado; confira o diagnostico."):result==-100?TR("Config missing, unreadable or ambiguous. No changes. Check which tai config is active.","Config ausente, ilegivel ou ambiguo. Sem alteracoes. Verifique qual config tai esta ativo."):TR("Installation stopped. Check diagnostic log and .tpc-" APP_VERSION ".bak / .tpc-old files. Do not reboot until config.txt is present.","Instalacao interrompida. Confira log e arquivos .tpc-" APP_VERSION ".bak / .tpc-old. Nao reinicie ate confirmar que config.txt existe.");
+            const char *msg=result==1?TR("Bridge, voice core and QuickMenu installed. Restart the system now?","Bridge, motor de voz e cliente do menu instalados. Deseja reiniciar o sistema agora?"):result==-515||result==-615?TR("Existing QuickMenuReborn differs from bundled V2.5. Preserved; check the installation before retrying.","QuickMenuReborn existente difere da V2.5 inclusa. Preservado; confira a instalacao antes de tentar novamente."):result==-106?TR("Conflicting menu client in the other storage. Preserved; check diagnostic log.","Cliente do menu em outro armazenamento. Preservado; confira o diagnostico."):result==-100?TR("Config missing, unreadable or ambiguous. No changes. Check which tai config is active.","Config ausente, ilegivel ou ambiguo. Sem alteracoes. Verifique qual config tai esta ativo."):TR("Installation stopped. Check diagnostic log and .tpc-" APP_VERSION ".bak / .tpc-old files. Do not reboot until config.txt is present.","Instalacao interrompida. Confira log e arquivos .tpc-" APP_VERSION ".bak / .tpc-old. Nao reinicie ate confirmar que config.txt existe.");
             ui_text_wrapped(80,180,21,COL_TEXT,msg,800,30);
-            ui_rounded_rect(498,440,382,64,8,COL_SIDEBAR);ui_text(518,458,22,COL_TEXT_BRIGHT,TR("O  Continue","O  Continuar"));
+            if(result>=0){ui_rounded_rect(80,440,382,64,8,COL_BLURPLE);ui_text_bold(100,458,22,COL_WHITE,TR("X  Restart now","X  Reiniciar agora"));if(reboot_rc<0)ui_text(80,365,18,COL_RED,TR("Restart request failed. Restart manually.","Falha ao reiniciar. Reinicie manualmente."));}
+            ui_rounded_rect(498,440,382,64,8,COL_SIDEBAR);ui_text(518,458,22,COL_TEXT_BRIGHT,result>=0?TR("O  Later","O  Mais tarde"):TR("O  Continue","O  Continuar"));
         }
         vita2d_end_drawing();vita2d_swap_buffers();sceKernelDelayThread(30000);
     }

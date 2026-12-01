@@ -579,7 +579,8 @@ static void bg_handoff(void){
     sceIoMkdir(BG4_DIR,0777);
     if(sceIoGetstat(BG4_DIR,&(SceIoStat){0})<0){browser_notify(TR("Background storage unavailable","Armazenamento indisponivel"));return;}
     #ifdef TPC_SHELL_VOICE_UI
-    if(!bg4_exists("ur0:tai/VitaPartyVoice.suprx")||!bg4_exists(BG4_DIR "/shell-loader-ready")){browser_notify(TR("Install VitaParty and reboot first","Instale VitaParty e reinicie primeiro"));return;}
+    char loader_version[sizeof(APP_VERSION)-1];
+    if(!bg4_exists("ur0:tai/VitaPartyVoice.suprx")||!bg4_read(BG4_DIR "/shell-loader-ready",loader_version,sizeof loader_version)||memcmp(loader_version,APP_VERSION,sizeof loader_version)){browser_notify(TR("Install VitaParty and reboot first","Instale VitaParty e reinicie primeiro"));return;}
     int rc=0;
     #else
     int rc=sceSysmoduleLoadModule(SCE_SYSMODULE_BG_APP_UTIL);
@@ -638,7 +639,7 @@ int main(void)
         }
     }
     #ifdef TPC_INTEGRATED_BG
-    tpc_fg_publish(0);sceIoMkdir(BG4_DIR,0777);
+    tpc_fg_publish(0);sceIoRemove(TPC_FG_TRANSFER);sceIoMkdir(BG4_DIR,0777);
     bg_screen();
     /* A dead or suspended service must not regain microphone access after UI restart. */
     if(bg4_exists(BG4_ACTIVE)){unsigned char one=1;bg4_write(BG4_STOP,&one,1);}
@@ -951,7 +952,7 @@ int main(void)
                 tw_down = down;
             }
                 #ifdef TPC_INTEGRATED_BG
-                if(browser_wants_background_voice()){bg_handoff();break;}
+                if(browser_wants_background_voice()||tpc_fg_take_transfer()){bg_handoff();break;}
                 #endif
                 if(browser_video_modal_active()){tw_down=false;break;}
                 // Gateway 4004 (token invalidated): stop gateway, clear saved login, back to QR.
