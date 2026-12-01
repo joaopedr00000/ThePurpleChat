@@ -69,16 +69,20 @@ static int loop(SceSize args,void *arg) {
     memory_snapshot("worker_exit");return 0;
 }
 int module_start(SceSize argc,const void *args) {
-    (void)argc;(void)args;if(!party_shell())return SCE_KERNEL_START_FAILED;
-    sceIoMkdir("ux0:data/discord",0777);sceIoMkdir(PARTY_DIR,0777);
-    if(party_exists(STOP))return SCE_KERNEL_START_FAILED;
+    (void)argc;(void)args;
+    const char *early="ur0:tai/TPC-bridge-boot.log";
+    if(party_boot(early,LOG,"bridge")<0)return SCE_KERNEL_START_FAILED;
+    if(party_exists(STOP)){party_write(early,"[bridge] stopped by bridge.stop\n");return SCE_KERNEL_START_FAILED;}
     /* Never consume a stale request from an earlier boot. */
     sceIoRemove(TONE);
     party_log(LOG,"[bridge] Lab1 start (15 min maximum, mic OFF)\n");
     __atomic_store_n(&running,1,__ATOMIC_RELEASE);
     worker=sceKernelCreateThread("TPCPartyLab",loop,0x10000100,0x8000,0,0,NULL);
+    char status[128];sceClibSnprintf(status,sizeof status,"[bridge] create thread=%08x\n",(unsigned)worker);party_write(early,status);
     if(worker<0)return SCE_KERNEL_START_FAILED;
-    if(sceKernelStartThread(worker,0,NULL)<0){sceKernelDeleteThread(worker);worker=-1;return SCE_KERNEL_START_FAILED;}
+    int start=sceKernelStartThread(worker,0,NULL);
+    sceClibSnprintf(status,sizeof status,"[bridge] start thread=%08x\n",(unsigned)start);party_write(early,status);
+    if(start<0){sceKernelDeleteThread(worker);worker=-1;return SCE_KERNEL_START_FAILED;}
     return SCE_KERNEL_START_SUCCESS;
 }
 int module_stop(SceSize argc,const void *args){

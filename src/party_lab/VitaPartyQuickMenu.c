@@ -32,12 +32,13 @@ static const uint16_t *label_hook(void *plugin,const void *param){
     return (const uint16_t*)(pt?u"Priorizar \u00e1udio de bate-papo do Discord (teste)":u"Prioritize Discord Chat Audio (test)");
 }
 int module_start(SceSize argc,const void *args){
-    (void)argc;(void)args;if(!party_shell())return SCE_KERNEL_START_FAILED;
-    sceIoMkdir("ux0:data/discord",0777);sceIoMkdir(PARTY_DIR,0777);
+    (void)argc;(void)args;
+    const char *early="ur0:tai/TPC-quickmenu-boot.log";
+    if(party_boot(early,LOG,"quickmenu")<0)return SCE_KERNEL_START_FAILED;
     replace_label=party_exists(ENABLE);
     /* ScePafToplevel / scePafLabelFindById, documented in QuickMenuPlus ScePaf.yml. */
     hook=taiHookFunctionExport(&original,"ScePaf",0x4D9A9DD0,0x19CEFDA7,label_hook);
-    char line[160];sceClibSnprintf(line,sizeof line,"[menu] label hook=%08x visual_test=%d (native audio callback unchanged)\n",(unsigned)hook,replace_label);party_log(LOG,line);
+    char line[160];sceClibSnprintf(line,sizeof line,"[menu] label hook=%08x visual_test=%d (native audio callback unchanged)\n",(unsigned)hook,replace_label);party_write(early,line);party_log(LOG,line);
     return hook<0?SCE_KERNEL_START_FAILED:SCE_KERNEL_START_SUCCESS;
 }
 int module_stop(SceSize argc,const void *args){

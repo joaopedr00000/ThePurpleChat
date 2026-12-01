@@ -22,3 +22,6 @@ https://manuals.playstation.net/document/en/psvita/party/duringparty.html
 
 
 01.40: explicitly retain module_stop at link time (the linker garbage collector previously removed the unreferenced stop symbol). CI checks both module_start and module_stop with nm before attempting SELF conversion. Both entrypoints are required, not optional.
+
+
+01.41 boot diagnostics: the first action in module_start writes `ur0:tai/TPC-bridge-boot.log` or `ur0:tai/TPC-quickmenu-boot.log` before SceShell lookup. Then log the actual return codes from lookup, mkdir, thread creation/start or PAF hook. If ux0 is not ready, normal log writes retry directory creation and fall back to `ur0:tai/TPC-bridge.log` or `ur0:tai/TPC-quickmenu.log`. No permission or mount bypass; if neither boot log is produced, verify active tai config, exact copied module path and a full reboot (absence alone cannot distinguish loader rejection from I/O permission failure). No audio is played automatically. Test one plugin at a time, copy the new binaries over the old copies in ur0:tai and reboot. Do not create logs manually. This is diagnostic only, not real Discord calls.
