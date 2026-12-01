@@ -333,6 +333,7 @@ vita_create_vpk(${PROJECT_NAME}.vpk ${VITA_TITLEID} ${PROJECT_NAME}.self
   FILE    third_party/licenses/Phosphor.txt data/licenses/Phosphor.txt
   FILE    third_party/licenses/NanoSVG.txt data/licenses/NanoSVG.txt
   FILE    third_party/licenses/QuickMenuReborn.txt data/licenses/QuickMenuReborn.txt
+  FILE    third_party/minih264-LICENSE.txt data/licenses/minih264.txt
 )
 
 if(TARGET tpc_bg_service_self)
