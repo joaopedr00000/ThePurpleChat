@@ -13,3 +13,6 @@ https://github.com/GrapheneCt/LowMemMode
 https://github.com/GrapheneCt/PSVshellPlus
 https://github.com/psv-plugins-archive/QuickMenuPlus/blob/master/ScePaf.yml (PAF NIDs, no GPL source copied)
 https://manuals.playstation.net/document/en/psvita/party/duringparty.html
+
+
+01.38: bridge additionally records the native system microphone mute query, VOICE adoption, and actual PCM port configuration. These calls are read-only and do not open or record the microphone. Test with the native Disable Microphone checkbox off/on while a game is running; if the option is not exposed, do not force it. `native_mic_mute=0` means unmuted, 1 means muted (documented on 3.60), negative values mean unsupported/error. A successful VOICE port open alone does not prove that the game will hear its output. See `docs/party-audio-research.md`.

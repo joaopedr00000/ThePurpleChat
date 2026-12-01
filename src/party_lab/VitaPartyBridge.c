@@ -2,6 +2,7 @@
  * Lab 1: no account, network, microphone, or system hooks. */
 #include "common.h"
 #include <psp2/audioout.h>
+#include <psp2/audioin.h>
 #include <psp2/kernel/sysmem.h>
 #define LOG PARTY_DIR "/bridge.log"
 #define TONE PARTY_DIR "/tone.request"
@@ -16,6 +17,14 @@ static void memory_snapshot(const char *stage) {
     sceClibSnprintf(line,sizeof line,"[bridge] %s t_us=%llu free_rc=%08x user=%d cdram=%d phycont=%d\n",stage,(unsigned long long)sceKernelGetSystemTimeWide(),(unsigned)rc,m.size_user,m.size_cdram,m.size_phycont);
     party_log(LOG,line);
 }
+/* Observation only: never change system mute, route, or adoption. */
+static void audio_snapshot(const char *stage){
+    int mute=sceAudioInGetStatus(SCE_AUDIO_IN_GETSTATUS_MUTE);
+    int adopted=sceAudioOutGetAdopt(SCE_AUDIO_OUT_PORT_TYPE_VOICE);
+    char line[160];
+    sceClibSnprintf(line,sizeof line,"[bridge] %s native_mic_mute=%d voice_adopt=%d\n",stage,mute,adopted);
+    party_log(LOG,line);
+}
 static void tone(void) {
     if(sceIoRemove(TONE)<0)return; /* one shot, explicit request only */
     memory_snapshot("before_audio");
@@ -25,6 +34,12 @@ static void tone(void) {
     port=sceAudioOutOpenPort(SCE_AUDIO_OUT_PORT_TYPE_VOICE,FRAME_SAMPLES,48000,SCE_AUDIO_OUT_MODE_MONO);
     char line[128];sceClibSnprintf(line,sizeof line,"[bridge] VOICE open=%08x reserved_bytes=%d\n",(unsigned)port,BLOCK_BYTES);party_log(LOG,line);
     if(port<0)goto done;
+    int len=sceAudioOutGetConfig(port,SCE_AUDIO_OUT_CONFIG_TYPE_LEN);
+    int rate=sceAudioOutGetConfig(port,SCE_AUDIO_OUT_CONFIG_TYPE_FREQ);
+    int mode=sceAudioOutGetConfig(port,SCE_AUDIO_OUT_CONFIG_TYPE_MODE);
+    sceClibSnprintf(line,sizeof line,"[bridge] actual PCM len=%d rate=%d mode=%d\n",len,rate,mode);party_log(LOG,line);
+    if(len!=FRAME_SAMPLES||rate!=48000||mode!=SCE_AUDIO_OUT_MODE_MONO)goto done;
+    audio_snapshot("voice_open");
     int16_t *pcm=base;unsigned phase=0,frames=0;int rc=0;
     /* Quiet 440Hz triangular wave, 5 seconds maximum, no live mic. */
     for(unsigned f=0;f<250&&__atomic_load_n(&running,__ATOMIC_ACQUIRE)&&!party_exists(STOP);f++){
@@ -39,7 +54,7 @@ static void tone(void) {
 done:
     if(port>=0)sceAudioOutReleasePort(port);
     if(block>=0)sceKernelFreeMemBlock(block);
-    memory_snapshot("after_audio");
+    memory_snapshot("after_audio");audio_snapshot("voice_closed");
 }
 static int loop(SceSize args,void *arg) {
     (void)args;(void)arg;
@@ -47,7 +62,7 @@ static int loop(SceSize args,void *arg) {
     while(__atomic_load_n(&running,__ATOMIC_ACQUIRE)&&!party_exists(STOP)){
         uint64_t now=sceKernelGetSystemTimeWide();
         if(now-start>=900000000ULL)break;
-        if(now>=next){memory_snapshot("heartbeat");next=now+5000000ULL;}
+        if(now>=next){memory_snapshot("heartbeat");audio_snapshot("heartbeat");next=now+5000000ULL;}
         if(party_exists(TONE))tone();
         sceKernelDelayThread(250000);
     }
