@@ -168,11 +168,11 @@ static void *phys_alloc(int size, SceUID *out_id)
 }
 
 // Upload a decoded RGBA frame (source stride = pitch px) to a vita2d texture.
-static int upload_frame(vita2d_texture *t,const unsigned char *src,int w,int h,int pitch_px,int *dma_ok)
+static int upload_frame(vita2d_texture *t,const unsigned char *src,int w,int h,int pitch_px,int bpp,int *dma_ok)
 {
     unsigned char *dst=vita2d_texture_get_datap(t);
     unsigned int dstride=vita2d_texture_get_stride(t);
-    unsigned int stride=(unsigned)pitch_px*4;
+    unsigned int stride=(unsigned)pitch_px*bpp;
     /* The texture has decoder-aligned dimensions so one contiguous DMA copy
      * replaces hundreds of uncached CPU row copies. Fall back on rejection. */
     if(*dma_ok&&dstride==stride){
@@ -181,7 +181,7 @@ static int upload_frame(vita2d_texture *t,const unsigned char *src,int w,int h,i
         console_logf("[vid] DMA rejected rc=%d; CPU fallback",rc);*dma_ok=0;
     }
     if(dstride==stride)memcpy(dst,src,(size_t)stride*h);
-    else for(int y=0;y<h;y++)memcpy(dst+(size_t)y*dstride,src+(size_t)y*stride,(size_t)w*4);
+    else for(int y=0;y<h;y++)memcpy(dst+(size_t)y*dstride,src+(size_t)y*stride,(size_t)w*bpp);
     return 0;
 }
 
@@ -191,7 +191,7 @@ static int tapped(void)
     return sceTouchPeek(SCE_TOUCH_PORT_FRONT, &td, 1) >= 0 && td.reportNum > 0;
 }
 
-static int video_play_internal(const char *url,const char *cacert_path,int can_download)
+static int video_play_internal(const char *url,const char *cacert_path,int can_download,int low_color)
 {
     int result=-3;float zoom=1.0f;
     console_logf("[vid] playback started");
@@ -255,17 +255,21 @@ static int video_play_internal(const char *url,const char *cacert_path,int can_d
         console_logf("[vid] createDecoder fail"); goto cleanup;
     }
     dec_ok = 1;
-    ob = phys_alloc(aW * aH * 4, &ob_id);  // RGBA output (aligned, pitch==aW)
-    if (!ob) { console_logf("[vid] outBuf alloc fail"); goto cleanup; }
+    int bpp=low_color?2:4;
+    ob = phys_alloc(aW*aH*bpp,&ob_id);
+    if (!ob) { console_logf("[vid] outBuf alloc fail");if(low_color)result=-6;goto cleanup; }
 
     // Scratch AU buffer: largest sample + SPS/PPS + start codes.
     unsigned maxs = 0;
     for (int i = 0; i < mv.num_samples; i++) if (mv.samples[i].size > maxs) maxs = mv.samples[i].size;
     size_t au_cap=(size_t)maxs*5+mv.sps_len+mv.pps_len+64;
     unsigned char *au = au_cap<=64u*1024*1024?malloc(au_cap):NULL;
-    vita2d_texture *tex = vita2d_create_empty_texture(aW,aH);
+    vita2d_texture *tex=low_color?vita2d_create_empty_texture_format(aW,aH,SCE_GXM_TEXTURE_FORMAT_U5U6U5_RGB):vita2d_create_empty_texture(aW,aH);
     int dma_ok=1,dma_frames=0,uploads=0;
-    if (!au || !tex) { console_logf("[vid] scratch/tex alloc fail"); free(au); if (tex) vita2d_free_texture(tex); goto cleanup; }
+    if (!au || !tex) { console_logf("[vid] scratch/tex alloc fail"); free(au); if (tex) vita2d_free_texture(tex); if(low_color)result=-6;goto cleanup; }
+    if(vita2d_texture_get_stride(tex)<(unsigned)aW*bpp){vita2d_free_texture(tex);free(au);result=low_color?-6:-3;goto cleanup;}
+    vita2d_texture_set_filters(tex,SCE_GXM_TEXTURE_FILTER_LINEAR,SCE_GXM_TEXTURE_FILTER_LINEAR);
+    console_logf("[vid] screen=960x544 target_hz=60 output_bpp=%d source=%dx%d",bpp*8,W,H);
 
     // 3b. Decode audio up front, then start a real-time playback thread.
     int audio_rate=mv.audio_rate>0?mv.audio_rate:44100;
@@ -289,6 +293,8 @@ static int video_play_internal(const char *url,const char *cacert_path,int can_d
     SceCtrlData pad={0};sceCtrlPeekBufferPositive(0,&pad,1);unsigned prev=pad.buttons;
     /* Start the audio clock only when the first decoded picture is ready. */
     int clock_started=0,decoded=0,presented=0,skipped=0,errors=0,redraw=1;
+    int controls=1,cap_skips=0;long long controls_until=anchor+2500,last_slot=-1;
+    int cap_high_rate=duration>0&&(long long)mv.num_samples*1000>duration*61;
     unsigned long long decode_us=0,upload_us=0,wait_us=0,draw_us=0,max_decode_us=0,max_late=0;
     long long last_draw=-1000,stats_at=anchor;
     console_logf("[vid] duration_ms=%lld nominal_fps_x100=%lld",duration,duration?(long long)mv.num_samples*100000/duration:0);
@@ -296,7 +302,8 @@ static int video_play_internal(const char *url,const char *cacert_path,int can_d
     while(!closed){
         SceCtrlData cur={0};sceCtrlPeekBufferPositive(0,&cur,1);unsigned press=cur.buttons&~prev;prev=cur.buttons;
         if(press&SCE_CTRL_CIRCLE)break;
-        if(press)redraw=1;
+        if(press){redraw=1;controls=1;controls_until=sceKernelGetProcessTimeWide()/1000ULL+2500;}
+        if(press&SCE_CTRL_SELECT){controls=0;controls_until=0;}
         if(can_download&&(press&SCE_CTRL_TRIANGLE)){result=1;break;}
         if(press&SCE_CTRL_RTRIGGER)zoom+=0.5f;if(press&SCE_CTRL_LTRIGGER)zoom-=0.5f;
         long long want=-1;
@@ -306,6 +313,8 @@ static int video_play_internal(const char *url,const char *cacert_path,int can_d
         int toggle=!!(press&SCE_CTRL_CROSS);
         SceTouchData td={0};int touching=sceTouchPeek(SCE_TOUCH_PORT_FRONT,&td,1)>=0&&td.reportNum>0;
         if(touching&&!was_touch){redraw=1;int x=td.report[0].x*SCREEN_W/1920,y=td.report[0].y*SCREEN_H/1088;
+            int was_visible=controls;controls=1;controls_until=sceKernelGetProcessTimeWide()/1000ULL+2500;
+            if(!was_visible){was_touch=touching;continue;}
             if(x>884&&y<62)break;
             if(can_download&&y<62&&x>=810){result=1;break;}
             if(y<62&&x>=730&&x<800)zoom+=0.5f;
@@ -323,7 +332,7 @@ static int video_play_internal(const char *url,const char *cacert_path,int can_d
             __atomic_store_n(&actx.paused,1,__ATOMIC_RELEASE);
             sceAvcdecDeleteDecoder(&dec);dec_ok=0;dec.frameBuf.pBuf=fb;dec.frameBuf.size=di.frameMemSize;
             if(sceAvcdecCreateDecoder(SCE_VIDEODEC_TYPE_HW_AVCDEC,&dec,&q)<0){result=-3;break;}
-            dec_ok=1;i=key;position=pts[lo];
+            dec_ok=1;i=key;position=pts[lo];last_slot=-1;
             long long af=position*actx.rate/1000;if(af>aframes)af=aframes;__atomic_store_n(&actx.seek_frame,(int)af,__ATOMIC_RELEASE);
         }
         long long now=sceKernelGetProcessTimeWide()/1000ULL;
@@ -356,7 +365,7 @@ static int video_play_internal(const char *url,const char *cacert_path,int can_d
         adu.pts.upper = adu.pts.lower = 0xFFFFFFFF;
         adu.dts.upper = adu.dts.lower = 0xFFFFFFFF;
         SceAvcdecFrame fr; memset(&fr, 0, sizeof(fr));
-        fr.pixelType   = SCE_AVCDEC_PIXELFORMAT_RGBA8888;
+        fr.pixelType=low_color?SCE_AVCDEC_PIXELFORMAT_RGBA565:SCE_AVCDEC_PIXELFORMAT_RGBA8888;
         fr.framePitch  = aW; fr.frameWidth = aW; fr.frameHeight = aH;  // aligned; pitch==width
         fr.opt.rgba.alpha = 0xFF;  // opaque (0 -> transparent -> invisible)
         fr.pPicture[0] = ob;
@@ -368,19 +377,22 @@ static int video_play_internal(const char *url,const char *cacert_path,int can_d
 
         int dr = sceAvcdecDecode(&dec, &adu, &arr);
         unsigned long long dt=sceKernelGetProcessTimeWide()-t0;decode_us+=dt;if(dt>max_decode_us)max_decode_us=dt;decoded++;if(dr<0)errors++;
+        if(low_color&&dr<0&&!have_frame){console_logf("[vid] RGB565 rejected rc=0x%08X; retry RGBA8888",(unsigned)dr);result=-6;break;}
         if (i < 4) console_dbgf("[vid] frame%d dr=0x%08X out=%d au=%d",
                                 i, (unsigned)dr, (int)arr.numOfOutput, p);
         /* If we are more than one picture late, decode references but do not
          * upload/present obsolete output. Catch up without losing AVC references. */
         long long after=sceKernelGetProcessTimeWide()/1000ULL;
         int overdue=clock_started&&seek_target<0&&i+1<mv.num_samples&&after-anchor>=pts[i+1]+(pts[i+1]-pts[i]);
+        long long slot=pts[i]*60/1000;
         if(dr>=0&&arr.numOfOutput>0){
-            if(overdue&&have_frame){skipped++;}
+            if(cap_high_rate&&seek_target<0&&have_frame&&slot==last_slot){cap_skips++;}
+            else if(overdue&&have_frame){skipped++;}
             else if(seek_target<0||i>=seek_target||!have_frame){
                 unsigned long long up=sceKernelGetProcessTimeWide();
                 vita2d_wait_rendering_done();
                 unsigned long long cp=sceKernelGetProcessTimeWide();wait_us+=cp-up;
-                dma_frames+=upload_frame(tex,ob,aW,aH,aW,&dma_ok);uploads++;
+                dma_frames+=upload_frame(tex,ob,aW,aH,aW,bpp,&dma_ok);uploads++;last_slot=slot;
                 upload_us+=sceKernelGetProcessTimeWide()-cp;
                 have_frame=1;redraw=1;
                 if(!clock_started&&seek_target<0){clock_started=1;anchor=sceKernelGetProcessTimeWide()/1000ULL-pts[i];__atomic_store_n(&actx.paused,paused,__ATOMIC_RELEASE);}
@@ -398,13 +410,15 @@ static int video_play_internal(const char *url,const char *cacert_path,int can_d
             stats_at=now;
         }
         /* Avoid redrawing unchanged video frames at display refresh rate. */
-        if(!redraw&&now-last_draw<250){sceKernelDelayThread(1000);continue;}
+        if(controls&&!paused&&now>=controls_until){controls=0;redraw=1;}
+        if(!redraw&&(!controls||now-last_draw<250)){sceKernelDelayThread(1000);continue;}
         redraw=0;last_draw=now;
         unsigned long long draw_start=sceKernelGetProcessTimeWide();
-        float sx=960.0f/W,sy=440.0f/H,sc=(sx<sy?sx:sy)*zoom;
+        float sx=960.0f/W,sy=544.0f/H,sc=(sx<sy?sx:sy)*zoom;
         int dw=(int)(W*sc),dh=(int)(H*sc);
         vita2d_start_drawing();vita2d_clear_screen();ui_rect(0,0,SCREEN_W,SCREEN_H,RGBA8(0,0,0,255));
-        if(have_frame)vita2d_draw_texture_part_scale(tex,(960-dw)/2,(440-dh)/2,0,0,W,H,sc,sc);
+        if(have_frame)vita2d_draw_texture_part_scale(tex,(960-dw)/2,(544-dh)/2,0,0,W,H,sc,sc);
+        if(controls||paused){
         ui_rounded_rect(650,10,72,40,8,COL_ELEVATED);ui_text(672,16,FS_BODY,COL_WHITE,"-");
         ui_rounded_rect(730,10,72,40,8,COL_ELEVATED);ui_text(752,16,FS_BODY,COL_WHITE,"+");
         if(can_download){ui_rounded_rect(810,10,72,40,8,COL_ELEVATED);pi_draw(PI_ARROW_DOWN,846,30,26,COL_WHITE);}
@@ -418,10 +432,12 @@ static int video_play_internal(const char *url,const char *cacert_path,int can_d
         ui_text_clip(352,502,FS_BODY,COL_WHITE,"+10s",150);
         ui_text_clip(530,502,FS_BODY,COL_WHITE,TR("Restart","Reiniciar"),155);
         ui_text_clip(716,502,FS_BODY,COL_WHITE,TR("Close","Fechar"),200);
+        }
         vita2d_end_drawing();vita2d_swap_buffers();
         draw_us+=sceKernelGetProcessTimeWide()-draw_start;presented++;
     }
     console_logf("[vid] summary dec=%d present=%d skip=%d err=%d dma=%d avg_copy_us=%llu avg_wait_us=%llu late_ms=%llu",decoded,presented,skipped,errors,dma_frames,uploads?upload_us/uploads:0,uploads?wait_us/uploads:0,max_late);
+    console_logf("[vid] native=960x544 max_present_hz=60 bpp=%d cap_skip=%d",bpp*8,cap_skips);
     free(pts);
     // Stop audio (signal + wake any blocked Output by waiting it out).
     __atomic_store_n(&astop,1,__ATOMIC_RELEASE);
@@ -447,7 +463,8 @@ cleanup:
 }
 int video_play_attachment(const char *url,const char *ca,int can_download){
     imagecache_pause(true);
-    int rc=video_play_internal(url,ca,can_download);
+    int rc=video_play_internal(url,ca,can_download,1);
+    if(rc==-6){console_logf("[vid] retry standard RGBA DMA path");rc=video_play_internal(url,ca,can_download,0);}
     imagecache_pause(false);
     return rc;
 }
