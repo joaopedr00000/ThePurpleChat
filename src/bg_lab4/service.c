@@ -17,11 +17,12 @@
 unsigned int _newlib_heap_size_user=16*1024*1024;
 static unsigned monitor_run;
 static int monitor_worker(SceSize args,void *arg){
- (void)args;(void)arg;
+ (void)args;(void)arg;uint64_t power_next=0;
  while(__atomic_load_n(&monitor_run,__ATOMIC_ACQUIRE)){
   console_pump();
   uint64_t now=(uint64_t)sceKernelGetSystemTimeWide();
   if(bg4_stopping())voice_audio_set_muted(1);
+  else if(voice_active()&&now>=power_next){int pr=sceKernelPowerTick(SCE_KERNEL_POWER_TICK_DISABLE_AUTO_SUSPEND);if(pr<0&&power_next==0)console_logf("[bg4] power tick rc=%d",pr);power_next=now+10000000ULL;}
   bg4_write(BG4_ACTIVE,&now,sizeof now);
   sceKernelDelayThread(500000);
  }

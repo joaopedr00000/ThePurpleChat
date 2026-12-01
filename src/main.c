@@ -723,6 +723,8 @@ int main(void)
     char overlay[240]="",cpu_load[48]="--";
     uint64_t prev_idle[4]={0},prev_cpu_time=0;
     unsigned long long perf_start=clock_ms(),perf_pump=0,perf_draw=0,perf_swap=0;
+    bool call_screen_locked=false,call_screen_guard=false;
+    uint64_t call_power_next=0,call_unlock_start=0;
     for (;;) {
         // Reclaim retired textures only after the preceding GPU scene completed.
         console_pump();
@@ -750,6 +752,41 @@ int main(void)
         sceCtrlPeekBufferPositive(0, &pad, 1);
         unsigned pressed = pad.buttons & ~prev.buttons;
         prev = pad;
+        /* Prevent only the automatic suspend timer while a call is active.
+         * Do not disable the physical power button or modify system settings. */
+        uint64_t power_now=(uint64_t)sceKernelGetSystemTimeWide();
+        if(voice_active()){
+            if(power_now>=call_power_next){
+                int pr=sceKernelPowerTick(SCE_KERNEL_POWER_TICK_DISABLE_AUTO_SUSPEND);
+                if(pr<0&&call_power_next==0)console_logf("[call-lock] power tick rc=%d",pr);
+                call_power_next=power_now+10000000ULL;
+            }
+        }else call_power_next=0;
+        if(browser_wants_call_screen_lock()&&g_state==ST_HOME&&voice_media_ready()&&!call_screen_locked&&!browser_video_modal_active()&&!inlinekbd_active()){
+            call_screen_locked=true;call_unlock_start=0;tw_down=false;
+            voice_audio_ptt_set(false);
+            /* Black fallback if the display-off API is not honored by firmware. */
+            vita2d_start_drawing();vita2d_clear_screen();vita2d_draw_rectangle(0,0,960,544,0xff000000);vita2d_end_drawing();vita2d_swap_buffers();
+            int rc=scePowerRequestDisplayOff();console_logf("[call-lock] display off rc=%d",rc);
+        }
+        if(call_screen_locked){
+            voice_audio_ptt_set(false);tw_down=false;
+            if(pad.buttons&SCE_CTRL_START){if(!call_unlock_start)call_unlock_start=power_now;}
+            else call_unlock_start=0;
+            if(!voice_active()||g_state!=ST_HOME||(call_unlock_start&&power_now-call_unlock_start>=1000000ULL)){
+                call_screen_locked=false;call_screen_guard=true;call_unlock_start=0;
+                int rc=scePowerRequestDisplayOn();console_logf("[call-lock] display on rc=%d",rc);
+                browser_notify(TR("Screen unlocked","Tela desbloqueada"));
+            }else{
+                /* Keep voice/network workers running, skip UI and accidental input. */
+                sceKernelDelayThread(20000);continue;
+            }
+        }
+        if(call_screen_guard){
+            SceTouchData lock_touch={0};int down=sceTouchPeek(SCE_TOUCH_PORT_FRONT,&lock_touch,1)>=0&&lock_touch.reportNum>0;
+            if(!pad.buttons&&!down)call_screen_guard=false;
+            tw_down=false;voice_audio_ptt_set(false);sceKernelDelayThread(20000);continue;
+        }
         // Exclusive video upload: bypass normal input, chat rendering, media
         // pumping and navigation. The network gateway/voice workers stay alive.
         static bool video_touch_down=true;

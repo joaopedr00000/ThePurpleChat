@@ -361,6 +361,9 @@ static volatile bool s_prof_loading;
 
 static bool     s_settings_open;
 static bool s_call_panel;
+static bool s_call_screen_lock_req;
+bool browser_wants_call_screen_lock(void){bool r=s_call_screen_lock_req;s_call_screen_lock_req=false;return r;}
+static void call_screen_lock_request(void){if(voice_media_ready())s_call_screen_lock_req=true;}
 static int s_call_sel,s_call_hang_armed;
 static bool s_call_controls,s_pad_options;
 static int s_call_control,s_pad_option_sel;
@@ -382,6 +385,7 @@ static void modal_outline(int kind,int **r,int n){if(s_modal_kind!=kind)return;i
 static int s_call_hit_n;
 static char s_call_hit[12][24];
 static void call_gain_step(int delta){if(s_call_sel<0||s_call_sel>=s_call_hit_n||!s_call_hit[s_call_sel][0])return;const char *id=s_call_hit[s_call_sel];voice_peer_set_volume(id,voice_peer_volume(id)+delta);}
+static void set_toast(const char *msg);
 static void call_toggle_peer_mute(int i){
     if(i<0||i>=s_call_hit_n||!s_call_hit[i][0])return;
     int r=voice_peer_toggle_mute(s_call_hit[i]);
@@ -2656,6 +2660,7 @@ void browser_input(unsigned pressed, unsigned held, int ly)
     if(voice_active()&&g_settings.push_to_talk)pressed&=~SCE_CTRL_SELECT;
     if(s_call_panel&&!voice_active()){s_call_panel=false;s_call_hang_armed=0;bg_handoff_armed=0;}
     if(s_call_panel){
+        if((pressed&SCE_CTRL_SELECT)&&!g_settings.push_to_talk&&voice_media_ready()){call_screen_lock_request();return;}
         if(pressed&SCE_CTRL_CIRCLE){s_call_hang_armed=0;bg_handoff_armed=0;s_call_panel=false;s_call_controls=false;return;}
         if(pressed&SCE_CTRL_START){s_call_controls=true;s_call_control=0;s_call_hang_armed=0;return;}
         if(pressed&SCE_CTRL_SQUARE){call_control_activate(0);return;}
@@ -2911,6 +2916,7 @@ void browser_touch(int x, int y, int dy, bool tap)
     if(s_call_panel){
         if(tap){
             if(y<64&&x>SCREEN_W-84){s_call_panel=false;s_call_hang_armed=0;return;}
+            if(x>=704&&x<872&&y>=10&&y<54&&voice_media_ready()){call_screen_lock_request();return;}
             if(y>=SCREEN_H-65){
                 for(int i=0;i<5;i++){int *r=s_call_control_rect[i];if(x>=r[0]&&x<r[0]+r[2]&&y>=r[1]&&y<r[1]+r[3]){s_call_controls=true;s_call_control=i;call_control_activate(i);break;}}
                 return;
@@ -6419,8 +6425,9 @@ static void draw_call_panel(void){
     imagecache_frame_begin();
     ui_rect(0,0,SCREEN_W,SCREEN_H,RGBA8(12,12,15,255));
     char name[80],uid[24],av[40];call_channel_info(voice_channel_id(),name,uid,av);
-    ui_text_bold_clip(24,18,FS_TITLE,COL_TEXT_BRIGHT,name,SCREEN_W-116);
+    ui_text_bold_clip(24,18,FS_TITLE,COL_TEXT_BRIGHT,name,660);
     ui_text_clip(24,52,FS_BODY,COL_TEXT_MUTED,voice_outgoing_waiting()?TR("Calling... waiting for answer","Chamando... aguardando resposta"):voice_status(),SCREEN_W-244);
+    if(voice_media_ready()){ui_rounded_rect(704,10,168,44,9,COL_ELEVATED);ui_text_clip(714,23,FS_SMALL,COL_TEXT_BRIGHT,TR("Lock screen","Bloquear tela"),148);}
     ui_rounded_rect(SCREEN_W-76,10,60,44,9,COL_ELEVATED);pi_draw(PI_CARET_LEFT,SCREEN_W-46,32,26,COL_TEXT_BRIGHT);
     int ping=voice_ping_ms();char quality[96];if(ping>=0)snprintf(quality,sizeof quality,"RTT %d ms",ping);else snprintf(quality,sizeof quality,"RTT --");
     ui_text_clip(SCREEN_W-170,65,FS_TINY,ping>=250?COL_RED:COL_TEXT_MUTED,quality,150);
@@ -6453,7 +6460,8 @@ static void draw_call_panel(void){
         }
     }
     if(!n)call_center_text(SCREEN_W/2,196,FS_BODY,COL_TEXT_MUTED,TR("Waiting for voice states","Aguardando participantes"),SCREEN_W-48);
-    ui_text_clip(24,456,FS_TINY,COL_TEXT_MUTED,TR("D-pad: select | X: mute user | O: back | L/R: volume | START: controls","Direcional: selecionar | X: silenciar usuário | O: voltar | L/R: volume | START: controles"),912);
+    ui_text_clip(24,456,FS_TINY,COL_TEXT_MUTED,TR("D-pad: select | X: mute user | L/R: volume | START: controls","Direcional: selecionar | X: silenciar usuário | L/R: volume | START: controles"),912);
+    if(!g_settings.push_to_talk&&voice_media_ready())ui_text_clip(705,456,FS_TINY,COL_TEXT_MUTED,TR("SELECT: lock screen","SELECT: bloquear tela"),230);
     ui_rounded_rect(400,SCREEN_H-60,230,48,10,COL_ELEVATED);
     ui_text_bold_clip(412,SCREEN_H-46,FS_SMALL,COL_TEXT_BRIGHT,TR("Camera lab (local)","Câmera (teste local)"),206);
     ui_rounded_rect(20,SCREEN_H-60,156,48,10,voice_audio_muted()?COL_RED:COL_ELEVATED);

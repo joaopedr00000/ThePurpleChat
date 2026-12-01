@@ -17,5 +17,5 @@ with ZipFile(sys.argv[1]) as z:
         kv[d[ko+k:e].decode()]=d[vo+v:vo+v+l].rstrip(b'\0')
     assert kv['TITLE_ID']==b'VDSC00001'
     assert kv['CATEGORY']==b'gd',kv['CATEGORY']
-    assert kv['APP_VER']==b'01.26'
-    print('Verified standard upgrade package: VDSC00001 gd 01.26, no secondary app')
+    assert kv['APP_VER']==b'01.27'
+    print('Verified standard upgrade package: VDSC00001 gd 01.27, no secondary app')
