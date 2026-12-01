@@ -208,6 +208,7 @@ static int rx_worker(SceSize sz, void *p)
     static int32_t sum[VA_FRAME_SAMPLES];
     unsigned buf_index=0,log_start=audio_ms(),output_start=audio_ms(),output_frames=0;
 
+    unsigned short_packets=0,other_packets=0,rtp_voice=0,self_packets=0;
     unsigned packets=0,outer=0,no_key=0,inner=0,decoded=0,outfail=0,ticks=0,late=0,plc=0,bad=0,overflow=0,work_max=0,over_budget=0;
     while (s_run) {
         int16_t *mix=buffers[buf_index++&1];memset(mix,0,VA_FRAME_SAMPLES*sizeof *mix);memset(sum,0,sizeof sum);
@@ -219,12 +220,13 @@ static int rx_worker(SceSize sz, void *p)
             int n = (int)recv(s_udp,pkt,sizeof pkt,0);
             if (n <= 0) break;
             packets++;
-            if (n < 12) continue;
+            if (n < 12) {short_packets++;continue;}
             int ptype = pkt[1] & 0x7F;
-            if (ptype != 120) continue;  // Discord Opus; never feed video/RTCP to decoder
+            if (ptype != 120) {other_packets++;continue;}
+            rtp_voice++;  // Discord Opus; never feed video/RTCP to decoder
             unsigned ssrc = ((unsigned)pkt[8] << 24) | ((unsigned)pkt[9] << 16) |
                             ((unsigned)pkt[10] << 8) | pkt[11];
-            if (ssrc == s_ssrc) continue;  // our own loopback
+            if (ssrc == s_ssrc) {self_packets++;continue;}  // our own loopback
             int plen = voice_packet_open(s_mode_id, s_key, pkt, (size_t)n, plain, sizeof plain);
             if (plen < 0) {outer++;continue;}  // auth fail / malformed
             const uint8_t *opus = plain; int olen = plen;
@@ -278,8 +280,10 @@ static int rx_worker(SceSize sz, void *p)
         else sceKernelDelayThread(20 * 1000);
         unsigned now=audio_ms();
         if(now-log_start>=5000){unsigned elapsed=now-output_start;console_logf("[voice-rx] mono PCM frames=%u elapsed_ms=%u effective_hz=%u",output_frames,elapsed,elapsed?(unsigned)((uint64_t)output_frames*1000/elapsed):0);console_logf("[voice-rx] work_max_ms=%u over_20ms=%u",work_max,over_budget);work_max=over_budget=0;log_start=now;output_start=now;output_frames=0;}
+        if((ticks+1)%250==0)console_logf("[voice-rx] packet_types short=%u other=%u voice_rtp=%u self=%u",short_packets,other_packets,rtp_voice,self_packets);
         if(++ticks%250==0)console_logf("[voice-rx] UDP=%u outer_fail=%u no_key=%u inner_fail=%u opus=%u out_fail=%u late=%u plc=%u bad=%u overflow=%u",packets,outer,no_key,inner,decoded,outfail,late,plc,bad,overflow);
     }
+    console_logf("[voice-rx] final packet_types short=%u other=%u voice_rtp=%u self=%u",short_packets,other_packets,rtp_voice,self_packets);
     console_logf("[voice-rx] final UDP=%u outer_fail=%u no_key=%u inner_fail=%u opus=%u out_fail=%u late=%u plc=%u bad=%u overflow=%u",packets,outer,no_key,inner,decoded,outfail,late,plc,bad,overflow);
     return 0;
 }

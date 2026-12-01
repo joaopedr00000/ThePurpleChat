@@ -435,6 +435,7 @@ dave_on_proposals(dave_session* s, const uint8_t* data, size_t len,
     auto next_state=*s->state;
     if(revoke){std::vector<bytes> refs;stream>>refs;for(const auto& ref:refs){bool found=false;for(auto it=queued.begin();it!=queued.end();++it)if(it->first==ref){queued.erase(it);found=true;break;}if(!found)return -1;}}
     else {std::vector<mlspp::MLSMessage> msgs;stream>>msgs;for(auto& m:msgs){auto validated=next_state.unwrap(m);auto ref=s->suite.ref(validated.authenticated_content());bool found=false;for(const auto& q:queued)if(q.first==ref)found=true;if(!found)queued.emplace_back(ref,m);}}
+    console_logf("[dave] proposals revoke=%d queued=%u epoch=%llu established=%d",(int)revoke,(unsigned)queued.size(),(unsigned long long)s->state->epoch(),(int)s->established);
     for(auto& q:queued)next_state.handle(q.second);
     if(queued.empty()){s->proposals.clear();s->pending_state.reset();*out_len=*wout_len=0;return 0;}
     // inline_tree=true so the emitted Welcome carries the ratchet tree; the join

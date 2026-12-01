@@ -392,7 +392,7 @@ static int udp_discover(const char *ip, int port, unsigned ssrc)
     dst.sin_addr.s_addr = inet_addr(ip);
     if (connect(s_udp, (struct sockaddr *)&dst, sizeof(dst)) < 0) return -1;
 
-    struct timeval tv = { 4, 0 };
+    struct timeval tv = { 2, 0 };
     setsockopt(s_udp, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
 
     unsigned char pkt[74]; memset(pkt, 0, sizeof(pkt));
@@ -401,16 +401,22 @@ static int udp_discover(const char *ip, int port, unsigned ssrc)
     pkt[4] = (ssrc >> 24) & 0xFF; pkt[5] = (ssrc >> 16) & 0xFF;
     pkt[6] = (ssrc >> 8) & 0xFF;  pkt[7] = ssrc & 0xFF;
 
-    net_lock();
-    int sent = (int)send(s_udp, pkt, sizeof(pkt), 0);
-    net_unlock();
-    if (sent != (int)sizeof(pkt)) return -1;
-
     unsigned char resp[74];
-    net_lock();
-    int got = (int)recv(s_udp, resp, sizeof(resp), 0);
-    net_unlock();
-    if (got < 74) { console_logf("[voice] udp discovery no reply (%d)", got); return -1; }
+    int got=-1,valid=0;
+    /* The dedicated voice socket needs no global HTTPS lock. Retry bounded
+       discovery on packet loss; never accept a different SSRC or malformed reply. */
+    for(int attempt=1;attempt<=3&&s_run;attempt++){
+        int sent=(int)send(s_udp,pkt,sizeof pkt,0);
+        if(sent!=(int)sizeof pkt){console_logf("[voice] discovery send attempt=%d result=%d",attempt,sent);continue;}
+        got=(int)recv(s_udp,resp,sizeof resp,0);
+        if(got==74&&resp[0]==0&&resp[1]==2&&resp[2]==0&&resp[3]==70&&
+           !memcmp(resp+4,pkt+4,4)&&memchr(resp+8,0,64)&&
+           (resp[72]||resp[73])&&inet_addr((const char*)resp+8)!=INADDR_NONE){
+            valid=1;console_logf("[voice] discovery success attempt=%d",attempt);break;
+        }
+        console_logf("[voice] discovery attempt=%d reply_bytes=%d",attempt,got);
+    }
+    if(!valid){console_logf("[voice] discovery exhausted");return -1;}
 
     // address is a NUL-terminated string at offset 8; port is BE16 at offset 72
     resp[71] = '\0';
@@ -509,11 +515,11 @@ retry:
     int64_t handshake_start=now_ms();
     while (s_run) {
         if(!net_is_connected()){recover=1;s_status="Wi-Fi lost";break;}
-        if(!s_connected&&now_ms()-handshake_start>30000){s_status="Voice handshake timeout";break;}
-        if(s_connected&&!s_media_ready&&now_ms()-handshake_start>45000){s_status="Voice encryption timeout";break;}
+        if(!s_connected&&now_ms()-handshake_start>30000){console_logf("[voice] transport handshake timeout");s_status="Voice handshake timeout";break;}
+        if(s_connected&&!s_media_ready&&now_ms()-handshake_start>45000){console_logf("[voice] encryption timeout elapsed_ms=%u",(unsigned)(now_ms()-handshake_start));s_status="Voice encryption timeout";break;}
         int is_bin = 0;
         int n = vws_read(ws, &buf, &cap, 500, &is_bin);
-        if (n < 0) { if(!net_is_connected())recover=1; if (s_run) console_logf("[voice] ws closed by server (pre-connect=%d)", !s_connected); break; }
+        if (n < 0) { if(!net_is_connected())recover=1; if (s_run) console_logf("[voice] ws closed code=%d pre_connect=%d media_ready=%d",ws_last_close_code(ws),!s_connected,s_media_ready); break; }
         if (n > 0 && is_bin) {  // binary frame (DAVE only)
             if(n>=3)seq_ack=((unsigned char)buf[0]<<8)|(unsigned char)buf[1];
 #if VOICE_DAVE_ENABLE

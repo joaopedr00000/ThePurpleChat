@@ -70,7 +70,7 @@ jobs:
             git -C /tmp/vita-toolchain fetch --depth 1 https://github.com/vitasdk/vita-toolchain.git fccf894c28651221d79de87b213f4cdc8f1e9104
             git -C /tmp/vita-toolchain checkout --detach FETCH_HEAD
             git -C /tmp/vita-toolchain submodule update --init --recursive --depth 1
-            curl -fL --retry 3 https://github.com/vitasdk/artifacts/releases/download/libelf-0.8.13/libelf-0.8.13.tar.gz -o /tmp/libelf.tar.gz
+            curl -fL --retry 4 --retry-all-errors --connect-timeout 15 --max-time 90 "https://github.com/vitasdk/artifacts/releases/download/libelf-0.8.13/libelf-0.8.13.tar.gz?build=$(date +%s)" -o /tmp/libelf.tar.gz
             echo "591a9b4ec81c1f2042a97aa60564e0cb79d041c52faa7416acb38bc95bd2c76d  /tmp/libelf.tar.gz" | sha256sum -c -
             tar -xf /tmp/libelf.tar.gz -C /tmp
             (
