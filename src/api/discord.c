@@ -339,6 +339,32 @@ void discord_call_summary(message *out,const char *ended_timestamp,int ended)
     else snprintf(out->content,sizeof out->content,"%s - %02llu:%02llu",TR("Call ended","Chamada encerrada"),sec/60,sec%60);
 }
 
+
+/* Build preview URLs only on the Discord media proxy, preserving the signed
+ * query. Never append resize parameters to a signed original download URL. */
+static int attachment_preview(json_t *a,int kind,int w,int h,int maxd,char *out,size_t cap){
+    const char *p=json_string_value(json_object_get(a,"proxy_url"));
+    const char *url=json_string_value(json_object_get(a,"url"));
+    out[0]=0;
+    if(p&&!strncmp(p,"https://media.discordapp.net/",sizeof("https://media.discordapp.net/")-1)){
+        if(w<1||h<1){w=320;h=kind==2?180:240;}
+        if(w>maxd){h=(int)((long long)h*maxd/w);w=maxd;}
+        if(h>maxd){w=(int)((long long)w*maxd/h);h=maxd;}
+        if(w<1)w=1;if(h<1)h=1;
+        const char *name=json_string_value(json_object_get(a,"filename"));
+        const char *ct=json_string_value(json_object_get(a,"content_type"));
+        const char *ext=name?strrchr(name,'.'):NULL;
+        int gif=kind==1&&((ct&&!strncmp(ct,"image/gif",9))||(ext&&!strcasecmp(ext,".gif")));
+        int n=snprintf(out,cap,"%s%cwidth=%d&height=%d%s",p,strchr(p,'?')?'&':'?',w,h,gif?"":"&format=png");
+        if(n>=0&&(size_t)n<cap)return 1;
+        out[0]=0;
+    }
+    if(kind==1&&url&&!strncmp(url,"https://cdn.discordapp.com/attachments/",sizeof("https://cdn.discordapp.com/attachments/")-1)&&strlen(url)<cap){
+        snprintf(out,cap,"%s",url);return 1;
+    }
+    return 0;
+}
+
 void discord_json_to_message(json_t *m, message *out)
 {
     memset(out, 0, sizeof(*out));
@@ -397,6 +423,13 @@ void discord_json_to_message(json_t *m, message *out)
             snprintf(ma->id,sizeof ma->id,"%s",id);
             snprintf(ma->name,sizeof ma->name,"%s",name?name:"Attachment");
             ma->size=(long long)json_integer_value(json_object_get(a,"size"));
+            const char *ct=json_string_value(json_object_get(a,"content_type"));
+            const char *ext=name?strrchr(name,'.'):NULL;
+            if((ct&&!strncmp(ct,"image/",6))||(ext&&(!strcasecmp(ext,".png")||!strcasecmp(ext,".jpg")||!strcasecmp(ext,".jpeg")||!strcasecmp(ext,".gif")||!strcasecmp(ext,".webp"))))ma->media_kind=1;
+            else if((ct&&!strncmp(ct,"video/",6))||(ext&&(!strcasecmp(ext,".mp4")||!strcasecmp(ext,".webm")||!strcasecmp(ext,".mov")||!strcasecmp(ext,".m4v")||!strcasecmp(ext,".mkv")||!strcasecmp(ext,".avi"))))ma->media_kind=2;
+            ma->width=(int)json_integer_value(json_object_get(a,"width"));
+            ma->height=(int)json_integer_value(json_object_get(a,"height"));
+            if(ma->media_kind)attachment_preview(a,ma->media_kind,ma->width,ma->height,400,ma->preview,sizeof ma->preview);
         }
         if(count>0)console_dbgf("[attachments] received=%d stored=%d",(int)count,out->attachment_count);
     }
@@ -729,6 +762,33 @@ static int attachment_id_valid(const char *s) {
     size_t n=s?strlen(s):0;
     return n>0 && n<24 && strspn(s,"0123456789")==n;
 }
+
+int discord_resolve_attachment_media(const char *cid,const char *mid,const char *aid,int kind,
+                                    const char *token,const char *ca,char *preview,size_t pc,
+                                    char *original,size_t oc){
+    if(pc)preview[0]=0;if(oc)original[0]=0;
+    if(!attachment_id_valid(cid)||!attachment_id_valid(mid)||!attachment_id_valid(aid))return -2;
+    char api[192],*resp=NULL;
+    snprintf(api,sizeof api,DISCORD_API_BASE "/channels/%s/messages/%s",cid,mid);
+    long code=rest_call("GET",api,NULL,token,ca,&resp);
+    if(code!=200||!resp){free(resp);return code==200?-2:(int)code;}
+    json_error_t err;json_t *root=json_loads(resp,0,&err);free(resp);
+    if(!root)return -2;
+    json_t *atts=json_object_get(root,"attachments"),*entry;
+    size_t i;int rc=-2;
+    json_array_foreach(atts,i,entry){
+        const char *id=json_string_value(json_object_get(entry,"id"));
+        if(!id||strcmp(id,aid))continue;
+        const char *url=json_string_value(json_object_get(entry,"url"));
+        if(url&&!strncmp(url,"https://cdn.discordapp.com/attachments/",sizeof("https://cdn.discordapp.com/attachments/")-1)&&strlen(url)<oc)snprintf(original,oc,"%s",url);
+        attachment_preview(entry,kind,(int)json_integer_value(json_object_get(entry,"width")),(int)json_integer_value(json_object_get(entry,"height")),1280,preview,pc);
+        rc=(preview[0]||original[0])?200:-2;break;
+    }
+    json_decref(root);
+    console_logf("[media] refresh result=%d",rc);
+    return rc;
+}
+
 static int attachment_name_valid(const char *s) {
     if(!s || !*s || strlen(s)>255 || !strcmp(s,".") || !strcmp(s,".."))return 0;
     for(const unsigned char *p=(const unsigned char*)s;*p;p++)
@@ -745,7 +805,7 @@ int discord_download_attachment(const char *cid,const char *mid,const char *aid,
         if(progress&&!progress(0,0,ctx))return -4;
         char *resp=NULL;
         long code=rest_call("GET",api,NULL,token,ca,&resp);
-        if(code!=200||!resp){free(resp);return code==200?-2:(int)code;}
+        if(code!=200||!resp){console_logf("[attachments] metadata HTTP=%ld",code);free(resp);return code==200?-2:(int)code;}
         json_error_t err;
         json_t *root=json_loads(resp,0,&err);free(resp);
         if(!root)return -2;
@@ -776,7 +836,7 @@ int discord_download_attachment(const char *cid,const char *mid,const char *aid,
             return -5; // never overwrite an existing file
         }
         SceUID fd=sceIoOpen(part,SCE_O_WRONLY|SCE_O_CREAT|SCE_O_EXCL,0600);
-        if(fd<0){json_decref(root);return -3;}
+        if(fd<0){console_logf("[attachments] open part failed rc=%d",fd);json_decref(root);return -3;}
         long http=0;
         net_lock();
         int rc=https_download_discord_file(url,ca,fd,size,&http,progress,ctx);

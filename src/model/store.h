@@ -66,8 +66,8 @@ typedef struct {
 #define MAX_REACTIONS 16
 #define MAX_POLL_ANSWERS 10
 #define MAX_ATTACHMENTS 10
-// Keep only stable metadata in the message cache, never signed download URLs.
-typedef struct { char id[24], name[128]; long long size; } message_attachment;
+// Stable identity for downloads; transient in-memory proxy preview only.
+typedef struct { char id[24], name[128]; long long size; int media_kind,width,height; char preview[768]; } message_attachment;
 
 typedef struct {
     char name[64];  // unicode emoji chars, or custom-emoji name

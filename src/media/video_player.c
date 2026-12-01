@@ -4,6 +4,7 @@
 #include "net_common.h"
 #include "console.h"
 #include "ui/ui.h"
+#include "ui/phosphor.h"
 #include "ui/theme.h"
 #include "model/settings.h"
 #include <psp2/ctrl.h>
@@ -178,8 +179,9 @@ static int tapped(void)
     return sceTouchPeek(SCE_TOUCH_PORT_FRONT, &td, 1) >= 0 && td.reportNum > 0;
 }
 
-void video_play(const char *url, const char *cacert_path)
+int video_play_attachment(const char *url, const char *cacert_path,int can_download)
 {
+    int download_requested=0;float zoom=1.0f;
     // Dim the chat behind a "Loading video" overlay during the blocking download.
     for (int f = 0; f < 2; f++) {  // both display buffers
         vita2d_start_drawing();
@@ -196,15 +198,15 @@ void video_play(const char *url, const char *cacert_path)
     net_lock();
     int rc = https_get_mbedtls(url, cacert_path, &data, &n, &http, VID_MAX_BYTES);
     net_unlock();
-    if (rc != 0 || !data) { console_logf("[vid] fetch fail rc=%d http=%ld", rc, http); return; }
+    if (rc != 0 || !data) { console_logf("[vid] fetch fail rc=%d http=%ld", rc, http); return 0; }
 
     // 2. Demux.
     mp4_video mv;
     if (mp4_parse(data, n, &mv) != 0 || mv.num_samples < 1 || !mv.sps || !mv.pps) {
-        console_logf("[vid] demux fail"); free(data); return;
+        console_logf("[vid] demux fail"); free(data); return 0;
     }
     int W = mv.width, H = mv.height;
-    if(W<=0||H<=0||W>1920||H>1088||mv.nal_length_size<1||mv.nal_length_size>4){mp4_free(&mv);free(data);return;}
+    if(W<=0||H<=0||W>1920||H>1088||mv.nal_length_size<1||mv.nal_length_size>4){mp4_free(&mv);free(data);return 0;}
     console_dbgf("[vid] %dx%d samples=%d nal=%d", W, H, mv.num_samples, mv.nal_length_size);
 
     // 3. Decoder setup. The HW AVC decoder needs multiple-of-16 dimensions;
@@ -274,6 +276,8 @@ void video_play(const char *url, const char *cacert_path)
     while(!closed){
         SceCtrlData cur={0};sceCtrlPeekBufferPositive(0,&cur,1);unsigned press=cur.buttons&~prev;prev=cur.buttons;
         if(press&SCE_CTRL_CIRCLE)break;
+        if(can_download&&(press&SCE_CTRL_TRIANGLE)){download_requested=1;break;}
+        if(press&SCE_CTRL_RTRIGGER)zoom+=0.5f;if(press&SCE_CTRL_LTRIGGER)zoom-=0.5f;
         long long want=-1;
         if(press&SCE_CTRL_LEFT)want=position-10000;
         if(press&SCE_CTRL_RIGHT)want=position+10000;
@@ -282,10 +286,14 @@ void video_play(const char *url, const char *cacert_path)
         SceTouchData td={0};int touching=sceTouchPeek(SCE_TOUCH_PORT_FRONT,&td,1)>=0&&td.reportNum>0;
         if(touching&&!was_touch){int x=td.report[0].x*SCREEN_W/1920,y=td.report[0].y*SCREEN_H/1088;
             if(x>884&&y<62)break;
-            if(y>=444&&y<478&&x>=32&&x<=928)want=(long long)(x-32)*duration/896;
+            if(y<62&&can_download&&x>=810){download_requested=1;break;}
+            if(y<62&&x>=730&&x<800)zoom+=0.5f;
+            else if(y<62&&x>=650&&x<730)zoom-=0.5f;
+            else if(y>=444&&y<478&&x>=32&&x<=928)want=(long long)(x-32)*duration/896;
             else if(y>=478){if(x<160)want=position-10000;else if(x<340)toggle=1;else if(x<520)want=position+10000;else if(x<700)want=0;else break;}
             else toggle=1;
         }was_touch=touching;
+        if(zoom<1)zoom=1;if(zoom>3)zoom=3;
         if(toggle){if(i>=mv.num_samples)want=0;paused=!paused;anchor=sceKernelGetProcessTimeWide()/1000ULL-position;__atomic_store_n(&actx.paused,paused,__ATOMIC_RELEASE);}
         if(want!=-1){
             if(want<0)want=0;if(want>=duration)want=duration>0?duration-1:0;
@@ -349,10 +357,13 @@ void video_play(const char *url, const char *cacert_path)
         if(seek_target>=0){seek_target=-1;anchor=sceKernelGetProcessTimeWide()/1000ULL-position;__atomic_store_n(&actx.paused,paused,__ATOMIC_RELEASE);}
         else position=pts[i];
         }
-        float sx=960.0f/W,sy=440.0f/H,sc=sx<sy?sx:sy;
+        float sx=960.0f/W,sy=440.0f/H,sc=(sx<sy?sx:sy)*zoom;
         int dw=(int)(W*sc),dh=(int)(H*sc);
         vita2d_start_drawing();vita2d_clear_screen();ui_rect(0,0,SCREEN_W,SCREEN_H,RGBA8(0,0,0,255));
         if(have_frame)vita2d_draw_texture_scale(tex,(960-dw)/2,(440-dh)/2,sc,sc);
+        ui_rounded_rect(650,10,72,40,8,COL_ELEVATED);ui_text(672,16,FS_BODY,COL_WHITE,"-");
+        ui_rounded_rect(730,10,72,40,8,COL_ELEVATED);ui_text(752,16,FS_BODY,COL_WHITE,"+");
+        if(can_download){ui_rounded_rect(810,10,72,40,8,COL_ELEVATED);pi_draw(PI_ARROW_DOWN,846,30,26,COL_WHITE);}
         ui_rounded_rect(890,10,56,40,8,COL_ELEVATED);ui_text(908,16,FS_BODY,COL_WHITE,"X");
         ui_rect(0,440,960,104,COL_SIDEBAR);
         ui_rounded_rect(32,455,896,8,4,COL_ELEVATED);int fill=duration?(int)(896*position/duration):0;if(fill>0)ui_rounded_rect(32,455,fill,8,4,COL_BLURPLE);vita2d_draw_fill_circle(32+fill,459,8,COL_WHITE);
@@ -386,4 +397,6 @@ cleanup:
     mp4_free(&mv);
     free(data);
     console_dbgf("[vid] done");
+    return download_requested;
 }
+void video_play(const char *url,const char *ca){(void)video_play_attachment(url,ca,0);}

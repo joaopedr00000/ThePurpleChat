@@ -35,6 +35,9 @@ int discord_get_me(const char *token, const char *cacert_path,
 int discord_get_messages(const char *channel_id, const char *around_id,
                          const char *token, const char *cacert_path,unsigned generation);
 // Loads older history before before_id; prepends. Returns the count prepended.
+int discord_resolve_attachment_media(const char *cid,const char *mid,const char *aid,int kind,
+                                    const char *token,const char *ca,char *preview,size_t pc,
+                                    char *original,size_t oc);
 int discord_download_attachment(const char *cid,const char *mid,const char *aid,
                                 const char *token,const char *ca,
                                 int (*progress)(long long,long long,void*),void *ctx);
