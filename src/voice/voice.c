@@ -167,7 +167,18 @@ static int64_t now_ms(void)
 }
 
 int         voice_active(void)     { return s_active&&s_run; }
-unsigned voice_elapsed_seconds(void){if(!voice_active()||!__atomic_load_n(&s_call_clock_set,__ATOMIC_ACQUIRE))return 0;return ((unsigned)now_ms()-__atomic_load_n(&s_call_started_ms,__ATOMIC_RELAXED))/1000u;}
+static unsigned voice_clock_ms(void){return (unsigned)(sceKernelGetSystemTimeWide()/1000ULL);}
+int voice_clock_started(void){return voice_active()&&__atomic_load_n(&s_call_clock_set,__ATOMIC_ACQUIRE);}
+unsigned voice_elapsed_seconds(void){if(!voice_clock_started())return 0;return (voice_clock_ms()-__atomic_load_n(&s_call_started_ms,__ATOMIC_RELAXED))/1000u;}
+/* Only the first successful transport starts the clock and entry sound.
+ * MLS rekeys, an empty roster and automatic reconnects do not reset it. */
+static void voice_start_clock(void){
+    if(__atomic_load_n(&s_call_clock_set,__ATOMIC_ACQUIRE))return;
+    __atomic_store_n(&s_call_started_ms,voice_clock_ms(),__ATOMIC_RELAXED);
+    __atomic_store_n(&s_call_clock_set,1,__ATOMIC_RELEASE);
+    sounds_ring(0);sounds_play(SOUND_JOIN);
+    console_logf("[voice] call clock started at transport ready");
+}
 int voice_session_running(void){return s_active&&s_run;}
 int         voice_connected(void)  { return s_connected; }
 int voice_media_ready(void){return s_media_ready&&s_connected;}
@@ -534,7 +545,6 @@ retry:
             if(now_ms()-media_wait_start>45000){console_logf("[voice] encryption timeout continuous_ms=%u",(unsigned)(now_ms()-media_wait_start));s_status="Voice encryption timeout";break;}
         }else if(s_media_ready&&s_connected){
             media_wait_start=0;
-            if(!__atomic_load_n(&s_call_clock_set,__ATOMIC_ACQUIRE)){__atomic_store_n(&s_call_started_ms,(unsigned)now_ms(),__ATOMIC_RELAXED);__atomic_store_n(&s_call_clock_set,1,__ATOMIC_RELEASE);}
         }
         int is_bin = 0;
         int n = vws_read(ws, &buf, &cap, 500, &is_bin);
@@ -625,7 +635,7 @@ retry:
                         if(ar==0){memcpy(audio_key,s_secret,32);audio_started=1;}
                         else{audio_started=0;s_status="Audio init failed";console_logf("[voice] audio start failed");}
                     }
-                    if(audio_started){s_connected=1;s_status="Transport ready";if(!had_call){had_call=1;sounds_ring(0);sounds_play(SOUND_JOIN);}
+                    if(audio_started){s_connected=1;s_status="Transport ready";if(!had_call){had_call=1;voice_start_clock();}
                     }
                 } else if (op == 11) {
 #if VOICE_DAVE_ENABLE

@@ -3687,7 +3687,7 @@ static void draw_sidebar(guild *g, bool home)
                 unsigned c=voice_media_ready()?COL_GREEN:COL_TEXT_MUTED;
                 pi_draw(PI_SPEAKER_HIGH,SIDE_X+24,y+24,23,c);
                 unsigned sec=voice_elapsed_seconds();char dur[20];
-                if(!voice_media_ready())snprintf(dur,sizeof dur,"--:--");else snprintf(dur,sizeof dur,"%02u:%02u",sec/60,sec%60);
+                if(!voice_clock_started())snprintf(dur,sizeof dur,"--:--");else if(sec>=3600)snprintf(dur,sizeof dur,"%u:%02u:%02u",sec/3600,(sec/60)%60,sec%60);else snprintf(dur,sizeof dur,"%02u:%02u",sec/60,sec%60);
                 int dw=ui_text_w(FS_TINY,dur);ui_text(SIDE_X+SIDE_W-12-dw,y+14,FS_TINY,c,dur);
                 ui_text_clip(SIDE_X+40,text_y,FS_CHANNEL,col,row->ch->name,SIDE_W-58-dw);
                 for(int i=0;i<sidebar_voice_n;i++){
@@ -6406,6 +6406,8 @@ static void draw_call_compact(int x,int w){
     s_call_compact_rect[0]=x;s_call_compact_rect[1]=y;s_call_compact_rect[2]=w;s_call_compact_rect[3]=CALL_COMPACT_H;
     ui_rect(x,y,w,CALL_COMPACT_H,RGBA8(12,12,15,255));
     const char *status=voice_outgoing_waiting()?TR("Calling...","Chamando..."):voice_media_ready()?TR("Voice connected","Chamada conectada"):voice_status();
+    char status_clock[160];
+    if(voice_clock_started()){unsigned sec=voice_elapsed_seconds();snprintf(status_clock,sizeof status_clock,"%s | %02u:%02u",status,sec/60,sec%60);status=status_clock;}
     call_center_text(cx,y+5,FS_TINY,COL_TEXT_MUTED,status,w-12);
     call_tile tiles[12];int n=call_tiles(voice_channel_id(),tiles,12);
     int shown=n>4?4:n,step=w/(shown?shown:1);if(step>100)step=100;
@@ -6426,7 +6428,10 @@ static void draw_call_panel(void){
     ui_rect(0,0,SCREEN_W,SCREEN_H,RGBA8(12,12,15,255));
     char name[80],uid[24],av[40];call_channel_info(voice_channel_id(),name,uid,av);
     ui_text_bold_clip(24,18,FS_TITLE,COL_TEXT_BRIGHT,name,660);
-    ui_text_clip(24,52,FS_BODY,COL_TEXT_MUTED,voice_outgoing_waiting()?TR("Calling... waiting for answer","Chamando... aguardando resposta"):voice_status(),SCREEN_W-244);
+    const char *call_status=voice_outgoing_waiting()?TR("Calling... waiting for answer","Chamando... aguardando resposta"):voice_status();
+    char clock_status[160];
+    if(voice_clock_started()){unsigned sec=voice_elapsed_seconds();if(sec>=3600)snprintf(clock_status,sizeof clock_status,"%s | %u:%02u:%02u",call_status,sec/3600,(sec/60)%60,sec%60);else snprintf(clock_status,sizeof clock_status,"%s | %02u:%02u",call_status,sec/60,sec%60);call_status=clock_status;}
+    ui_text_clip(24,52,FS_BODY,COL_TEXT_MUTED,call_status,SCREEN_W-244);
     if(voice_media_ready()){ui_rounded_rect(704,10,168,44,9,COL_ELEVATED);ui_text_clip(714,23,FS_SMALL,COL_TEXT_BRIGHT,TR("Lock screen","Bloquear tela"),148);}
     ui_rounded_rect(SCREEN_W-76,10,60,44,9,COL_ELEVATED);pi_draw(PI_CARET_LEFT,SCREEN_W-46,32,26,COL_TEXT_BRIGHT);
     int ping=voice_ping_ms();char quality[96];if(ping>=0)snprintf(quality,sizeof quality,"RTT %d ms",ping);else snprintf(quality,sizeof quality,"RTT --");
