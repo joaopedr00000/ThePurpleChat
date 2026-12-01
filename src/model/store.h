@@ -75,6 +75,11 @@ typedef struct {
 #define MAX_REACTIONS 16
 #define MAX_POLL_ANSWERS 10
 #define MAX_ATTACHMENTS 10
+#define MAX_BOT_CONTROLS 8
+#define MAX_BOT_OPTIONS 25
+typedef struct {char label[101],value[101];bool selected;} bot_option;
+typedef struct {char custom_id[101],label[101],url[384];unsigned char type,style,disabled,first,count,min,max;} bot_control;
+typedef struct {char application[24];unsigned flags;int count,options;bot_control controls[MAX_BOT_CONTROLS];bot_option values[MAX_BOT_OPTIONS];} bot_components;
 typedef struct {char id[24],name[144],preview[768],original[768];long long size;int kind,w,h;} message_attachment;
 
 typedef struct {
@@ -130,6 +135,7 @@ typedef struct {
     // side with the previous inline field.
     int  embed_field_count;
     struct { char name[96]; char value[240]; bool inline_; } embed_fields[8];
+    bot_components bot;
     bool pending;  // optimistic local echo not yet confirmed
     // Poll (message.poll). Answers carry live vote counts + whether we voted.
     bool has_poll;

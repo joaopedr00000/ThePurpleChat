@@ -31,6 +31,9 @@ static char          s_cacert[256];
 static const char   *s_status = "Idle";
 
 static char   s_session_id[64];
+static unsigned s_session_lock;
+static void session_set(const char *s){while(__atomic_exchange_n(&s_session_lock,1,__ATOMIC_ACQUIRE))sceKernelDelayThread(1000);snprintf(s_session_id,sizeof s_session_id,"%s",s?s:"");__atomic_store_n(&s_session_lock,0,__ATOMIC_RELEASE);}
+int gateway_session_copy(char *out,unsigned cap){if(!out||!cap)return 0;while(__atomic_exchange_n(&s_session_lock,1,__ATOMIC_ACQUIRE))sceKernelDelayThread(1000);snprintf(out,cap,"%s",s_session_id);__atomic_store_n(&s_session_lock,0,__ATOMIC_RELEASE);return out[0]!=0;}
 static char   s_resume_url[256];
 static int    s_seq = -1;
 
@@ -959,7 +962,7 @@ static int handle_big_message(char *buf, int len)
             char sid[64], rurl2[256];
             jt_gets(dd, "session_id", sid, sizeof sid);
             jt_gets(dd, "resume_gateway_url", rurl2, sizeof rurl2);
-            if (sid[0])   snprintf(s_session_id, sizeof s_session_id, "%s", sid);
+            if (sid[0])   session_set(sid);
             if (rurl2[0]) snprintf(s_resume_url,  sizeof s_resume_url,  "%s", rurl2);
             console_dbgf("[gw] READY %d bytes -> jsmn %d tokens in %lld ms (parse core %d)",
                          len, r, (long long)(now_ms() - t0), sceKernelGetCpuId());
@@ -1304,6 +1307,7 @@ static void parse_message_update(json_t *d)
             handled=1;break;
         }
         if(!handled&&content)store_update_message(id,content);
+        if(json_object_get(d,"components"))for(int i=0;i<count;i++)if(!strcmp(msgs[i].id,id)){discord_parse_components(d,&msgs[i]);store_touch();break;}
     }
     store_unlock();
 }
@@ -1612,7 +1616,7 @@ static int run_connection(bool resuming)
                     if (t && strcmp(t, "READY") == 0) {
                         const char *sid = json_string_value(json_object_get(d, "session_id"));
                         const char *rurl2 = json_string_value(json_object_get(d, "resume_gateway_url"));
-                        if (sid) snprintf(s_session_id, sizeof(s_session_id), "%s", sid);
+                        if (sid) session_set(sid);
                         if (rurl2) snprintf(s_resume_url, sizeof(s_resume_url), "%s", rurl2);
                         #ifdef TPC_BG_LAB4
                         store_lock();store_set_ready(true);store_unlock();
@@ -1796,7 +1800,7 @@ static int worker(SceSize args, void *argp)
         int r = run_connection(resuming);
         if (r == 0 || r == 3) break;  // clean stop, or fatal (dead token)
         resuming = (r == 1);
-        if (r == 2) { s_seq = -1; s_session_id[0] = 0; s_resume_url[0] = 0; }
+        if (r == 2) { s_seq = -1; session_set(NULL); s_resume_url[0] = 0; }
         if (s_made_progress) backoff_ms = 1000;
         // Back off before reconnecting. Sleep in small slices so gateway_stop()
         // is honoured promptly.
@@ -1812,7 +1816,7 @@ int gateway_start(const char *token, const char *cacert_path)
 {
     snprintf(s_token, sizeof(s_token), "%s", token);
     snprintf(s_cacert, sizeof(s_cacert), "%s", cacert_path);
-    s_seq = -1; s_session_id[0] = 0; s_resume_url[0] = 0;
+    s_seq = -1; session_set(NULL); s_resume_url[0] = 0;
     s_auth_failed = false; s_made_progress = false;
     s_run = true;
     // Pin the worker to CPU core 2 (main/render is on core 0) so the CPU-bound

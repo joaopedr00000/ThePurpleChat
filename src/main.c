@@ -32,6 +32,7 @@
 #include "voice/voice_audio.h"
 #ifdef TPC_INTEGRATED_BG
 #include "bg_lab4/protocol.h"
+#include "party_lab/foreground.h"
 #ifndef TPC_SHELL_VOICE_UI
 #include <psp2/bgapputil.h>
 #endif
@@ -585,6 +586,7 @@ static void bg_handoff(void){
     if(rc<0){console_logf("[bg-handoff] module rc=%d",rc);browser_notify(TR("Background module failed","Falha no modulo de segundo plano"));return;}
     #endif
     req.peer_count=voice_peer_audio_snapshot(req.peers,VOICE_PEER_AUDIO_MAX);
+    tpc_fg_publish(0);
     voice_set_muted(1);voice_leave();gateway_stop();tokenstore_lock();nl_wipe(g_token,sizeof g_token);
     sceIoRemove(BG4_STOP);sceIoRemove(BG4_READY);sceIoRemove(BG4_MEDIA);sceIoRemove(BG4_FAILED);sceIoRemove(BG4_ACTIVE);
     req.issued=sceKernelGetSystemTimeWide();
@@ -636,6 +638,7 @@ int main(void)
         }
     }
     #ifdef TPC_INTEGRATED_BG
+    tpc_fg_publish(0);sceIoMkdir(BG4_DIR,0777);
     bg_screen();
     /* A dead or suspended service must not regain microphone access after UI restart. */
     if(bg4_exists(BG4_ACTIVE)){unsigned char one=1;bg4_write(BG4_STOP,&one,1);}
@@ -745,6 +748,9 @@ int main(void)
     unsigned long long perf_start=clock_ms(),perf_pump=0,perf_draw=0,perf_swap=0;
     bool call_screen_locked=false,call_screen_guard=false;
     uint64_t call_power_next=0,call_unlock_start=0;
+#ifdef TPC_INTEGRATED_BG
+    uint64_t fg_next=0;unsigned fg_prev=0;
+#endif
     for (;;) {
         // Reclaim retired textures only after the preceding GPU scene completed.
         console_pump();
@@ -775,6 +781,10 @@ int main(void)
         /* Prevent only the automatic suspend timer while a call is active.
          * Do not disable the physical power button or modify system settings. */
         uint64_t power_now=(uint64_t)sceKernelGetSystemTimeWide();
+#ifdef TPC_INTEGRATED_BG
+        unsigned fg=g_state==ST_HOME&&voice_active()?(voice_media_ready()?2u:1u):0u;
+        if(fg!=fg_prev||(fg&&power_now>=fg_next)){tpc_fg_publish(fg);fg_prev=fg;fg_next=power_now+2000000ULL;}
+#endif
         if(voice_active()){
             if(power_now>=call_power_next){
                 int pr=sceKernelPowerTick(SCE_KERNEL_POWER_TICK_DISABLE_AUTO_SUSPEND);

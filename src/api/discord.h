@@ -172,6 +172,8 @@ int discord_forward_message(const char *to_channel_id, const char *from_channel_
                             const char *cacert_path);
 
 void discord_json_to_message(json_t *m, message *out);
+void discord_parse_components(json_t *m,message *out);
+int discord_component_submit(const char *cid,const char *gid,const char *mid,const bot_components *bot,int index,unsigned selected,const char *session,const char *token,const char *ca);
 void discord_call_summary(message *out,const char *ended_timestamp,int ended);
 void discord_call_participants(message *out,json_t *call);
 

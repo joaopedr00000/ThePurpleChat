@@ -372,6 +372,61 @@ static void parse_attachment(json_t *a,message_attachment *m,int maxdim){
     if(m->kind==1&&!m->preview[0])snprintf(m->preview,sizeof m->preview,"%s",m->original);
 }
 
+static void bot_copy(char *dst,size_t cap,json_t *obj,const char *key){
+ const char *v=json_string_value(json_object_get(obj,key));if(v&&strlen(v)<cap)snprintf(dst,cap,"%s",v);
+}
+static int bot_id(const char *id){size_t n=strlen(id);if(n<15||n>22)return 0;for(size_t i=0;i<n;i++)if(id[i]<'0'||id[i]>'9')return 0;return 1;}
+static void bot_tree(json_t *arr,message *m,int depth){
+ if(!json_is_array(arr)||depth>5)return;
+ size_t i;json_t *x;json_array_foreach(arr,i,x){
+  int type=(int)json_integer_value(json_object_get(x,"type"));
+  if(type==1||type==9||type==17){bot_tree(json_object_get(x,"components"),m,depth+1);json_t *side=json_object_get(x,"accessory");if(json_is_object(side)){json_t *one=json_array();if(one){json_array_append(one,side);bot_tree(one,m,depth+1);json_decref(one);}}continue;}
+  if(type==10){const char *v=json_string_value(json_object_get(x,"content"));if(v){size_t n=strlen(m->content);if(n+2<sizeof m->content)snprintf(m->content+n,sizeof m->content-n,"%s%s",n?"\n":"",v);}continue;}
+  if((type!=2&&type!=3)||m->bot.count>=MAX_BOT_CONTROLS)continue;
+  bot_control *c=&m->bot.controls[m->bot.count];memset(c,0,sizeof *c);
+  c->type=type;c->style=(unsigned char)json_integer_value(json_object_get(x,"style"));c->disabled=json_is_true(json_object_get(x,"disabled"));
+  bot_copy(c->custom_id,sizeof c->custom_id,x,"custom_id");bot_copy(c->label,sizeof c->label,x,type==2?"label":"placeholder");bot_copy(c->url,sizeof c->url,x,"url");
+  if(!c->label[0]){bot_copy(c->label,sizeof c->label,json_object_get(x,"emoji"),"name");if(!c->label[0])snprintf(c->label,sizeof c->label,"%s",type==2?"Button":"Select");}
+  if(type==2){if(c->style==5){if(strncmp(c->url,"https://",8)&&strncmp(c->url,"http://",7))c->disabled=1;}else if(c->style<1||c->style>4||!c->custom_id[0])c->disabled=1;}
+  else{
+   json_t *options=json_object_get(x,"options");size_t count=json_array_size(options);
+   int min=json_object_get(x,"min_values")?(int)json_integer_value(json_object_get(x,"min_values")):1;
+   int max=json_object_get(x,"max_values")?(int)json_integer_value(json_object_get(x,"max_values")):1;
+   if(!c->custom_id[0]||!count||count>(size_t)(MAX_BOT_OPTIONS-m->bot.options)||min<0||max<1||min>max||max>(int)count)c->disabled=1;
+   else{c->first=m->bot.options;c->count=count;c->min=min;c->max=max;
+    size_t k;json_t *opt;json_array_foreach(options,k,opt){bot_option *o=&m->bot.values[m->bot.options++];bot_copy(o->label,sizeof o->label,opt,"label");bot_copy(o->value,sizeof o->value,opt,"value");o->selected=json_is_true(json_object_get(opt,"default"));if(!o->value[0])c->disabled=1;}
+   }
+  }
+  m->bot.count++;
+ }
+}
+void discord_parse_components(json_t *m,message *out){
+ json_t *arr=json_object_get(m,"components");if(!arr)return;
+ char app[24];snprintf(app,sizeof app,"%s",out->bot.application);unsigned flags=out->bot.flags;
+ memset(&out->bot,0,sizeof out->bot);
+ bot_copy(out->bot.application,sizeof out->bot.application,m,"application_id");
+ if(!out->bot.application[0])bot_copy(out->bot.application,sizeof out->bot.application,json_object_get(m,"application"),"id");
+ if(!out->bot.application[0])snprintf(out->bot.application,sizeof out->bot.application,"%s",app);
+ if(!out->bot.application[0]&&out->is_bot&&!json_object_get(m,"webhook_id"))snprintf(out->bot.application,sizeof out->bot.application,"%s",out->author_id);
+ out->bot.flags=json_object_get(m,"flags")?(unsigned)json_integer_value(json_object_get(m,"flags")):flags;
+ if(out->bot.flags&(1u<<15))out->content[0]=0;
+ bot_tree(arr,out,0);
+}
+int discord_component_submit(const char *cid,const char *gid,const char *mid,const bot_components *bot,int index,unsigned selected,const char *session,const char *token,const char *ca){
+ if(!bot||index<0||index>=bot->count||index>=MAX_BOT_CONTROLS||!bot_id(cid)||!bot_id(mid)||!bot_id(bot->application)||!session||!session[0])return -1;
+ const bot_control *c=&bot->controls[index];if(c->disabled||!c->custom_id[0]||(c->type!=2&&c->type!=3)||c->style==5)return -1;
+ json_t *body=json_object(),*data=json_object();if(!body||!data){if(body)json_decref(body);if(data)json_decref(data);return -1;}
+ json_object_set_new(body,"type",json_integer(3));json_object_set_new(body,"application_id",json_string(bot->application));json_object_set_new(body,"channel_id",json_string(cid));json_object_set_new(body,"message_id",json_string(mid));json_object_set_new(body,"session_id",json_string(session));json_object_set_new(body,"message_flags",json_integer(bot->flags));
+ if(gid&&bot_id(gid))json_object_set_new(body,"guild_id",json_string(gid));
+ json_object_set_new(data,"component_type",json_integer(c->type));json_object_set_new(data,"custom_id",json_string(c->custom_id));
+ if(c->type==3){json_t *values=json_array();int n=0;if(!values||c->count>25||c->first+c->count>bot->options){if(values)json_decref(values);json_decref(data);json_decref(body);return -1;}
+  for(int k=0;k<c->count;k++)if(selected&(1u<<k)){json_array_append_new(values,json_string(bot->values[c->first+k].value));n++;}
+  if(n<c->min||n>c->max){json_decref(values);json_decref(data);json_decref(body);return -1;}json_object_set_new(data,"values",values);
+ }
+ json_object_set_new(body,"data",data);char *payload=json_dumps(body,JSON_COMPACT);json_decref(body);if(!payload)return -1;
+ int rc=(int)rest_call("POST",DISCORD_API_BASE "/interactions",payload,token,ca,NULL);free(payload);return rc;
+}
+
 void discord_json_to_message(json_t *m, message *out)
 {
     memset(out, 0, sizeof(*out));
@@ -609,7 +664,8 @@ void discord_json_to_message(json_t *m, message *out)
         json_t *e=json_array_get(embeds,0);const char *u=json_string_value(json_object_get(e,"url"));
         snprintf(out->content,sizeof out->content,"%s",u&&u[0]?u:TR("Preview unavailable","Previa indisponivel"));
     }
-    if(!out->content[0]&&!out->has_image&&!out->has_file&&!out->has_video&&!out->has_embed&&json_array_size(json_object_get(m,"components")))snprintf(out->content,sizeof out->content,"%s",TR("Interactive content (not supported)","Conteudo interativo (nao suportado)"));
+    discord_parse_components(m,out);
+    if(!out->content[0]&&!out->has_image&&!out->has_file&&!out->has_video&&!out->has_embed&&!out->bot.count&&json_array_size(json_object_get(m,"components")))snprintf(out->content,sizeof out->content,"%s",TR("Unsupported interactive content","Conteudo interativo nao suportado"));
     // Rich invite tile: detect a discord.gg / .../invite/ link in the content.
     {
         static const char *marks[] = { "discord.gg/", "discord.com/invite/",

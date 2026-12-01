@@ -11,6 +11,7 @@ void gateway_stop(void);
 // True after a 4004 close (the saved token is no longer valid).
 bool gateway_auth_failed(void);
 const char *gateway_status(void);
+int gateway_session_copy(char *out,unsigned cap);
 
 // Op 14 member-list request for a guild+channel; the worker thread sends it.
 void gateway_request_members(const char *guild_id, const char *channel_id);

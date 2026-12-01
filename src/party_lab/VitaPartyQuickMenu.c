@@ -3,6 +3,7 @@
  * ABI from Ibrahim778/QuickMenuReborn (MIT); only documented functions.
  * This button tests the resident Bridge, not a live Discord call. */
 #include "common.h"
+#include "foreground.h"
 #include <psp2/kernel/sysmem.h>
 #define LOG PARTY_DIR "/quickmenu-" TPC_LAB_VERSION ".log"
 #define EARLY "ur0:tai/TPC-quickmenu-" TPC_LAB_VERSION ".log"
@@ -45,7 +46,7 @@ static void fail_request(const char *msg){
 static int load_voice(SceSize argc,void *args){
     (void)argc;(void)args;
     sceIoMkdir("ux0:data/discord",0777);sceIoMkdir(BG,0777);
-    sceIoRemove(READY);sceIoRemove(REQ);sceIoRemove(ACTIVE);sceIoRemove(MEDIA);
+    sceIoRemove(READY);sceIoRemove(REQ);sceIoRemove(ACTIVE);sceIoRemove(MEDIA);sceIoRemove(TPC_FG_FILE);
     party_write(READY,TPC_LAB_VERSION);
     state_log("[loader] ready for real Discord voice handoff\n");
     while(__atomic_load_n(&loader_state,__ATOMIC_ACQUIRE)){
@@ -77,7 +78,8 @@ static int load_voice(SceSize argc,void *args){
     sceIoRemove(READY);return 0;
 }
 static void on_load(const char *id){
-    const char *label=party_exists(MEDIA)?"Discord - End voice call":party_exists(ACTIVE)||fresh_request()?"Discord - Stop connecting":party_exists(FAILED)?"Discord - Voice failed (log)":"Discord - No active call";
+    int fg=tpc_fg_status();
+    const char *label=party_exists(MEDIA)?"Discord - End voice call":party_exists(ACTIVE)||fresh_request()?"Discord - Stop connecting":fg==2?"Discord - Call in app (Play to transfer)":fg==1?"Discord - Connecting in app":party_exists(FAILED)?"Discord - Voice failed (log)":"Discord - No active call";
     QuickMenuRebornSetWidgetLabel(id,label);
 }
 static void on_press(const char *id,SceInt32 hash,SceInt32 event,void *user){

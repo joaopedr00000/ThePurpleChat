@@ -2611,10 +2611,70 @@ static void open_forward(const char *src_cid, const char *src_mid);
 // action-menu items in display order; draw_action_menu builds s_menu_acts[]
 // and menu_do dispatches on it
 enum { ACT_REACT, ACT_REPLY, ACT_THREAD, ACT_FORWARD, ACT_PIN, ACT_COPY, ACT_COPYLINK,
-       ACT_PUBLISH, ACT_EDIT, ACT_DELETE, ACT_AUDIO, ACT_DOWNLOAD };
-static int s_menu_acts[12];
+       ACT_PUBLISH, ACT_EDIT, ACT_DELETE, ACT_AUDIO, ACT_DOWNLOAD, ACT_BOT };
+static int s_menu_acts[14];
 static int menu_has_download(void){int found=0,n=0;store_lock();message *ms=store_messages(&n);for(int i=0;i<n;i++)if(!strcmp(ms[i].id,s_act_msg)){found=ms[i].has_attachments;break;}store_unlock();return found;}
 static int menu_audio_attachment(char *url,char *name){int found=0,n=0;store_lock();message *ms=store_messages(&n);for(int i=0;i<n;i++)if(!strcmp(ms[i].id,s_act_msg)&&ms[i].has_audio){if(url)snprintf(url,600,"%s",ms[i].video_url);if(name)snprintf(name,96,"%s",ms[i].file_name);found=1;break;}store_unlock();return found;}
+static bot_components s_bot;
+static char s_bot_mid[24],s_bot_cid[24],s_bot_gid[24];
+static int s_bot_index=-1,s_bot_scroll;
+static unsigned s_bot_selected;
+static int s_bot_busy;
+typedef struct {bot_components bot;char mid[24],cid[24],gid[24],session[64],token[128],ca[256];int index;unsigned selected;} bot_job;
+static int bot_menu_available(void){
+ int n=0,found=0;store_lock();message *ms=store_messages(&n);for(int i=0;i<n;i++)if(!strcmp(ms[i].id,s_act_msg)){found=ms[i].bot.count>0;break;}store_unlock();return found;
+}
+static void bot_menu_open(void){
+ int n=0,found=0;store_lock();message *ms=store_messages(&n);for(int i=0;i<n;i++)if(!strcmp(ms[i].id,s_act_msg)&&ms[i].bot.count){s_bot=ms[i].bot;snprintf(s_bot_mid,sizeof s_bot_mid,"%s",ms[i].id);snprintf(s_bot_cid,sizeof s_bot_cid,"%s",ms[i].channel_id[0]?ms[i].channel_id:s_open_ch.id);found=1;break;}store_unlock();
+ if(!found){s_menu=0;return;}snprintf(s_bot_gid,sizeof s_bot_gid,"%s",s_cur_guild_id);
+ s_bot_index=-1;s_bot_scroll=0;s_menu=4;s_menu_sel=0;s_menu_rows=s_bot.count;
+}
+static int bot_worker(SceSize sz,void *p){
+ (void)sz;bot_job *j=*(bot_job**)p;int rc=discord_component_submit(j->cid,j->gid,j->mid,&j->bot,j->index,j->selected,j->session,j->token,j->ca);
+ console_logf("[bot] interaction HTTP=%d",rc);volatile char *v=j->token;for(unsigned k=0;k<sizeof j->token;k++)v[k]=0;free(j);
+ __atomic_store_n(&s_act_result,rc,__ATOMIC_RELAXED);__atomic_store_n(&s_act_done,3,__ATOMIC_RELEASE);__atomic_store_n(&s_bot_busy,0,__ATOMIC_RELEASE);return sceKernelExitDeleteThread(0);
+}
+static void bot_send(int index,unsigned selected){
+ if(__atomic_exchange_n(&s_bot_busy,1,__ATOMIC_ACQ_REL)){set_toast(TR("Interaction busy","Interacao ocupada"));return;}
+ bot_job *j=calloc(1,sizeof *j);if(!j)goto fail;
+ int n=0,ok=0;store_lock();message *ms=store_messages(&n);
+ for(int k=0;k<n;k++)if(!strcmp(ms[k].id,s_bot_mid)&&!strcmp(store_open_channel(),s_bot_cid)&&!memcmp(&ms[k].bot,&s_bot,sizeof s_bot)){ok=1;break;}
+ store_unlock();
+ if(!ok||!gateway_session_copy(j->session,sizeof j->session)){free(j);goto fail;}
+ j->bot=s_bot;j->index=index;j->selected=selected;snprintf(j->mid,sizeof j->mid,"%s",s_bot_mid);snprintf(j->cid,sizeof j->cid,"%s",s_bot_cid);snprintf(j->gid,sizeof j->gid,"%s",s_bot_gid);snprintf(j->token,sizeof j->token,"%s",s_token);snprintf(j->ca,sizeof j->ca,"%s",s_cacert);
+ SceUID th=sceKernelCreateThread("cl_bot_click",bot_worker,0x60,0x40000,0,SCE_KERNEL_CPU_MASK_USER_1,NULL);
+ if(th>=0&&sceKernelStartThread(th,sizeof j,&j)>=0){s_menu=0;set_toast(TR("Interaction processing","Interacao em processamento"));return;}
+ if(th>=0)sceKernelDeleteThread(th);volatile char *v=j->token;for(unsigned k=0;k<sizeof j->token;k++)v[k]=0;free(j);
+fail:__atomic_store_n(&s_bot_busy,0,__ATOMIC_RELEASE);set_toast(TR("Interaction unavailable; reopen controls","Interacao indisponivel; reabra os controles"));
+}
+static void bot_menu_pick(int index){
+ if(index<0||index>=s_menu_rows)return;
+ if(s_bot_index<0){bot_control *c=&s_bot.controls[index];if(c->disabled)return;
+  if(c->type==2){if(c->style==5){int rc=clipboard_set_utf8(c->url);s_menu=0;set_toast(rc>=0?TR("Link copied","Link copiado"):TR("Copy failed","Falha ao copiar"));}else bot_send(index,0);return;}
+  s_bot_index=index;s_bot_selected=0;for(int k=0;k<c->count;k++)if(s_bot.values[c->first+k].selected)s_bot_selected|=1u<<k;
+  s_menu_sel=0;s_bot_scroll=0;s_menu_rows=c->count+1;return;
+ }
+ bot_control *c=&s_bot.controls[s_bot_index];
+ if(index==c->count){int n=__builtin_popcount(s_bot_selected);if(n>=c->min&&n<=c->max)bot_send(s_bot_index,s_bot_selected);else set_toast(TR("Select the required number of options","Selecione a quantidade exigida"));return;}
+ unsigned bit=1u<<index;
+ if(c->max==1)s_bot_selected=(s_bot_selected&bit)?0:bit;
+ else if(s_bot_selected&bit)s_bot_selected&=~bit;
+ else if(__builtin_popcount(s_bot_selected)<c->max)s_bot_selected|=bit;
+}
+static void draw_bot_menu(void){
+ if(s_menu_sel<s_bot_scroll)s_bot_scroll=s_menu_sel;
+ if(s_menu_sel>=s_bot_scroll+10)s_bot_scroll=s_menu_sel-9;
+ int x=170,y=38,w=620,h=42+10*44+8;
+ s_menu_rx=x;s_menu_ry=y;s_menu_rw=w;s_menu_rh=h;s_menu_rowh=44;
+ ui_rounded_rect(x,y,w,h,12,COL_ELEVATED);
+ ui_text_bold_clip(x+16,y+10,FS_HEADER,COL_TEXT_BRIGHT,s_bot_index<0?TR("Bot controls","Controles do bot"):TR("Select options and confirm","Selecione as opcoes e confirme"),w-32);
+ for(int row=0;row<10;row++){int k=s_bot_scroll+row;if(k>=s_menu_rows)break;int yy=y+42+row*44;char label[160];unsigned color=COL_TEXT;
+  if(s_bot_index<0){bot_control *c=&s_bot.controls[k];snprintf(label,sizeof label,"%s%s",c->label,c->disabled?" [off]":c->type==3?" >":c->style==5?" [link]":"");if(c->disabled)color=COL_TEXT_MUTED;}
+  else{bot_control *c=&s_bot.controls[s_bot_index];if(k==c->count)snprintf(label,sizeof label,"%s",TR("Confirm selection","Confirmar selecao"));else snprintf(label,sizeof label,"[%c] %s",s_bot_selected&(1u<<k)?'x':' ',s_bot.values[c->first+k].label);}
+  ui_rounded_rect(x+8,yy,w-16,40,6,k==s_menu_sel?COL_SELECTED:COL_SIDEBAR);ui_text_clip(x+18,yy+9,FS_BODY,color,label,w-36);
+ }
+}
+
 static void menu_do(int sel)
 {
     // target the channel being viewed (thread/forum post != sidebar selection)
@@ -2622,6 +2682,7 @@ static void menu_do(int sel)
     if (!cid || !cid[0] || !s_act_msg[0]) { s_menu = 0; return; }
     if (sel < 0 || sel >= s_menu_rows) { s_menu = 0; return; }
     switch (s_menu_acts[sel]) {
+    case ACT_BOT:bot_menu_open();return;
     case ACT_DOWNLOAD:s_menu=0;start_message_download(cid,s_act_msg);return;
     case ACT_AUDIO:{char url[600],name[96];s_menu=0;if(menu_audio_attachment(url,name)&&!audio_player_open(url,name,s_cacert))set_toast(TR("Audio unavailable","Áudio indisponível"));return;}
     case ACT_REACT: s_emoji_compose=false; s_menu = 2; s_menu_sel = 0; return;  // emoji picker
@@ -2799,7 +2860,7 @@ void browser_input(unsigned pressed, unsigned held, int ly)
     int gr=__atomic_exchange_n(&s_group_result,0,__ATOMIC_ACQ_REL);if(gr){if(gr>=200&&gr<300&&s_group_open_id[0]&&!strcmp(s_group_owner,store_me_id())){channel c;int ok=0;store_lock();channel *ch=store_find_channel(s_group_open_id);if(ch){c=*ch;ok=1;}store_unlock();if(ok){s_group_mode=0;s_friends_open=false;s_guild=-1;s_pending_open=false;s_cur_guild_id[0]=0;open_channel(&c);}}else set_toast(TR("Group creation failed","Falha ao criar grupo"));s_group_open_id[0]=0;}
     int poll_result=__atomic_exchange_n(&s_poll_result,0,__ATOMIC_ACQ_REL);if(poll_result){char m[96];snprintf(m,sizeof m,"%s (HTTP %d)",poll_result>=200&&poll_result<300?TR("Poll created","Enquete criada"):TR("Poll failed","Falha na enquete"),poll_result);set_toast(m);}
     int completed=__atomic_exchange_n(&s_act_done,0,__ATOMIC_ACQ_REL);
-    if(completed){int rc=__atomic_load_n(&s_act_result,__ATOMIC_RELAXED);char msg[96];snprintf(msg,sizeof msg,"%s: %s (HTTP %d)",completed==1?TR("Reaction","Reação"):TR("Forward","Encaminhar"),rc>=200&&rc<300?"OK":TR("failed","falhou"),rc);set_toast(msg);}
+    if(completed){int rc=__atomic_load_n(&s_act_result,__ATOMIC_RELAXED);char msg[96];snprintf(msg,sizeof msg,"%s: %s (HTTP %d)",completed==1?TR("Reaction","Reação"):completed==3?TR("Bot interaction","Interacao do bot"):TR("Forward","Encaminhar"),rc>=200&&rc<300?"OK":TR("failed","falhou"),rc);set_toast(msg);}
     if(s_inbox_mode==1){notification_input(pressed);return;}
     if(s_inbox_mode==2){inbox_input(pressed);return;}
     // compose is modal: ignore app buttons while the inline keyboard is up
@@ -2937,6 +2998,7 @@ void browser_input(unsigned pressed, unsigned held, int ly)
         }
         if (pressed & SCE_CTRL_CROSS) {
             if (s_menu == 1) menu_do(s_menu_sel);
+            else if(s_menu==4)bot_menu_pick(s_menu_sel);
             else if (s_menu == 2 && s_menu_sel == 6) { s_menu = 3; s_emoji_scroll = 0; s_menu_sel = 0; }
             else menu_react(s_menu_sel);
         }
@@ -3345,7 +3407,8 @@ void browser_touch(int x, int y, int dy, bool tap)
         if (s_menu == 1) {
             int row = (y - (s_menu_ry + 6)) / s_menu_rowh;
             if (row >= 0 && row < s_menu_rows) menu_do(row);
-        } else if (s_menu == 2) {  // quick row + expand cell
+        } else if(s_menu==4){int row=(y-s_menu_ry-42)/s_menu_rowh;if(y>=s_menu_ry+42&&row>=0&&row<10){int index=s_bot_scroll+row;if(index<s_menu_rows){s_menu_sel=index;bot_menu_pick(index);}}}
+        else if (s_menu == 2) {  // quick row + expand cell
             int col = (x - (s_menu_rx + 6)) / s_menu_rowh;
             if (col == 6) { s_menu = 3; s_emoji_scroll = 0; s_menu_sel = 0; }  // expand
             else if (col >= 0 && col < 6) menu_react(col);
@@ -4816,7 +4879,7 @@ static void draw_messages(void)
     // (embed/attachment-only). Consecutive same-author normals share one header.
     #define MSG_IS_SYSTEM(m) ((m).type == 7 || \
         ((m).content[0] == '\0' && !(m).has_image && !(m).has_file && \
-         !(m).has_embed && !(m).has_poll && !(m).has_video && !(m).has_invite))
+         !(m).has_embed && !(m).has_poll && !(m).has_video && !(m).has_invite && !(m).bot.count))
 
     // Block heights cached; recomputed only when the message set changes.
     static int      s_bh[MAX_MESSAGES];
@@ -4857,6 +4920,7 @@ static void draw_messages(void)
             for(int k=0;k<msgs[i].attachment_count;k++)imgh+=attachment_height(&msgs[i].attachments[k],tw,NULL,NULL);
             if (msgs[i].has_invite) imgh += INV_TILE_H + 8;
             if (msgs[i].has_poll) imgh += poll_height(&msgs[i], tw) + 8;
+            if(msgs[i].bot.count)imgh+=48;
             if (msgs[i].reaction_count)
                 imgh += draw_reactions(0, 0, &msgs[i], tw, false) + 8;
             if (sys) s_bh[i] = FS_SMALL+(compact?6:12);
@@ -4995,6 +5059,7 @@ static void draw_messages(void)
                                           cy += INV_TILE_H + 8; }
                 if (msgs[i].has_poll) { draw_poll(txt_x, cy + 4, &msgs[i], tw);
                                         cy += poll_height(&msgs[i], tw) + 8; }
+                if(msgs[i].bot.count){ui_rounded_rect(txt_x,cy+4,tw,40,6,COL_BLURPLE);ui_text_clip(txt_x+10,cy+12,FS_BODY,COL_WHITE,TR("Bot controls - open message menu","Controles do bot - abrir menu da mensagem"),tw-20);cy+=48;}
                 if (msgs[i].reaction_count)
                     draw_reactions(txt_x, cy + 4, &msgs[i], tw, true);
             } else {
@@ -5077,6 +5142,7 @@ static void draw_messages(void)
                                           cy += INV_TILE_H + 8; }
                 if (msgs[i].has_poll) { draw_poll(txt_x, cy + 4, &msgs[i], tw);
                                         cy += poll_height(&msgs[i], tw) + 8; }
+                if(msgs[i].bot.count){ui_rounded_rect(txt_x,cy+4,tw,40,6,COL_BLURPLE);ui_text_clip(txt_x+10,cy+12,FS_BODY,COL_WHITE,TR("Bot controls - open message menu","Controles do bot - abrir menu da mensagem"),tw-20);cy+=48;}
                 if (msgs[i].reaction_count)
                     draw_reactions(txt_x, cy + 4, &msgs[i], tw, true);
             }
@@ -5167,8 +5233,9 @@ static void draw_action_menu(void)
 {
     if (!s_menu) return;
     if (s_menu == 1) {
-        const char *items[12]; int n = 0;
+        const char *items[14]; int n = 0;
         #define ADD_ACT(lbl, code) do { items[n] = (lbl); s_menu_acts[n] = (code); n++; } while (0)
+        if(bot_menu_available())ADD_ACT(TR("Bot controls","Controles do bot"),ACT_BOT);
         if(menu_has_download())ADD_ACT(TR("Download attachments","Baixar anexos"), ACT_DOWNLOAD);
         if(menu_audio_attachment(NULL,NULL))ADD_ACT(TR("Play audio","Reproduzir áudio"), ACT_AUDIO);
         ADD_ACT(TR("Add Reaction","Adicionar reação"), ACT_REACT);
@@ -5223,6 +5290,7 @@ static void draw_action_menu(void)
         int ex = x + 6 + 6 * cell;  // expand cell -> full grid
         ui_rounded_rect(ex, yy + 6, cell, cell, 6, s_menu_sel == 6 ? COL_SELECTED : COL_BLURPLE);
         ui_text_bold(ex + cell / 2 - 5, yy + 6 + cell / 2 - 13, FS_HEADER, COL_WHITE, "\xE2\x80\xBA");  // chevron
+    } else if(s_menu==4){draw_bot_menu();
     } else if (s_menu == 3) {
         // Full emoji grid: fixed size, scrollable, clipped so cells never spill.
         // Scroll is driven by drag / D-pad; the draw only clamps it to range.
