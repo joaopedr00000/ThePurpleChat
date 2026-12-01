@@ -41,14 +41,17 @@ static int read_offer(tpc_auth_header *h){
     return n==sizeof *h&&h->magic==TPC_BG_MAGIC&&h->mic<=1&&now>=h->issued&&now-h->issued<30000000ULL&&tpc_auth_name_valid(h->auth_name);
 }
 static int fresh_request(void){tpc_auth_header h;return read_offer(&h);}
-static void fail_request(const char *msg){state_log(msg);sceIoRemove(REQ);party_write(FAILED,"1");}
+static void fail_request(const char *msg,const char *reason){state_log(msg);party_write(FAILED,reason);sceIoRemove(REQ);}
 static int receive_offer(const tpc_auth_header *h,tpc_auth_payload *auth){
     SceUID block=sceKernelOpenMemBlock(h->auth_name,TPC_AUTH_OPEN_FLAGS);
-    if(block<0){char msg[100];sceClibSnprintf(msg,sizeof msg,"[loader] RAM open rc=%08x\n",(unsigned)block);state_log(msg);return 0;}
+    if(block<0){char msg[100];sceClibSnprintf(msg,sizeof msg,"[loader] RAM open rc=%08x\n",(unsigned)block);state_log(msg);return -1;}
     void *base=NULL;int ok=0;
-    if(sceKernelGetMemBlockBase(block,&base)>=0&&base){
+    int base_rc=sceKernelGetMemBlockBase(block,&base);char diag[128];
+    if(base_rc>=0&&base){
         SceKernelMemBlockInfo info;sceClibMemset(&info,0,sizeof info);info.size=sizeof info;
-        if(sceKernelGetMemBlockInfoByAddr(base,&info)>=0&&info.mappedSize>=sizeof(tpc_auth_block)){
+        int info_rc=sceKernelGetMemBlockInfoByAddr(base,&info);
+        sceClibSnprintf(diag,sizeof diag,"[loader] RAM info rc=%08x size=%u\n",(unsigned)info_rc,(unsigned)info.mappedSize);state_log(diag);
+        if(info_rc>=0&&info.mappedSize>=sizeof(tpc_auth_block)){
             tpc_auth_block *p=base;
             if(tpc_auth_state(p)==TPC_AUTH_OFFER&&p->magic==TPC_AUTH_MAGIC&&p->issued==h->issued&&tpc_auth_token_valid(p->token)){
                 auth->issued=h->issued;sceClibMemcpy(auth->token,p->token,sizeof auth->token);
@@ -61,6 +64,7 @@ static int receive_offer(const tpc_auth_header *h,tpc_auth_payload *auth){
             }
         }
     }
+    if(base_rc<0||!base){sceClibSnprintf(diag,sizeof diag,"[loader] RAM base rc=%08x\n",(unsigned)base_rc);state_log(diag);}
     sceKernelCloseMemBlock(block);if(!ok)tpc_auth_wipe(auth,sizeof *auth);
     return ok;
 }
@@ -73,15 +77,16 @@ static int load_voice(SceSize argc,void *args){
     while(__atomic_load_n(&loader_state,__ATOMIC_ACQUIRE)){
         tpc_auth_header h;
         if(read_offer(&h)){
-            if(attempted)fail_request("[loader] voice module already attempted this boot; reboot required\n");
+            if(attempted)fail_request("[loader] voice module already attempted this boot; reboot required\n","B");
             else {
                 SceKernelFreeMemorySizeInfo mem;sceClibMemset(&mem,0,sizeof mem);mem.size=sizeof mem;
                 int rc=sceKernelGetFreeMemorySize(&mem);char msg[160];
                 sceClibSnprintf(msg,sizeof msg,"[loader] preflight rc=%08x user=%d\n",(unsigned)rc,mem.size_user);state_log(msg);
-                if(rc<0||mem.size_user<24*1024*1024)fail_request("[loader] insufficient free USER_RW for voice core (24 MiB floor)\n");
+                if(rc<0||mem.size_user<24*1024*1024)fail_request("[loader] insufficient free USER_RW for voice core (24 MiB floor)\n","M");
                 else {
                     tpc_auth_payload auth;sceClibMemset(&auth,0,sizeof auth);
-                    if(!receive_offer(&h,&auth))fail_request("[loader] RAM authorization failed or cancelled\n");
+                    int accepted=receive_offer(&h,&auth);
+                    if(accepted<=0)fail_request("[loader] RAM authorization failed or cancelled\n",accepted<0?"O":"A");
                     else {
                         sceKernelDelayThread(1000000);
                         if(fresh_request()&&!party_exists(STOP)){
@@ -89,9 +94,9 @@ static int load_voice(SceSize argc,void *args){
                             int mod=sceKernelLoadStartModule("ur0:tai/VitaPartyVoice.suprx",sizeof auth,&auth,0,NULL,&status);
                             tpc_auth_wipe(&auth,sizeof auth);
                             sceClibSnprintf(msg,sizeof msg,"[loader] voice load=%08x start=%08x\n",(unsigned)mod,(unsigned)status);state_log(msg);
-                            if(mod<0||status<0)fail_request("[loader] voice module rejected\n");
-                            else {for(int j=0;j<60&&party_exists(REQ)&&!party_exists(FAILED);j++)sceKernelDelayThread(100000);if(party_exists(REQ))fail_request("[loader] core did not consume request\n");}
-                        }else fail_request("[loader] transfer expired or stopped\n");
+                            if(mod<0||status<0)fail_request("[loader] voice module rejected\n","L");
+                            else {for(int j=0;j<60&&party_exists(REQ)&&!party_exists(FAILED);j++)sceKernelDelayThread(100000);if(party_exists(REQ))fail_request("[loader] core did not consume request\n","C");}
+                        }else fail_request("[loader] transfer expired or stopped\n","T");
                     }
                     tpc_auth_wipe(&auth,sizeof auth);
                 }

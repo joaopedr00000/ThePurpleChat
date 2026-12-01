@@ -1,0 +1,3 @@
+# 01.54 — background handoff diagnostics
+
+Publish request.bin via same-directory rename only after a full write/sync/close, preventing the polling loader from seeing an incomplete request. Allow 10 seconds for acknowledgment. Report explicit low-memory (M), prior attempt (B), shared-memory open (O), authorization (A), and timeout/other failures. Log only reason code, state, memory sizes and result codes; never token, name or account IDs. The 24 MiB floor, RAM-only credentials, and fail-closed behavior are unchanged. Update the bundled plugins and reboot before testing. This fixes a possible request race, not proof of the device-specific refusal's cause. Verify with actual QuickMenu logs and hardware.

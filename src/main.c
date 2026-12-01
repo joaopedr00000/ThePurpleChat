@@ -607,13 +607,18 @@ static void bg_handoff(void){
     req.issued=sceKernelGetSystemTimeWide();tpc_auth_block *auth=NULL;
     SceUID block=bg_auth_offer(&req,&auth);
     if(block<0){console_logf("[bg-handoff] RAM offer allocation rc=%08x",(unsigned)block);browser_notify(TR("Voice transfer memory unavailable","Memoria para transferencia indisponivel"));return;}
-    if(!bg4_write(BG4_REQUEST,&req,sizeof req)){bg_auth_release(block,auth);browser_notify(TR("Could not request transfer","Falha ao solicitar transferencia"));return;}
-    uint64_t until=sceKernelGetSystemTimeWide()+6000000ULL;
+    /* Publish complete requests atomically: the shell polls this path. */
+    const char *tmp=BG4_DIR "/request.tmp";sceIoRemove(tmp);
+    if(!bg4_write(tmp,&req,sizeof req)||sceIoRename(tmp,BG4_REQUEST)<0){sceIoRemove(tmp);bg_auth_release(block,auth);browser_notify(TR("Could not request transfer","Falha ao solicitar transferencia"));return;}
+    uint64_t until=sceKernelGetSystemTimeWide()+10000000ULL;
     while(sceKernelGetSystemTimeWide()<until&&tpc_auth_state(auth)==TPC_AUTH_OFFER&&!bg4_exists(BG4_FAILED))sceKernelDelayThread(50000);
     if(tpc_auth_state(auth)!=TPC_AUTH_ACK||bg4_exists(BG4_FAILED)||!voice_media_ready()){
+        char reason=0;bg4_read(BG4_FAILED,&reason,1);
+        unsigned state=tpc_auth_state(auth);int media=voice_media_ready();
         tpc_auth_set(auth,TPC_AUTH_CANCEL);sceIoRemove(BG4_REQUEST);bg_auth_release(block,auth);
-        console_logf("[bg-handoff] shell did not accept RAM offer; keeping call");
-        browser_notify(TR("Transfer not accepted; call kept in app","Transferencia recusada; chamada mantida no app"));return;
+        console_logf("[bg-handoff] rejected reason=%u state=%u media=%d; keeping call",(unsigned)(unsigned char)reason,state,media);
+        const char *msg=reason=='M'?TR("Not enough free RAM; call kept","RAM insuficiente; chamada mantida"):reason=='B'?TR("Restart Vita before retrying; call kept","Reinicie o Vita antes de tentar; chamada mantida"):reason=='O'?TR("Shell RAM open failed; call kept","Falha ao abrir RAM no Shell; chamada mantida"):reason=='A'?TR("RAM authorization failed; call kept","Falha na autorizacao RAM; chamada mantida"):!media?TR("Voice disconnected during transfer","Voz desconectou durante a transferencia"):TR("Transfer timeout or refused; call kept","Transferencia sem resposta ou recusada; chamada mantida");
+        browser_notify(msg);return;
     }
     /* The resident loader has copied the session into private RAM and
        accepted the memory preflight. Only now release foreground voice. */
