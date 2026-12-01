@@ -12,7 +12,7 @@
 static SceUID worker=-1;
 static unsigned running;
 static void memory_snapshot(const char *stage) {
-    SceKernelFreeMemorySizeInfo m={0};m.size=sizeof m;
+    SceKernelFreeMemorySizeInfo m;sceClibMemset(&m,0,sizeof m);m.size=sizeof m;
     int rc=sceKernelGetFreeMemorySize(&m);char line[256];
     sceClibSnprintf(line,sizeof line,"[bridge] %s t_us=%llu free_rc=%08x user=%d cdram=%d phycont=%d\n",stage,(unsigned long long)sceKernelGetSystemTimeWide(),(unsigned)rc,m.size_user,m.size_cdram,m.size_phycont);
     party_log(LOG,line);

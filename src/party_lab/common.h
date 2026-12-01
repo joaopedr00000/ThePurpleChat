@@ -11,7 +11,7 @@
 #include <stdint.h>
 #define PARTY_DIR "ux0:data/discord/party-lab"
 static inline int party_shell(void) {
-    tai_module_info_t m={0};m.size=sizeof m;
+    tai_module_info_t m;sceClibMemset(&m,0,sizeof m);m.size=sizeof m;
     return taiGetModuleInfo("SceShell",&m)>=0;
 }
 static inline int party_exists(const char *path) {

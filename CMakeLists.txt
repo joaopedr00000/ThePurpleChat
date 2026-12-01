@@ -16,7 +16,7 @@ include("${VITASDK}/share/vita.cmake" REQUIRED)
 ## App identity ---------------------------------------------------------------
 set(VITA_APP_NAME  "Discord")
 set(VITA_TITLEID   "VDSC00001")
-set(VITA_VERSION   "01.38" CACHE STRING "Monotonic VPK APP_VER (NN.NN)")
+set(VITA_VERSION   "01.39" CACHE STRING "Monotonic VPK APP_VER (NN.NN)")
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_CXX_STANDARD 17)
@@ -256,7 +256,7 @@ if(TPC_PARTY_LABS)
     add_executable(${lab}_elf src/party_lab/${lab}.c)
     target_compile_options(${lab}_elf PRIVATE -Os -ffunction-sections -fdata-sections)
     target_link_options(${lab}_elf PRIVATE -nostartfiles -nodefaultlibs -Wl,-e,module_start -Wl,--gc-sections)
-    target_link_libraries(${lab}_elf SceLibKernel_stub SceKernelThreadMgr_stub SceKernelModulemgr_stub SceProcessmgr_stub SceIofilemgr_stub SceAudio_stub SceAudioIn_stub taihen_stub gcc)
+    target_link_libraries(${lab}_elf SceLibKernel_stub SceKernelThreadMgr_stub SceKernelModulemgr_stub SceProcessmgr_stub SceIofilemgr_stub SceSysmem_stub SceAudio_stub SceAudioIn_stub taihen_stub gcc)
     add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/${lab}.suprx"
       COMMAND ${VITA_ELF_CREATE} -e "${CMAKE_SOURCE_DIR}/src/party_lab/${lab}.yml" $<TARGET_FILE:${lab}_elf> "${CMAKE_CURRENT_BINARY_DIR}/${lab}.velf"
       COMMAND ${VITA_MAKE_FSELF} -c "${CMAKE_CURRENT_BINARY_DIR}/${lab}.velf" "${CMAKE_CURRENT_BINARY_DIR}/${lab}.suprx"

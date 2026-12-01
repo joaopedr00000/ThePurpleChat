@@ -86,6 +86,7 @@ jobs:
             test -x "$converter"
             bash scripts/build_dave.sh
             cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE="$VITASDK/share/vita.toolchain.cmake" -DVITA_ELF_CREATE="$converter" -DVOICE_JOIN_ENABLE="$1" -DVOICE_DAVE_ENABLE="$1" -DVD_UNSAFE_VPK="$2" -DTPC_INTEGRATED_BG="$3" -DVD_NOTICE_PUBLIC_KEY="$VD_NOTICE_PUBLIC_KEY"
+            cmake --build build --target VitaPartyBridge_self VitaPartyQuickMenu_self -j2
             cmake --build build --target discord -j2
             arm-vita-eabi-readelf -r build/discord > build/relocations.txt
             if [ "$3" = ON ]; then cmake --build build --target tpc_bg_service_self tpc_bg_param -j2; fi
