@@ -1,4 +1,6 @@
 import struct,sys
+from verify_version import expected_version
+expected = expected_version()
 from zipfile import ZipFile
 with ZipFile(sys.argv[1]) as z:
     assert z.testzip() is None
@@ -17,5 +19,5 @@ with ZipFile(sys.argv[1]) as z:
         kv[d[ko+k:e].decode()]=d[vo+v:vo+v+l].rstrip(b'\0')
     assert kv['TITLE_ID']==b'VDSC00001'
     assert kv['CATEGORY']==b'gd',kv['CATEGORY']
-    assert kv['APP_VER']==b'01.29'
-    print('Verified standard upgrade package: VDSC00001 gd 01.29, no secondary app')
+    assert kv['APP_VER']==expected.encode('ascii'), (kv['APP_VER'], expected)
+    print(f'Verified standard upgrade package: VDSC00001 gd {expected}, no secondary app')

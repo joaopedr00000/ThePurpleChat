@@ -102,10 +102,12 @@ jobs:
           ' bash "$voice" "$unsafe" "$bg"
           test -s build/discord.vpk
           python3 scripts/verify_modern_assets.py build/discord.vpk
+          expected_ver=$(sed -n 's/^VITA_VERSION:STRING=//p' build/CMakeCache.txt)
+          [[ "$expected_ver" =~ ^[0-9]{2}\.[0-9]{2}$ ]]
           if [ "$bg" = ON ]; then
-            python3 scripts/verify_bg4_package.py build/discord.vpk
+            python3 scripts/verify_bg4_package.py build/discord.vpk "$expected_ver"
           else
-            python3 scripts/verify_foreground_package.py build/discord.vpk
+            python3 scripts/verify_foreground_package.py build/discord.vpk "$expected_ver"
           fi
           cp build/discord.vpk "Discord-${VARIANT}.vpk"
           sha256sum "Discord-${VARIANT}.vpk" > "Discord-${VARIANT}.sha256"
