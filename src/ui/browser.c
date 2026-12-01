@@ -43,7 +43,7 @@ static long long now_ms(void)
     return (long long)(t.tick / 1000);
 }
 
-#define CL_VERSION "1.0.1 Beta 1"  // shown in Settings > About
+#define CL_VERSION "1.0.1 Beta 2"  // shown in Settings > About
 
 #define RAIL_W     64
 #define SIDE_X     RAIL_W
@@ -2809,7 +2809,7 @@ bool browser_wants_background_voice(void){int r=bg_handoff_requested;bg_handoff_
 static void call_control_activate(int id){
     if(id!=4)bg_handoff_armed=0;
 #ifdef TPC_INTEGRATED_BG
-    if(id==4){if(!voice_media_ready()){set_toast(TR("Wait for encrypted audio","Aguarde audio criptografado"));return;}if(bg_handoff_armed){bg_handoff_requested=1;bg_handoff_armed=0;}else{bg_handoff_armed=1;set_toast(TR("Confirm: transfer current session; PTT stays muted","Confirme: transferir sessao atual; PTT fica silenciado"));}return;}
+    if(id==4){if(!party_installer_enabled()){set_toast(TR("Enable experimental background calls in Settings","Ative chamadas experimentais em Configurações"));return;}if(!voice_media_ready()){set_toast(TR("Wait for encrypted audio","Aguarde audio criptografado"));return;}if(bg_handoff_armed){bg_handoff_requested=1;bg_handoff_armed=0;}else{bg_handoff_armed=1;set_toast(TR("Confirm: transfer current session; PTT stays muted","Confirme: transferir sessao atual; PTT fica silenciado"));}return;}
 #endif
     if(id==0){
         if(voice_audio_mic_available()&&(!voice_audio_muted()||voice_media_ready()))
@@ -2842,7 +2842,7 @@ void browser_input(unsigned pressed, unsigned held, int ly)
                 else if((pressed&SCE_CTRL_LEFT)&&s_call_control>0)s_call_control--;
                 else if((pressed&SCE_CTRL_RIGHT)&&s_call_control<(
 #ifdef TPC_INTEGRATED_BG
-                4
+                (party_installer_enabled()?4:3)
 #else
                 3
 #endif
@@ -5750,7 +5750,7 @@ static void draw_settings(void){
         ui_text_clip(cx,419,FS_TINY,COL_TEXT_BRIGHT,live,cw);
         ui_text_clip(cx,439,FS_TINY,COL_TEXT_BRIGHT,report[0]?report:TR("Export report to create a new file","Exporte para gerar outro arquivo"),cw);
         ui_text_clip(cx,459,FS_TINY,COL_TEXT_MUTED,"Build " APP_VERSION " / " APP_REVISION,cw);
-        setting_button(SA_PARTY_INSTALL,cx,485,cw,40,TR("VitaParty Bridge - Install / update","VitaParty Bridge - Instalar / atualizar"),COL_ELEVATED,COL_TEXT_BRIGHT);
+        setting_button(SA_PARTY_INSTALL,cx,485,cw,40,party_installer_enabled()?TR("Experimental background calls - update","Chamadas em segundo plano - atualizar"):TR("Experimental background calls - enable","Ativar chamadas em segundo plano (experimental)"),COL_ELEVATED,COL_TEXT_BRIGHT);
         return;
     }
     if(s_settings_page==7){ui_text_wrapped(cx,92,FS_BODY,COL_TEXT,TR("Sign out of the current account?","Sair da conta atual?"),cw,FS_BODY+6);setting_button(SA_LOGOUT,cx,170,cw,56,TR("Log out","Sair da conta"),COL_RED,COL_WHITE);return;}
@@ -6705,9 +6705,11 @@ static void draw_call_panel(void){
     ui_text_bold_clip(SCREEN_W-186,SCREEN_H-46,FS_SMALL,COL_WHITE,s_call_hang_armed?TR("Confirm leave","Confirmar saída"):TR("Leave call","Encerrar"),154);
     int rects[5][4]={{20,SCREEN_H-60,156,48},{190,SCREEN_H-60,194,48},{400,SCREEN_H-60,230,48},{SCREEN_W-198,SCREEN_H-60,178,48},{0,0,0,0}};
 #ifdef TPC_INTEGRATED_BG
+    if(party_installer_enabled()){
     rects[4][0]=642;rects[4][1]=SCREEN_H-60;rects[4][2]=112;rects[4][3]=48;
     ui_rounded_rect(642,SCREEN_H-60,112,48,10,COL_BLURPLE);
     ui_text_bold_clip(650,SCREEN_H-46,FS_SMALL,COL_WHITE,bg_handoff_armed?TR("Confirm","Confirmar"):TR("Play","Jogar"),100);
+    }else if(s_call_control==4)s_call_control=3;
 #endif
     memcpy(s_call_control_rect,rects,sizeof rects);
     if(s_call_controls)focus_outline(s_call_control_rect[s_call_control]);

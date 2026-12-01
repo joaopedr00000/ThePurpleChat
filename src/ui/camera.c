@@ -200,7 +200,12 @@ bool camera_capture(unsigned char **out, int *out_len)
     return ok;
 }
 
-/* Local camera capture lab: no network or storage. */
+/* Local camera + H264 encoding lab. Capture/encoder parameters adapted from
+ * VitaFlux native_video.c (MIT); no network or storage, no video advertised. */
+#define MINIH264_IMPLEMENTATION
+#define H264E_SVC_API 0
+#define H264E_MAX_THREADS 0
+#include "minih264e.h"
 #define LAB_W 320
 #define LAB_H 240
 #define LAB_Y (LAB_W*LAB_H)
@@ -225,6 +230,11 @@ void camera_preview_lab(void){
     SceUID mem=sceKernelAllocMemBlock("tpc_cam_lab",SCE_KERNEL_MEMBLOCK_TYPE_USER_MAIN_PHYCONT_NC_RW,2*1024*1024,NULL);
     void *raw=NULL;vita2d_texture *tex=NULL;
     if(mem>=0&&sceKernelGetMemBlockBase(mem,&raw)>=0&&raw)tex=vita2d_create_empty_texture(LAB_W,LAB_H);
+    H264E_create_param_t cfg={0};cfg.width=LAB_W;cfg.height=LAB_H;cfg.gop=15;cfg.const_input_flag=1;cfg.enableNEON=1;cfg.vbv_size_bytes=30000;
+    int ep=0,sp=0,encoded=0,encode_errors=0,force_key=1,last_bytes=0;
+    H264E_persist_t *enc=NULL;H264E_scratch_t *scratch=NULL;
+    if(tex&&H264E_sizeof(&cfg,&ep,&sp)==0&&ep>0&&sp>0&&ep<=4*1024*1024&&sp<=4*1024*1024){enc=malloc((size_t)ep);scratch=malloc((size_t)sp);if(!enc||!scratch||H264E_init(enc,&cfg)){free(enc);free(scratch);enc=NULL;scratch=NULL;}}
+    console_logf("[video-lab] H264 available=%d persist=%d scratch=%d",enc!=NULL,ep,sp);
     int dev=SCE_CAMERA_DEVICE_FRONT,opened=0,started=0,rc=tex?0:-1,frames=0,errors=0,have=0,change=1;
     if(!tex)console_logf("[video-lab] allocation failed rc=%d",(int)mem);
     SceCtrlData pad={0};sceCtrlPeekBufferPositive(0,&pad,1);unsigned prev=pad.buttons;
@@ -238,7 +248,7 @@ void camera_preview_lab(void){
         if(p&SCE_CTRL_TRIANGLE){
             if(started)sceCameraStop(dev);
             if(opened)sceCameraClose(dev);
-            started=opened=have=0;dev=dev==SCE_CAMERA_DEVICE_FRONT?SCE_CAMERA_DEVICE_BACK:SCE_CAMERA_DEVICE_FRONT;change=1;
+            started=opened=have=0;force_key=1;dev=dev==SCE_CAMERA_DEVICE_FRONT?SCE_CAMERA_DEVICE_BACK:SCE_CAMERA_DEVICE_FRONT;change=1;
         }
         if(change&&tex){
             change=0;last_frame=~0ULL;memset(raw,0,LAB_Y+2*LAB_U);
@@ -255,16 +265,24 @@ void camera_preview_lab(void){
         if(started&&now-last_read>=66000ULL){
             last_read=now;SceCameraRead rd={0};rd.size=sizeof rd;rd.mode=1;
             rc=sceCameraRead(dev,&rd);
-            if(rc>=0&&rd.frame!=last_frame){vita2d_wait_rendering_done();lab_convert(tex,raw);last_frame=rd.frame;frames++;have=1;}
+            if(rc>=0&&rd.frame!=last_frame){
+                vita2d_wait_rendering_done();lab_convert(tex,raw);last_frame=rd.frame;frames++;have=1;
+                if(enc&&scratch){H264E_io_yuv_t yuv={{raw,(unsigned char*)raw+LAB_Y,(unsigned char*)raw+LAB_Y+LAB_U},{LAB_W,LAB_W/2,LAB_W/2}};
+                    H264E_run_param_t run={0};run.encode_speed=H264E_SPEED_FASTEST;run.desired_frame_bytes=1800;run.qp_min=22;run.qp_max=48;run.frame_type=force_key?H264E_FRAME_TYPE_KEY:H264E_FRAME_TYPE_DEFAULT;
+                    unsigned char *coded=NULL;int n=0;int er=H264E_encode(enc,scratch,&run,&yuv,&coded,&n);
+                    if(!er&&coded&&n>0&&n<=256*1024){encoded++;last_bytes=n;force_key=0;}else{encode_errors++;force_key=1;}
+                }
+            }
             else if(rc<0){errors++;if(errors==1||errors%60==0)console_logf("[video-lab] read error rc=%d count=%d",rc,errors);}
         }
         vita2d_start_drawing();vita2d_clear_screen();ui_rect(0,0,960,544,COL_CHAT);
         ui_text_bold(24,18,FS_TITLE,COL_TEXT_BRIGHT,TR("Video lab - local camera","Laboratório de vídeo - câmera local"));
-        ui_text_clip(24,60,FS_SMALL,COL_TEXT_MUTED,TR("Local only. Nothing is transmitted or saved.","Somente local. Nada é transmitido ou salvo."),912);
+        ui_text_clip(24,60,FS_SMALL,COL_TEXT_MUTED,TR("Local H264 test. Nothing is transmitted or saved.","Teste H264 local. Nada é transmitido ou salvo."),912);
         if(have)vita2d_draw_texture_scale(tex,240,96,1.4f,1.4f);
         else ui_text_clip(240,250,FS_BODY,COL_TEXT_MUTED,rc<0?TR("Camera unavailable - see diagnostics","Câmera indisponível - veja o diagnóstico"):TR("Waiting for camera frames","Aguardando quadros da câmera"),680);
         char status[120];snprintf(status,sizeof status,"%s | 320x240 / 15 fps | frames=%d | errors=%d | %us/30s",dev==SCE_CAMERA_DEVICE_FRONT?"FRONT":"REAR",frames,errors,(unsigned)((now-start)/1000000ULL));
         ui_text_clip(24,434,FS_TINY,COL_TEXT_MUTED,status,912);
+        char enc_status[96];snprintf(enc_status,sizeof enc_status,"H264: %d frames | %d bytes | errors=%d",encoded,last_bytes,encode_errors);ui_text_clip(24,412,FS_TINY,COL_TEXT_MUTED,enc_status,912);
         ui_rounded_rect(24,460,444,60,10,COL_ELEVATED);ui_text_clip(40,477,FS_BODY,COL_TEXT_BRIGHT,TR("Triangle: switch camera","Triângulo: trocar câmera"),412);
         ui_rounded_rect(492,460,444,60,10,COL_BLURPLE);ui_text_clip(508,477,FS_BODY,COL_WHITE,TR("Circle: return to call","Círculo: voltar à chamada"),412);
         vita2d_end_drawing();vita2d_swap_buffers();sceDisplayWaitVblankStart();
@@ -272,5 +290,6 @@ void camera_preview_lab(void){
     if(started)sceCameraStop(dev);
     if(opened)sceCameraClose(dev);
     vita2d_wait_rendering_done();if(tex)vita2d_free_texture(tex);if(mem>=0)sceKernelFreeMemBlock(mem);
+    free(enc);free(scratch);console_logf("[video-lab] H264 frames=%d errors=%d last_bytes=%d",encoded,encode_errors,last_bytes);
     console_logf("[video-lab] end frames=%d errors=%d elapsed_ms=%u",frames,errors,(unsigned)((sceKernelGetProcessTimeWide()-start)/1000ULL));
 }

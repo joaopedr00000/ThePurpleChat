@@ -18,6 +18,8 @@
 #include <string.h>
 #define MARK "ux0:data/discord/settings/party-installer-seen-" APP_VERSION
 #define OPTIN "ux0:data/discord/settings/party-auto-update"
+#define BETA_ENABLED "ux0:data/discord/settings/party-beta-enabled-" APP_VERSION
+static int beta_enabled=-1;
 #define CAP 65536
 #define PLUGIN_CAP (16*1024*1024)
 #define CFG_UR "ur0:tai/config.txt"
@@ -131,7 +133,12 @@ done:
 static void mark_seen(void){
     if(stat_path(MARK)==0){const char a='1';write_new(MARK,&a,1);}
 }
+int party_installer_enabled(void){
+    if(beta_enabled<0)beta_enabled=stat_path(BETA_ENABLED)==1;
+    return beta_enabled;
+}
 void party_installer_screen(int force){
+    if(!force)return; /* Public beta: never install or update on startup. */
     if(!force&&stat_path(MARK)!=0)return;
     sceTouchSetSamplingState(SCE_TOUCH_PORT_FRONT,SCE_TOUCH_SAMPLING_STATE_START);
     /* This is a lab installer, not the completed voice feature. */
@@ -147,7 +154,7 @@ void party_installer_screen(int force){
         if(!armed){if(!p.buttons&&!touch)armed=1;press=0;tap=0;}
         if(press&SCE_CTRL_CIRCLE||(tap&&x>=498&&x<=880&&y>=440&&y<=506)){if(!finished||result>=0)mark_seen();return;}
         if(!finished&&(press&SCE_CTRL_CROSS||(tap&&x>=80&&x<=462&&y>=440&&y<=506))){
-            result=install();finished=1;if(result>=0){mark_seen();if(stat_path(OPTIN)==0){const char yes=1;write_new(OPTIN,&yes,1);}}
+            result=install();finished=1;if(result>=0){mark_seen();const char yes=1;if(stat_path(BETA_ENABLED)==0)write_new(BETA_ENABLED,&yes,1);beta_enabled=stat_path(BETA_ENABLED)==1;if(!beta_enabled)result=-109;}
             continue; /* show result before accepting another press */
         }
         if(finished&&result>=0&&(press&SCE_CTRL_CROSS||(tap&&x>=80&&x<=462&&y>=440&&y<=506))){
@@ -159,7 +166,7 @@ void party_installer_screen(int force){
         ui_text_bold(80,60,28,COL_TEXT_BRIGHT,"VitaParty Bridge / CangacoDev BR");
         if(!finished){
             ui_text_wrapped(80,112,20,COL_TEXT,TR("Optional experimental plugin. Tests native voice audio in the background and a QuickMenuReborn button. Real voice handoff is experimental; may fail due to memory. Timer and audio priority not available.","Plugin experimental opcional. Testa audio nativo em segundo plano e um botao via QuickMenuReborn. Transferencia real experimental; pode falhar por memoria. Contador e prioridade de audio indisponiveis."),800,27);
-            ui_text_wrapped(80,230,19,COL_TEXT_MUTED,TR("Installs the bundled Bridge, QuickMenuReborn and menu client, backs up tai config, and updates *main. Future bundled plugin updates run automatically after this opt-in. You can choose when to restart.","Instala Bridge, QuickMenuReborn e cliente do menu inclusos, faz backup do config tai e atualiza *main. Atualizacoes futuras dos plugins inclusos serao automaticas apos esta autorizacao. Voce escolhe quando reiniciar."),800,26);
+            ui_text_wrapped(80,230,19,COL_TEXT_MUTED,TR("Installs the bundled Bridge, QuickMenuReborn and menu client, backs up tai config, and updates *main. Installation and updates are manual in this beta. Restart to test.","Instala Bridge, QuickMenuReborn e cliente do menu inclusos, faz backup do config tai e atualiza *main. Instalacao e atualizacoes manuais nesta beta. Reinicie para testar."),800,26);
             ui_rounded_rect(80,440,382,64,8,COL_BLURPLE);ui_text_bold(100,458,22,COL_WHITE,TR("X  Install / update","X  Instalar / atualizar"));
             ui_rounded_rect(498,440,382,64,8,COL_SIDEBAR);ui_text(518,458,22,COL_TEXT_BRIGHT,TR("O  Not now","O  Agora nao"));
         }else{

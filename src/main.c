@@ -713,9 +713,7 @@ int main(void)
         sceKernelDelayThread(1000000);
     }
 
-    #ifndef CORDLESS_AUTOEXIT
-    party_installer_screen(0);
-    #endif
+    /* Beta 2: no plugin installation or installer prompt at app startup. */
 
     /* Encrypted persistent sessions are automatic by default. Prompt only
        when the user previously opted into password protection (or has an
@@ -827,7 +825,7 @@ int main(void)
          * Do not disable the physical power button or modify system settings. */
         uint64_t power_now=(uint64_t)sceKernelGetSystemTimeWide();
 #ifdef TPC_INTEGRATED_BG
-        unsigned fg=g_state==ST_HOME&&voice_active()?(voice_media_ready()?2u:1u):0u;
+        unsigned fg=party_installer_enabled()&&g_state==ST_HOME&&voice_active()?(voice_media_ready()?2u:1u):0u;
         if(fg!=fg_prev||(fg&&power_now>=fg_next)){tpc_fg_publish(fg);fg_prev=fg;fg_next=power_now+2000000ULL;}
 #endif
         if(voice_active()){
@@ -996,7 +994,7 @@ int main(void)
                 tw_down = down;
             }
                 #ifdef TPC_INTEGRATED_BG
-                if(browser_wants_background_voice()||tpc_fg_take_transfer()){bg_handoff();break;}
+                if(party_installer_enabled()&&(browser_wants_background_voice()||tpc_fg_take_transfer())){bg_handoff();break;}
                 #endif
                 if(browser_video_modal_active()){tw_down=false;break;}
                 // Gateway 4004 (token invalidated): stop gateway, clear saved login, back to QR.
