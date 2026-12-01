@@ -311,3 +311,9 @@ vita_create_vpk(${PROJECT_NAME}.vpk ${VITA_TITLEID} ${PROJECT_NAME}.self
   FILE    third_party/licenses/Phosphor.txt data/licenses/Phosphor.txt
   FILE    third_party/licenses/NanoSVG.txt data/licenses/NanoSVG.txt
 )
+
+# The SDK vita_create_vpk macro does not necessarily track FILE inputs as
+# generated targets. Explicit ordering prevents packaging a partially written SELF.
+if(TPC_BG_LAB4)
+  add_dependencies(${PROJECT_NAME}.vpk-vpk tpc_bg_service_self tpc_bg_param)
+endif()

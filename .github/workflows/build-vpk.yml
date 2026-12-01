@@ -93,6 +93,8 @@ jobs:
             cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE="$VITASDK/share/vita.toolchain.cmake" -DVITA_ELF_CREATE="$converter" -DTPC_BG4_PARTY_PROBE=OFF -DVOICE_JOIN_ENABLE="$1" -DVOICE_DAVE_ENABLE="$1" -DVD_UNSAFE_VPK="$2" -DVD_NOTICE_PUBLIC_KEY="$VD_NOTICE_PUBLIC_KEY"
             cmake --build build --target discord -j2
             arm-vita-eabi-readelf -r build/discord > build/relocations.txt
+            # Complete the paired background SELF and SFO before vita-pack-vpk reads them.
+            cmake --build build --target tpc_bg_service_self tpc_bg_param -j2
             cmake --build build -j2
             python3 scripts/generate_sbom.py build/sbom.cdx.json
           ' bash "$voice" "$unsafe"
