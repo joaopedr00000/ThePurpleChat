@@ -79,10 +79,26 @@ static int load_voice(SceSize argc,void *args){
         if(read_offer(&h)){
             if(attempted)fail_request("[loader] voice module already attempted this boot; reboot required\n","B");
             else {
-                SceKernelFreeMemorySizeInfo mem;sceClibMemset(&mem,0,sizeof mem);mem.size=sizeof mem;
-                int rc=sceKernelGetFreeMemorySize(&mem);char msg[160];
-                sceClibSnprintf(msg,sizeof msg,"[loader] preflight rc=%08x user=%d\n",(unsigned)rc,mem.size_user);state_log(msg);
-                if(rc<0||mem.size_user<24*1024*1024)fail_request("[loader] insufficient free USER_RW for voice core (24 MiB floor)\n","M");
+                char msg[160];int ready=0,cancelled=0;
+                /* The USER_RW query is local to SceShell, not the foreground app.
+                   Retry transient pressure within the foreground's 10 s ACK deadline. */
+                for(int i=0;i<6;i++){
+                    if(!fresh_request()||party_exists(STOP)){cancelled=1;break;}
+                    SceKernelFreeMemorySizeInfo mem;sceClibMemset(&mem,0,sizeof mem);mem.size=sizeof mem;
+                    int rc=sceKernelGetFreeMemorySize(&mem);
+                    sceClibSnprintf(msg,sizeof msg,"[loader] preflight %d rc=%08x user=%d cdram=%d phycont=%d\n",i+1,(unsigned)rc,mem.size_user,mem.size_cdram,mem.size_phycont);state_log(msg);
+                    if(rc>=0&&mem.size_user>=24*1024*1024){ready=1;break;}
+                    if(i<5)sceKernelDelayThread(250000);
+                }
+                if(cancelled||!fresh_request()||party_exists(STOP))fail_request("[loader] transfer cancelled during memory preflight\n","T");
+                else if(!ready){
+                    /* Small, temporary diagnostic only. Never substitute a successful
+                       64 KiB allocation for the voice core's 24 MiB safety floor. */
+                    SceUID probe=sceKernelAllocMemBlock("TPCMemProbe",SCE_KERNEL_MEMBLOCK_TYPE_USER_RW,64*1024,NULL);
+                    int freed=probe>=0?sceKernelFreeMemBlock(probe):0;
+                    sceClibSnprintf(msg,sizeof msg,"[loader] USER_RW 64 KiB probe rc=%08x free=%08x\n",(unsigned)probe,(unsigned)freed);state_log(msg);
+                    fail_request("[loader] USER_RW safety floor not met (24 MiB); call kept\n","M");
+                }
                 else {
                     tpc_auth_payload auth;sceClibMemset(&auth,0,sizeof auth);
                     int accepted=receive_offer(&h,&auth);

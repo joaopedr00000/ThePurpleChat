@@ -610,6 +610,10 @@ static void bg_handoff(void){
     char loader_version[sizeof(APP_VERSION)-1];
     if(!bg4_exists("ur0:tai/VitaPartyVoice.suprx")||!bg4_read(BG4_DIR "/shell-loader-ready",loader_version,sizeof loader_version)||memcmp(loader_version,APP_VERSION,sizeof loader_version)){browser_notify(TR("Install VitaParty and reboot first","Instale VitaParty e reinicie primeiro"));return;}
     sceIoRemove(BG4_STOP);sceIoRemove(BG4_READY);sceIoRemove(BG4_MEDIA);sceIoRemove(BG4_FAILED);sceIoRemove(BG4_ACTIVE);
+    /* Compare the foreground budget with the Shell's separate preflight. */
+    SceKernelFreeMemorySizeInfo fg_mem={0};fg_mem.size=sizeof fg_mem;
+    int fg_rc=sceKernelGetFreeMemorySize(&fg_mem);
+    console_logf("[bg-handoff] foreground memory rc=%08x user=%d cdram=%d phycont=%d",(unsigned)fg_rc,fg_mem.size_user,fg_mem.size_cdram,fg_mem.size_phycont);
     req.issued=sceKernelGetSystemTimeWide();tpc_auth_block *auth=NULL;
     SceUID block=bg_auth_offer(&req,&auth);
     if(block<0){console_logf("[bg-handoff] RAM offer allocation rc=%08x",(unsigned)block);browser_notify(TR("Voice transfer memory unavailable","Memoria para transferencia indisponivel"));return;}
