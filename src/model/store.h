@@ -74,6 +74,8 @@ typedef struct {
 
 #define MAX_REACTIONS 16
 #define MAX_POLL_ANSWERS 10
+#define MAX_ATTACHMENTS 10
+typedef struct {char id[24],name[144],preview[768],original[768];long long size;int kind,w,h;} message_attachment;
 
 typedef struct {
     char name[64];  // unicode emoji chars, or custom-emoji name
@@ -102,6 +104,8 @@ typedef struct {
     bool edited;
     bool mentions_me;  // @-mentions the current user (or @everyone/@here)
     bool has_attachments; // actual message attachments, not embeds or stickers
+    int attachment_count;
+    message_attachment attachments[MAX_ATTACHMENTS];
     bool has_image;  // first attachment is a PNG/JPEG image
     char image_url[600];  // proxy/base URL (external-proxy URLs are long)
     int  img_w, img_h;

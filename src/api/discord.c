@@ -341,6 +341,37 @@ void discord_call_summary(message *out,const char *ended_timestamp,int ended)
     else snprintf(out->content,sizeof out->content,"%s - %02llu:%02llu",TR("Call ended","Chamada encerrada"),sec/60,sec%60);
 }
 
+
+static void parse_attachment(json_t *a,message_attachment *m,int maxdim){
+    memset(m,0,sizeof *m);
+    const char *id=json_string_value(json_object_get(a,"id"));
+    const char *name=json_string_value(json_object_get(a,"filename"));
+    const char *ct=json_string_value(json_object_get(a,"content_type"));
+    const char *url=json_string_value(json_object_get(a,"url"));
+    const char *proxy=json_string_value(json_object_get(a,"proxy_url"));
+    const char *ext=name?strrchr(name,'.'):NULL;
+    if(!download_id(id))return;
+    snprintf(m->id,sizeof m->id,"%s",id);snprintf(m->name,sizeof m->name,"%s",name?name:"Attachment");
+    m->size=(long long)json_integer_value(json_object_get(a,"size"));
+    if((ct&&!strncmp(ct,"image/",6))||(ext&&(!strcasecmp(ext,".png")||!strcasecmp(ext,".jpg")||!strcasecmp(ext,".jpeg")||!strcasecmp(ext,".gif")||!strcasecmp(ext,".webp"))))m->kind=1;
+    else if((ct&&!strncmp(ct,"video/",6))||(ext&&(!strcasecmp(ext,".mp4")||!strcasecmp(ext,".webm")||!strcasecmp(ext,".mov")||!strcasecmp(ext,".m4v")||!strcasecmp(ext,".mkv")||!strcasecmp(ext,".avi"))))m->kind=2;
+    if(download_url_ok(url)&&strlen(url)<sizeof m->original)snprintf(m->original,sizeof m->original,"%s",url);
+    else if(download_url_ok(proxy)&&strlen(proxy)<sizeof m->original)snprintf(m->original,sizeof m->original,"%s",proxy);
+    if(!m->kind)return;
+    m->w=(int)json_integer_value(json_object_get(a,"width"));m->h=(int)json_integer_value(json_object_get(a,"height"));
+    if(m->w<1||m->h<1){m->w=320;m->h=m->kind==2?180:240;}
+    int w=m->w,h=m->h;
+    if(w>maxdim){h=(int)((long long)h*maxdim/w);w=maxdim;}
+    if(h>maxdim){w=(int)((long long)w*maxdim/h);h=maxdim;}
+    if(w<1)w=1;if(h<1)h=1;
+    if(proxy&&!strncmp(proxy,"https://media.discordapp.net/attachments/",sizeof("https://media.discordapp.net/attachments/")-1)){
+        int gif=m->kind==1&&((ct&&!strncmp(ct,"image/gif",9))||(ext&&!strcasecmp(ext,".gif")));
+        int n=snprintf(m->preview,sizeof m->preview,"%s%cwidth=%d&height=%d%s",proxy,strchr(proxy,'?')?'&':'?',w,h,gif?"":"&format=png");
+        if(n<0||(size_t)n>=sizeof m->preview)m->preview[0]=0;
+    }
+    if(m->kind==1&&!m->preview[0])snprintf(m->preview,sizeof m->preview,"%s",m->original);
+}
+
 void discord_json_to_message(json_t *m, message *out)
 {
     memset(out, 0, sizeof(*out));
@@ -389,6 +420,16 @@ void discord_json_to_message(json_t *m, message *out)
     // First image attachment (png/jpeg/gif/webp).
     json_t *atts = json_object_get(m, "attachments");
     out->has_attachments=json_is_array(atts)&&json_array_size(atts)>0;
+    if(out->has_attachments){
+        size_t i;json_t *a;
+        json_array_foreach(atts,i,a){
+            if(out->attachment_count>=MAX_ATTACHMENTS)break;
+            message_attachment *m=&out->attachments[out->attachment_count];
+            parse_attachment(a,m,400);
+            if(m->id[0])out->attachment_count++;
+        }
+        console_dbgf("[attachments] received=%d stored=%d",(int)json_array_size(atts),out->attachment_count);
+    }
     if (out->has_attachments) {
         json_t *a0 = json_array_get(atts, 0);
         const char *ct = json_string_value(json_object_get(a0, "content_type"));
@@ -1649,7 +1690,33 @@ static int ensure_download_dir(const char *path){
     sceIoMkdir(path,0777);SceIoStat st={0};
     return sceIoGetstat(path,&st)>=0&&SCE_S_ISDIR(st.st_mode);
 }
-static int save_attachment(const char *url,const char *name,int size,const char *ca,attachment_sink *s){
+
+static json_t *attachment_message(const char *cid,const char *mid,const char *token,const char *ca){
+    if(!download_id(cid)||!download_id(mid)||!token||!*token)return NULL;
+    char api[160],*body=NULL;
+    snprintf(api,sizeof api,DISCORD_API_BASE "/channels/%s/messages/%s",cid,mid);
+    long code=rest_call("GET",api,NULL,token,ca,&body);
+    console_logf("[attachment] metadata HTTP=%ld",code);
+    if(code!=200||!body){free(body);return NULL;}
+    json_t *root=json_loads(body,0,NULL);free(body);return root;
+}
+static json_t *attachment_find(json_t *root,const char *aid){
+    json_t *atts=json_object_get(root,"attachments"),*a;size_t i;
+    json_array_foreach(atts,i,a){const char *id=json_string_value(json_object_get(a,"id"));if(id&&!strcmp(id,aid))return a;}
+    return NULL;
+}
+int discord_refresh_attachment(const char *cid,const char *mid,const char *aid,const char *token,const char *ca,message_attachment *out){
+    if(!out||!download_id(aid))return 0;
+    json_t *root=attachment_message(cid,mid,token,ca);
+    if(!root)return 0;
+    json_t *a=attachment_find(root,aid);
+    if(a)parse_attachment(a,out,1280);
+    json_decref(root);
+    return a&&out->id[0]&&out->original[0];
+}
+
+static int save_attachment(const char *url,const char *name,int size,const char *ca,attachment_sink *s,long *status){
+    if(status)*status=0;
     if(!download_url_ok(url)||size<0||size>TPC_DOWNLOAD_LIMIT)return 0;
     char safe[144],dest[256],tmp[256];download_safe_name(name,safe,sizeof safe);
     unsigned long long tick=(unsigned long long)sceKernelGetSystemTimeWide();
@@ -1668,6 +1735,7 @@ static int save_attachment(const char *url,const char *name,int size,const char 
     /* Dedicated TLS connection, no Discord authorization on CDN requests.
      * The UI pauses image traffic but voice/gateway workers keep running. */
     int rc=https_get_attachment(url,ca,size,attachment_write,attachment_progress,s,&http);
+    if(status)*status=http;
     int sync=rc==0?sceIoSyncByFd(s->fd,0):-1;
     int cl=sceIoClose(s->fd);s->fd=-1;
     if(rc==0&&sync>=0&&cl>=0&&sceIoGetstat(tmp,&st)>=0&&st.st_size==size&&
@@ -1676,32 +1744,42 @@ static int save_attachment(const char *url,const char *name,int size,const char 
     }
     sceIoRemove(tmp);console_logf("[download] failed rc=%d http=%ld sync=%d",rc,http,sync);return 0;
 }
-int discord_download_attachments(const char *cid,const char *mid,const char *token,const char *ca,
-                                  discord_download_progress progress,int *failed){
+
+static int download_selected(const char *cid,const char *mid,const char *aid,const char *token,const char *ca,discord_download_progress progress,int *failed){
     if(failed)*failed=0;
-    if(!progress||!download_id(cid)||!download_id(mid)||!token||!*token)return -1;
+    if(!progress||!download_id(cid)||!download_id(mid)||(aid&&*aid&&!download_id(aid)))return -1;
     if(!ensure_download_dir("ux0:Downloads")||!ensure_download_dir(TPC_DOWNLOAD_DIR))return -2;
-    char url[160],*body=NULL;
-    snprintf(url,sizeof url,DISCORD_API_BASE "/channels/%s/messages/%s",cid,mid);
-    long code=rest_call("GET",url,NULL,token,ca,&body);
-    if(code!=200||!body){free(body);return -3;}
-    json_t *root=json_loads(body,0,NULL);free(body);
-    if(!root)return -3;
-    json_t *atts=json_object_get(root,"attachments");
-    size_t n=json_array_size(atts);
-    if(!n){json_decref(root);return -4;}
-    if(n>TPC_DOWNLOAD_MAX_FILES){json_decref(root);return -5;}
-    int saved=0,miss=0;
-    for(size_t i=0;i<n;i++){
-        if(!progress((int)i+1,(int)n,0,0)){miss+=(int)(n-i);break;}
-        json_t *a=json_array_get(atts,i),*sz=json_object_get(a,"size");
-        const char *u=json_string_value(json_object_get(a,"url"));
-        const char *name=json_string_value(json_object_get(a,"filename"));
-        json_int_t size=json_integer_value(sz);
-        attachment_sink s={-1,(int)i+1,(int)n,progress};
-        if(json_is_integer(sz)&&size>=0&&size<=TPC_DOWNLOAD_LIMIT&&save_attachment(u,name,(int)size,ca,&s))saved++;
-        else miss++;
+    json_t *root=attachment_message(cid,mid,token,ca);if(!root)return -3;
+    json_t *atts=json_object_get(root,"attachments"),*entry;size_t i;char ids[TPC_DOWNLOAD_MAX_FILES][24];int n=0;
+    json_array_foreach(atts,i,entry){
+        const char *id=json_string_value(json_object_get(entry,"id"));
+        if(download_id(id)&&(!aid||!*aid||!strcmp(aid,id))&&n<TPC_DOWNLOAD_MAX_FILES)snprintf(ids[n++],24,"%s",id);
     }
-    json_decref(root);if(failed)*failed=miss;
-    return saved;
+    json_decref(root);
+    if(!n)return -4;
+    int saved=0,miss=0;
+    for(int k=0;k<n;k++){
+        if(!progress(k+1,n,0,0)){miss+=n-k;break;}
+        int ok=0;
+        for(int attempt=0;attempt<2;attempt++){
+            root=attachment_message(cid,mid,token,ca);if(!root)break;
+            json_t *a=attachment_find(root,ids[k]),*sz=json_object_get(a,"size");
+            const char *url=json_string_value(json_object_get(a,"url")),*name=json_string_value(json_object_get(a,"filename"));
+            json_int_t size=json_integer_value(sz);long http=0;
+            attachment_sink sink={-1,k+1,n,progress};
+            if(json_is_integer(sz)&&size>=0&&size<=TPC_DOWNLOAD_LIMIT)ok=save_attachment(url,name,(int)size,ca,&sink,&http);
+            json_decref(root);
+            if(ok||!(http==403||http==404)||!progress(k+1,n,0,0))break;
+            console_logf("[download] signed URL refresh retry HTTP=%ld",http);
+        }
+        if(ok)saved++;else miss++;
+    }
+    if(failed)*failed=miss;return saved;
+}
+int discord_download_attachments(const char *cid,const char *mid,const char *token,const char *ca,discord_download_progress progress,int *failed){
+    return download_selected(cid,mid,NULL,token,ca,progress,failed);
+}
+int discord_download_one(const char *cid,const char *mid,const char *aid,const char *token,const char *ca,discord_download_progress progress,int *failed){
+    if(!download_id(aid))return -1;
+    return download_selected(cid,mid,aid,token,ca,progress,failed);
 }

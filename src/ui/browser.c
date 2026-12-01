@@ -243,7 +243,10 @@ static int s_naudiohit;
 static int      s_nimghit;
 static bool     s_lightbox_open;
 static float s_lightbox_zoom=1.0f;
-static char     s_lightbox_url[600];
+static char     s_lightbox_url[768];
+static char s_lightbox_cid[24],s_lightbox_mid[24],s_lightbox_aid[24];
+static struct {char cid[24],mid[24];message_attachment a;int x0,y0,x1,y1;} s_attachment_hit[24];
+static int s_nattachment_hit;
 
 // copy src to dst, scaling the width=/height= params so the larger side is d
 // while keeping the aspect ratio; URLs without those params copy unchanged
@@ -1156,7 +1159,7 @@ static void video_upload_start(void){
     if(t>=0)sceKernelDeleteThread(t);memset(u->token,0,sizeof u->token);free(u);
     __atomic_store_n(&s_uploading,0,__ATOMIC_RELEASE);video_mode_set(4);
 }
-typedef struct {char cid[24],mid[24],token[128],ca[256];} download_job;
+typedef struct {char cid[24],mid[24],aid[24],token[128],ca[256];} download_job;
 static int download_progress(int index,int count,int received,int total){
     __atomic_store_n(&s_dl_index,index,__ATOMIC_RELAXED);
     __atomic_store_n(&s_dl_count,count,__ATOMIC_RELAXED);
@@ -1166,15 +1169,16 @@ static int download_progress(int index,int count,int received,int total){
 }
 static int download_worker(SceSize sz,void *arg){
     (void)sz;download_job *j=*(download_job**)arg;int failed=0;
-    int saved=discord_download_attachments(j->cid,j->mid,j->token,j->ca,download_progress,&failed);
+    int saved=j->aid[0]?discord_download_one(j->cid,j->mid,j->aid,j->token,j->ca,download_progress,&failed):discord_download_attachments(j->cid,j->mid,j->token,j->ca,download_progress,&failed);
     mbedtls_platform_zeroize(j->token,sizeof j->token);free(j);
     __atomic_store_n(&s_dl_saved,saved,__ATOMIC_RELAXED);__atomic_store_n(&s_dl_failed,failed,__ATOMIC_RELAXED);
     video_mode_set(6);return sceKernelExitDeleteThread(0);
 }
-static void start_message_download(const char *cid,const char *mid){
+static void start_selected_download(const char *cid,const char *mid,const char *aid){
     if(browser_video_modal_active()||!download_id(cid)||!download_id(mid))return;
     download_job *j=calloc(1,sizeof *j);if(!j)return;
     snprintf(j->cid,sizeof j->cid,"%s",cid);snprintf(j->mid,sizeof j->mid,"%s",mid);
+    if(aid)snprintf(j->aid,sizeof j->aid,"%s",aid);
     snprintf(j->token,sizeof j->token,"%s",s_token);snprintf(j->ca,sizeof j->ca,"%s",s_cacert);
     __atomic_store_n(&s_dl_cancel,0,__ATOMIC_RELEASE);download_progress(0,0,0,0);
     audio_player_close();imagecache_pause(true);video_mode_set(5);
@@ -1184,6 +1188,31 @@ static void start_message_download(const char *cid,const char *mid){
     mbedtls_platform_zeroize(j->token,sizeof j->token);free(j);
     __atomic_store_n(&s_dl_saved,-1,__ATOMIC_RELAXED);__atomic_store_n(&s_dl_failed,0,__ATOMIC_RELAXED);video_mode_set(6);
 }
+
+static void start_message_download(const char *cid,const char *mid){start_selected_download(cid,mid,NULL);}
+static void open_attachment(const char *cid,const char *mid,const message_attachment *a){
+    if(!a->kind){start_selected_download(cid,mid,a->id);return;}
+    message_attachment media=*a;
+    int refreshed=discord_refresh_attachment(cid,mid,a->id,s_token,s_cacert,&media);
+    if(!refreshed)media=*a;
+    console_logf("[media] open kind=%d refresh=%d",media.kind,refreshed);
+    if(media.kind==2){
+        int rc=media.original[0]?video_play_attachment(media.original,s_cacert,1):-2;
+        if(rc==-403||rc==-404){
+            if(discord_refresh_attachment(cid,mid,a->id,s_token,s_cacert,&media))rc=video_play_attachment(media.original,s_cacert,1);
+        }
+        if(rc==1)start_selected_download(cid,mid,a->id);
+        else if(rc<0){char b[96];snprintf(b,sizeof b,TR("Video failed (%d). Download original.","Falha no vídeo (%d). Baixe o original."),rc);set_toast(b);}
+        return;
+    }
+    snprintf(s_lightbox_cid,24,"%s",cid);snprintf(s_lightbox_mid,24,"%s",mid);snprintf(s_lightbox_aid,24,"%s",a->id);
+    snprintf(s_lightbox_url,sizeof s_lightbox_url,"%s",media.preview[0]?media.preview:media.original);
+    s_lightbox_zoom=1;s_lightbox_open=true;
+}
+static void lightbox_save(void){
+    if(s_lightbox_aid[0]){s_lightbox_open=false;start_selected_download(s_lightbox_cid,s_lightbox_mid,s_lightbox_aid);}
+}
+
 static void attach_video(void){
     if(!s_have_open||!s_open_ch.id[0]||__atomic_load_n(&s_uploading,__ATOMIC_ACQUIRE))return;
     audio_player_close();
@@ -2873,7 +2902,7 @@ void browser_input(unsigned pressed, unsigned held, int ly)
         if(s_friends_scroll<0)s_friends_scroll=0;if(s_friends_scroll>s_friends_max)s_friends_scroll=s_friends_max;
         return;
     }
-    if(s_lightbox_open){if(pressed&SCE_CTRL_CIRCLE)s_lightbox_open=false;else if(pressed&(SCE_CTRL_RTRIGGER|SCE_CTRL_CROSS)){s_lightbox_zoom+=0.5f;if(s_lightbox_zoom>3)s_lightbox_zoom=3;}else if(pressed&SCE_CTRL_LTRIGGER){s_lightbox_zoom-=0.5f;if(s_lightbox_zoom<1)s_lightbox_zoom=1;}return;}
+    if(s_lightbox_open){if(pressed&SCE_CTRL_CIRCLE)s_lightbox_open=false;else if(pressed&SCE_CTRL_TRIANGLE)lightbox_save();else if(pressed&(SCE_CTRL_RTRIGGER|SCE_CTRL_CROSS)){s_lightbox_zoom+=0.5f;if(s_lightbox_zoom>3)s_lightbox_zoom=3;}else if(pressed&SCE_CTRL_LTRIGGER){s_lightbox_zoom-=0.5f;if(s_lightbox_zoom<1)s_lightbox_zoom=1;}return;}
     if(s_rolepick_open){if(pressed&SCE_CTRL_CIRCLE){s_rolepick_open=0;s_modal_kind=0;}else{if(pressed&SCE_CTRL_UP){s_rolepick_scroll-=28;if(s_rolepick_scroll<0)s_rolepick_scroll=0;}if(pressed&SCE_CTRL_DOWN)s_rolepick_scroll+=28;int i=modal_index(4,s_n_rp_hit,pressed&(SCE_CTRL_LEFT|SCE_CTRL_RIGHT));if(i>=0&&(pressed&SCE_CTRL_CROSS))browser_touch(SCREEN_W/2,(s_rp_hit[i].y0+s_rp_hit[i].y1)/2,0,true);}return;}
     if(s_prof_open){int *r[]={s_prof_msg_btn,s_prof_note_r,s_prof_rolesedit_r,s_prof_block_btn,s_prof_kick_btn,s_prof_ban_btn,s_prof_timeout_btn};if(modal_rects(5,r,7,pressed))s_prof_open=false;return;}
     if(s_pins_open){if(pressed&SCE_CTRL_CIRCLE)s_pins_open=false;else{if((pressed&SCE_CTRL_UP)&&s_pin_sel>0)s_pin_sel--;if((pressed&SCE_CTRL_DOWN)&&s_pin_sel+1<s_pins_count)s_pin_sel++;if((pressed&SCE_CTRL_CROSS)&&s_pin_sel<s_pins_count){s_pins_open=false;jump_to_message(s_pins_cid,s_pins[s_pin_sel].id);}}return;}
@@ -3006,7 +3035,7 @@ void browser_touch(int x, int y, int dy, bool tap)
 
     if(s_discover_open&&!s_addserver_open&&!s_settings_open){discover_touch(x,y,dy,tap);return;}
     // Lightbox / profile popout / pins list are modal: any tap dismisses them.
-    if(s_lightbox_open){if(tap&&y>=SCREEN_H-44){if(x>760)s_lightbox_open=false;else if(x<320){s_lightbox_zoom-=0.5f;if(s_lightbox_zoom<1)s_lightbox_zoom=1;}else{s_lightbox_zoom+=0.5f;if(s_lightbox_zoom>3)s_lightbox_zoom=3;}}return;}
+    if(s_lightbox_open){if(tap&&y>=SCREEN_H-44){if(x>800)s_lightbox_open=false;else if(x>=690)lightbox_save();else if(x<320){s_lightbox_zoom-=0.5f;if(s_lightbox_zoom<1)s_lightbox_zoom=1;}else{s_lightbox_zoom+=0.5f;if(s_lightbox_zoom>3)s_lightbox_zoom=3;}}return;}
     // Role picker (over the profile popout): tap a row to toggle, drag scrolls.
     if (s_rolepick_open) {
         if (tap) {
@@ -3387,6 +3416,7 @@ void browser_touch(int x, int y, int dy, bool tap)
             compose_message();return;
         }
         if(x>=g_msg_x&&x<msg_right0&&y>TOPBAR_H&&y<CHAT_BOTTOM){
+            for(int i=0;i<s_nattachment_hit;i++)if(x>=s_attachment_hit[i].x0&&x<s_attachment_hit[i].x1&&y>=s_attachment_hit[i].y0&&y<s_attachment_hit[i].y1){open_attachment(s_attachment_hit[i].cid,s_attachment_hit[i].mid,&s_attachment_hit[i].a);return;}
             for(int i=0;i<s_naudiohit;i++)if(x>=s_audiohit[i].x0&&x<s_audiohit[i].x1&&y>=s_audiohit[i].y0&&y<s_audiohit[i].y1){
                 if(!audio_player_open(s_audiohit[i].url,s_audiohit[i].name,s_cacert))set_toast(TR("Audio unavailable (close call or retry)","Áudio indisponível (encerre a chamada ou tente novamente)"));return;
             }
@@ -3402,7 +3432,7 @@ void browser_touch(int x, int y, int dy, bool tap)
                     y >= s_imghit[i].y0 && y < s_imghit[i].y1) {
                     make_view_url(s_imghit[i].url, s_lightbox_url,
                                   sizeof(s_lightbox_url), 1280);
-                    s_lightbox_zoom=1;s_lightbox_open = true; return;
+                    s_lightbox_aid[0]=0;s_lightbox_zoom=1;s_lightbox_open = true; return;
                 }
             // Tapping a poll answer votes for it.
             for (int i = 0; i < s_nphit; i++)
@@ -4201,6 +4231,40 @@ static void draw_message_file(int x, int y, const message *m, int tw)
     ui_text(x + 52, y + 28, FS_TINY, COL_TEXT_MUTED, sz);
 }
 
+
+static int attachment_height(const message_attachment *a,int tw,int *dw,int *dh){
+    int w=tw<340?tw:340,h=52;if(w<1)w=1;
+    if(a->kind){
+        int maxw=tw<350?tw:350;if(maxw<1)maxw=1;
+        w=a->w>0?a->w:320;h=a->h>0?a->h:180;
+        if(w>maxw){h=(int)((long long)h*maxw/w);w=maxw;}
+        if(h>240){w=(int)((long long)w*240/h);h=240;}
+        if(w<1)w=1;if(h<1)h=1;
+    }
+    if(dw)*dw=w;if(dh)*dh=h;return h+(a->kind?28:8);
+}
+static void draw_attachment(int x,int y,const message *m,const message_attachment *a,int tw){
+    int w,h;int full=attachment_height(a,tw,&w,&h);
+    if(y+full<=TOPBAR_H||y>=CHAT_BOTTOM)return;
+    ui_rounded_rect(x,y,w,h,8,COL_SIDEBAR);
+    if(a->kind){
+        vita2d_texture *t=a->preview[0]?imagecache_get_anim(a->preview,now_ms()):NULL;
+        if(t){float iw=vita2d_texture_get_width(t),ih=vita2d_texture_get_height(t);if(iw>0&&ih>0)vita2d_draw_texture_scale(t,x,y,w/iw,h/ih);}
+        else ui_text_clip(x+8,y+8,FS_TINY,COL_TEXT_MUTED,a->kind==2?TR("Video","Vídeo"):TR("Image","Imagem"),w-16);
+        if(a->kind==2){vita2d_draw_fill_circle(x+w/2,y+h/2,20,RGBA8(0,0,0,0xB0));ui_text_bold(x+w/2-8,y+h/2-12,FS_BODY,COL_WHITE,">");}
+        ui_text_clip(x,y+h+3,FS_TINY,COL_TEXT_MUTED,a->name,tw);
+    }else{
+        pi_draw(PI_ARROW_DOWN,x+25,y+26,26,COL_WHITE);
+        ui_text_clip(x+50,y+6,FS_SMALL,COL_TEXT_LINK,a->name,w-60);
+        char size[24];human_size(a->size,size,sizeof size);ui_text_clip(x+50,y+28,FS_TINY,COL_TEXT_MUTED,size,w-60);
+    }
+    if(s_nattachment_hit<24&&s_have_open){
+        int i=s_nattachment_hit++;s_attachment_hit[i].a=*a;
+        snprintf(s_attachment_hit[i].cid,24,"%s",s_open_ch.id);snprintf(s_attachment_hit[i].mid,24,"%s",m->id);
+        s_attachment_hit[i].x0=x;s_attachment_hit[i].x1=x+w;s_attachment_hit[i].y0=y;s_attachment_hit[i].y1=y+h;
+    }
+}
+
 #define EMBED_MAXW 400
 
 // Lay out (and optionally draw) an embed's inner content at (x,y) within
@@ -4706,7 +4770,7 @@ static void draw_forum(int msg_w)
 
 static void draw_messages(void)
 {
-    s_naudiohit=0;
+    s_naudiohit=0;s_nattachment_hit=0;
     int msg_right = SCREEN_W - s_member_w;  // right edge (member panel takes the rest)
     int msg_w = msg_right - g_msg_x;
     ui_rect(g_msg_x, 0, msg_w, SCREEN_H, COL_CHAT);
@@ -4785,9 +4849,10 @@ static void draw_messages(void)
             s_texth[i] = wrap;  // reused by the draw pass
             int imgh = 0;
             if (msgs[i].has_embed) imgh += embed_height(&msgs[i], tw) + 8;
-            else if (msgs[i].has_image || msgs[i].has_video) {
+            else if (!msgs[i].attachment_count && (msgs[i].has_image || msgs[i].has_video)) {
                 int dw, dh; image_dims(&msgs[i], tw, &dw, &dh); imgh = dh + 8; }
-            if (msgs[i].has_file) imgh += 60;
+            if (msgs[i].has_file && (msgs[i].has_audio || !msgs[i].attachment_count)) imgh += 60;
+            for(int k=0;k<msgs[i].attachment_count;k++)imgh+=attachment_height(&msgs[i].attachments[k],tw,NULL,NULL);
             if (msgs[i].has_invite) imgh += INV_TILE_H + 8;
             if (msgs[i].has_poll) imgh += poll_height(&msgs[i], tw) + 8;
             if (msgs[i].reaction_count)
@@ -4914,15 +4979,16 @@ static void draw_messages(void)
                 if (msgs[i].has_embed) {
                     draw_embed(txt_x, cy + 4, &msgs[i], tw);
                     cy += embed_height(&msgs[i], tw) + 8;
-                } else if (msgs[i].has_image) {
+                } else if (!msgs[i].attachment_count && msgs[i].has_image) {
                     draw_message_image(txt_x, cy + 4, &msgs[i], tw);
                     int dw, dh; image_dims(&msgs[i], tw, &dw, &dh); cy += dh + 8;
-                } else if (msgs[i].has_video) {
+                } else if (!msgs[i].attachment_count && msgs[i].has_video) {
                     draw_message_video(txt_x, cy + 4, &msgs[i], tw);
                     int dw, dh; image_dims(&msgs[i], tw, &dw, &dh); cy += dh + 8;
                 }
-                if (msgs[i].has_file) { draw_message_file(txt_x, cy + 4, &msgs[i], tw);
+                if (msgs[i].has_file && (msgs[i].has_audio || !msgs[i].attachment_count)) { draw_message_file(txt_x, cy + 4, &msgs[i], tw);
                                         cy += 60; }
+                for(int k=0;k<msgs[i].attachment_count;k++){draw_attachment(txt_x,cy+4,&msgs[i],&msgs[i].attachments[k],tw);cy+=attachment_height(&msgs[i].attachments[k],tw,NULL,NULL);}
                 if (msgs[i].has_invite) { draw_invite_tile(txt_x, cy + 4, &msgs[i], tw);
                                           cy += INV_TILE_H + 8; }
                 if (msgs[i].has_poll) { draw_poll(txt_x, cy + 4, &msgs[i], tw);
@@ -4995,15 +5061,16 @@ static void draw_messages(void)
                 if (msgs[i].has_embed) {
                     draw_embed(txt_x, cy + 4, &msgs[i], tw);
                     cy += embed_height(&msgs[i], tw) + 8;
-                } else if (msgs[i].has_image) {
+                } else if (!msgs[i].attachment_count && msgs[i].has_image) {
                     draw_message_image(txt_x, cy + 4, &msgs[i], tw);
                     int dw, dh; image_dims(&msgs[i], tw, &dw, &dh); cy += dh + 8;
-                } else if (msgs[i].has_video) {
+                } else if (!msgs[i].attachment_count && msgs[i].has_video) {
                     draw_message_video(txt_x, cy + 4, &msgs[i], tw);
                     int dw, dh; image_dims(&msgs[i], tw, &dw, &dh); cy += dh + 8;
                 }
-                if (msgs[i].has_file) { draw_message_file(txt_x, cy + 4, &msgs[i], tw);
+                if (msgs[i].has_file && (msgs[i].has_audio || !msgs[i].attachment_count)) { draw_message_file(txt_x, cy + 4, &msgs[i], tw);
                                         cy += 60; }
+                for(int k=0;k<msgs[i].attachment_count;k++){draw_attachment(txt_x,cy+4,&msgs[i],&msgs[i].attachments[k],tw);cy+=attachment_height(&msgs[i].attachments[k],tw,NULL,NULL);}
                 if (msgs[i].has_invite) { draw_invite_tile(txt_x, cy + 4, &msgs[i], tw);
                                           cy += INV_TILE_H + 8; }
                 if (msgs[i].has_poll) { draw_poll(txt_x, cy + 4, &msgs[i], tw);
@@ -5686,7 +5753,7 @@ static void draw_lightbox(void)
     } else {
         ui_text(SCREEN_W / 2 - 40, SCREEN_H / 2, FS_BODY, COL_TEXT_MUTED, TR("Loading...","Carregando..."));
     }
-    ui_rect(0,SCREEN_H-44,SCREEN_W,44,COL_TOPBAR);ui_text(24,SCREEN_H-36,FS_BODY,COL_TEXT_BRIGHT,"-");char z[24];snprintf(z,sizeof z,"%.1fx",s_lightbox_zoom);ui_text(400,SCREEN_H-36,FS_BODY,COL_TEXT_BRIGHT,z);ui_text(600,SCREEN_H-36,FS_BODY,COL_TEXT_BRIGHT,"+");ui_text(800,SCREEN_H-36,FS_BODY,COL_TEXT_BRIGHT,TR("Close","Fechar"));
+    ui_rect(0,SCREEN_H-44,SCREEN_W,44,COL_TOPBAR);ui_text(24,SCREEN_H-36,FS_BODY,COL_TEXT_BRIGHT,"-");char z[24];snprintf(z,sizeof z,"%.1fx",s_lightbox_zoom);ui_text(400,SCREEN_H-36,FS_BODY,COL_TEXT_BRIGHT,z);ui_text(600,SCREEN_H-36,FS_BODY,COL_TEXT_BRIGHT,"+");if(s_lightbox_aid[0])pi_draw(PI_ARROW_DOWN,735,SCREEN_H-22,28,COL_WHITE);ui_text(820,SCREEN_H-36,FS_BODY,COL_TEXT_BRIGHT,TR("Close","Fechar"));
 }
 
 // Message-search results modal. Tap a result to jump to it.
