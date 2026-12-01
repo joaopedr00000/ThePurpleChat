@@ -1,0 +1,32 @@
+name: Publish Beta 2 verified candidate
+on:
+  push:
+    branches: ['security/beta2-candidate']
+    paths: ['.github/workflows/publish-beta2.yml']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Verify and publish exact tested candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GH_REPO" = joaopedr00000/ThePurpleChat
+          test "$(gh api repos/$GH_REPO/actions/runs/46743987926 --jq '.head_sha + ":" + .conclusion')" = "d091853428a2bd23a7c5e3928a6b0f62ce87487d:success"
+          test "$(gh api repos/$GH_REPO/actions/runs/46743987757 --jq '.head_sha + ":" + .conclusion')" = "d091853428a2bd23a7c5e3928a6b0f62ce87487d:success"
+          gh run download 46743987926 -n ThePurpleChat -D release-assets
+          cd release-assets
+          sha256sum -c ThePurpleChat.sha256
+          echo "92d38744c90bf459824df92c9cdf559646704e4c83fbd96ad17665db8d4b4cb4  ThePurpleChat.vpk" | sha256sum -c -
+          mv ThePurpleChat.vpk ThePurpleChat-1.0.1-beta.2.vpk
+          sha256sum ThePurpleChat-1.0.1-beta.2.vpk > ThePurpleChat-1.0.1-beta.2.sha256
+          cp build/sbom.cdx.json ThePurpleChat-1.0.1-beta.2.sbom.cdx.json
+          gh release create v1.0.1-beta.2 ThePurpleChat-1.0.1-beta.2.vpk ThePurpleChat-1.0.1-beta.2.sha256 ThePurpleChat-1.0.1-beta.2.sbom.cdx.json --target d091853428a2bd23a7c5e3928a6b0f62ce87487d --prerelease --title "ThePurpleChat — 1.0.1 Beta 2" --notes-file ../docs/releases/1.0.1-beta.2.md
