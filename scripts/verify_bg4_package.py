@@ -49,4 +49,8 @@ with ZipFile(sys.argv[1]) as z:
         require(manifest.get('APP_VER') == expected, "Incorrect version: " + tid)
         require(manifest.get('PARENTAL_LEVEL') == 1, "Incorrect parental level: " + tid)
     require(main.get('ATTRIBUTE_MINOR') == 17, "Incorrect launcher minor attribute")
+    require(main.get('PSP2_DISP_VER') == '03.600' and main.get('PSP2_SYSTEM_VER') == 56623104, "Incorrect launcher firmware fields")
+    expected_bg_keys = {'APP_VER','ATTRIBUTE','ATTRIBUTE2','CATEGORY','CONTENT_ID','INSTALL_DIR_ADDCONT','INSTALL_DIR_SAVEDATA','PARENTAL_LEVEL','REGION_DENY','SAVEDATA_MAX_SIZE','STITLE','TITLE','TITLE_ID','VERSION'}
+    require(set(bg) == expected_bg_keys, "Unexpected secondary SFO fields: " + str(sorted(set(bg)^expected_bg_keys)))
+    require(bg.get('REGION_DENY') == 0 and bg.get('SAVEDATA_MAX_SIZE') == 1048576 and bg.get('VERSION') == '01.00', "Incorrect service storage/version metadata")
     print("Verified experimental VPK pair VDSC00001/TPCBG0010, distinct content IDs, no enlarged memory")

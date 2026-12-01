@@ -30,10 +30,6 @@ jobs:
     needs: vault-host
     runs-on: ubuntu-latest
     timeout-minutes: 35
-    strategy:
-      fail-fast: false
-      matrix:
-        variant: [voice-experimental, background-integrated]
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
       - name: Prepare notification audio
@@ -42,15 +38,11 @@ jobs:
           python3 scripts/prepare_sounds.py
       - name: Build with official VitaSDK image
         env:
-          VARIANT: ${{ matrix.variant }}
           VD_NOTICE_PUBLIC_KEY: ${{ vars.VD_NOTICE_PUBLIC_KEY }}
         run: |
-          voice=OFF
+          voice=ON
           unsafe=ON
-          bg=OFF
-          if [ "$VARIANT" = voice-experimental ] || [ "$VARIANT" = background-integrated ]; then voice=ON; fi
-          if [ "$VARIANT" = background-integrated ]; then bg=ON; fi
-          if [ "$VARIANT" = restricted-experimental ]; then unsafe=OFF; fi
+          bg=ON
           docker run --rm -e VD_NOTICE_PUBLIC_KEY -v "$PWD:/workspace" -w /workspace vitasdk/vitasdk:2026.08 bash -ec '
             # Upstream VitaSDK PR #298 fixes BASE_PREL/GOT relocation handling.
             # Pin source rather than ignoring unsupported relocations.
@@ -104,68 +96,20 @@ jobs:
           python3 scripts/verify_modern_assets.py build/discord.vpk
           expected_ver=$(sed -n 's/^VITA_VERSION:STRING=//p' build/CMakeCache.txt)
           [[ "$expected_ver" =~ ^[0-9]{2}\.[0-9]{2}$ ]]
-          if [ "$bg" = ON ]; then
-            python3 scripts/verify_bg4_package.py build/discord.vpk "$expected_ver"
-          else
-            python3 scripts/verify_foreground_package.py build/discord.vpk "$expected_ver"
-          fi
-          cp build/discord.vpk "Discord-${VARIANT}.vpk"
-          sha256sum "Discord-${VARIANT}.vpk" > "Discord-${VARIANT}.sha256"
+          python3 scripts/verify_bg4_package.py build/discord.vpk "$expected_ver"
+          cp build/discord.vpk ThePurpleChat.vpk
+          sha256sum ThePurpleChat.vpk > ThePurpleChat.sha256
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: failure()
         with:
-          name: relocations-${{ matrix.variant }}
+          name: relocations
           path: build/relocations.txt
           if-no-files-found: ignore
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: Discord-${{ matrix.variant }}
+          name: ThePurpleChat
           path: |
-            Discord-${{ matrix.variant }}.vpk
-            Discord-${{ matrix.variant }}.sha256
-            build/discord
+            ThePurpleChat.vpk
+            ThePurpleChat.sha256
             build/sbom.cdx.json
           if-no-files-found: error
-
-      - name: Generate isolated installation comparison package
-        if: matrix.variant == 'background-integrated' && github.ref == 'refs/heads/security/integrated-background-voice'
-        run: |
-          python3 scripts/bg_install_probe.py Discord-background-integrated.vpk TPC-background-install-probe.vpk
-          sha256sum TPC-background-install-probe.vpk > TPC-background-install-probe.sha256
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: matrix.variant == 'background-integrated' && github.ref == 'refs/heads/security/integrated-background-voice'
-        with:
-          name: TPC-background-install-probe
-          path: |
-            TPC-background-install-probe.vpk
-            TPC-background-install-probe.sha256
-            docs/background-install-probe.md
-          if-no-files-found: error
-
-  publish-beta:
-    # Explicit, one-time maintainer-requested release. Never publish PR builds.
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[publish-beta-1]')
-    needs: build
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        with:
-          name: Discord-voice-experimental
-          path: release-assets
-      - name: Verify and publish public prerelease
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_SHA: ${{ github.sha }}
-        run: |
-          set -euo pipefail
-          cd release-assets
-          sha256sum -c Discord-voice-experimental.sha256
-          test -s build/sbom.cdx.json
-          cp build/sbom.cdx.json ThePurpleChat-1.0.1-beta.1.sbom.cdx.json
-          cp Discord-voice-experimental.vpk ThePurpleChat-1.0.1-beta.1.vpk
-          sha256sum ThePurpleChat-1.0.1-beta.1.vpk > ThePurpleChat-1.0.1-beta.1.sha256
-          gh release create v1.0.1-beta.1 ThePurpleChat-1.0.1-beta.1.vpk ThePurpleChat-1.0.1-beta.1.sha256 ThePurpleChat-1.0.1-beta.1.sbom.cdx.json --repo "$GITHUB_REPOSITORY" --target "$RELEASE_SHA" --title "ThePurpleChat — 1.0.1 Beta 1" --notes-file ../docs/releases/1.0.1-beta.1.md --prerelease
