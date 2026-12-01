@@ -5,7 +5,6 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdint.h>
-#include <psp2/kernel/clib.h>
 #include <psp2/kernel/processmgr.h>
 #include <psp2/kernel/threadmgr.h>
 #include <psp2/io/fcntl.h>
@@ -21,136 +20,216 @@
 #define EXPORT_PATH LOG_DIR "diagnostics.txt"
 #define EXPORT_TMP LOG_DIR "diagnostics.tmp"
 #define LOG_LIMIT (2u*1024u*1024u)
-#define QUEUE_N 96
+#define QUEUE_N 128
 #define LINE_N 512
 #define SCREEN_N 26
-#define MAGIC "TPC-DIAGNOSTICS-2\n"
+#define MAGIC "TPC-DIAGNOSTICS-3\n"
 #ifndef APP_RELEASE
 #define APP_RELEASE "development"
 #endif
 #ifndef APP_REVISION
 #define APP_REVISION "unknown"
 #endif
-
+#ifndef APP_VERSION
+#define APP_VERSION "00.00"
+#endif
 typedef struct {char line[LINE_N];} entry;
 static entry q[QUEUE_N];
 static char screen[SCREEN_N][128];
 static unsigned head,count,screen_head,screen_count;
-static int gate,verbose,perf,request,status,ready;
-static unsigned dropped;
+static int gate,verbose,perf,request,status,worker_running,worker_error,io_error,io_stage,initialized,pump_gate;
+static unsigned dropped,written,export_seq,published_export;
 static vita2d_pgf *font;
-static SceUID fd=-1;
-static unsigned bytes;
-static unsigned long long session_id;
-static char session_header[192];
+static char session_header[192],session_tag[48],live_name[96],live_path[160];
+static unsigned long long next_pump;
+static char batch[QUEUE_N*LINE_N+128];
+static unsigned pending;
 static int try_lock(void){return !__atomic_exchange_n(&gate,1,__ATOMIC_ACQUIRE);}
 static void unlock(void){__atomic_store_n(&gate,0,__ATOMIC_RELEASE);}
 static void drop(void){__atomic_fetch_add(&dropped,1,__ATOMIC_RELAXED);}
+static int fail(int stage,int rc){__atomic_store_n(&io_stage,stage,__ATOMIC_RELAXED);__atomic_store_n(&io_error,rc<0?rc:-1,__ATOMIC_RELEASE);return 0;}
+static void clear_error(void){__atomic_store_n(&io_error,0,__ATOMIC_RELEASE);__atomic_store_n(&io_stage,0,__ATOMIC_RELAXED);}
 static int write_all(SceUID f,const char *p,unsigned n){
-    while(n){int r=sceIoWrite(f,p,n);if(r<=0)return 0;p+=r;n-=(unsigned)r;}return 1;
+    while(n){int r=sceIoWrite(f,p,n);if(r<=0)return r<0?r:-1;p+=r;n-=(unsigned)r;}return 0;
 }
-static void close_log(void){
-    if(fd>=0){sceIoSyncByFd(fd,0);sceIoClose(fd);fd=-1;}
-}
-static int safe_file(const char *path){
-    char b[192];unsigned len=(unsigned)strlen(session_header);SceUID f=sceIoOpen(path,SCE_O_RDONLY,0);
-    if(f<0)return 0;int n=sceIoRead(f,b,len);sceIoClose(f);
-    return n==(int)len&&!memcmp(b,session_header,len);
-}
-static int new_log(int rotate){
-    close_log();
-    if(rotate){
-        sceIoRemove(PREV_PATH);
-        /* Rotation keeps prior boot/segment. Old-format logs are never exported. */
-        sceIoRename(LOG_PATH,PREV_PATH);
-    }
-    fd=sceIoOpen(LOG_PATH,SCE_O_WRONLY|SCE_O_CREAT|SCE_O_TRUNC,0666);
-    if(fd<0)return 0;
-    bytes=(unsigned)strlen(session_header);
-    if(!write_all(fd,session_header,bytes)){close_log();return 0;}
+/* Close after every batch: VitaShell can read a live log even if the app is
+ * suspended or exits without a graceful shutdown. No audio thread does I/O. */
+static int finish_file(SceUID f,int wr,int stage){
+    int sync=wr<0?0:sceIoSyncByFd(f,0);int cl=sceIoClose(f);
+    if(wr<0)return fail(stage,wr);
+    if(sync<0)return fail(stage,sync);
+    if(cl<0)return fail(stage,cl);
     return 1;
 }
-static int append_line(const char *p){
-    unsigned n=(unsigned)strlen(p);
-    if(fd<0){
-        SceIoStat st;
-        if(safe_file(LOG_PATH)&&sceIoGetstat(LOG_PATH,&st)>=0&&st.st_size>=0&&st.st_size<=LOG_LIMIT){
-            fd=sceIoOpen(LOG_PATH,SCE_O_WRONLY|SCE_O_APPEND,0);bytes=(unsigned)st.st_size;
-            if(fd<0)return 0;
-        }else if(!new_log(0))return 0;
-    }
-    if(bytes+n>LOG_LIMIT&&!new_log(1))return 0;
-    if(!write_all(fd,p,n)){close_log();return 0;}bytes+=n;return 1;
+static int write_file(const char *path,const char *p,unsigned n,int flags,int stage){
+    SceUID f=sceIoOpen(path,SCE_O_WRONLY|SCE_O_CREAT|flags,0666);
+    if(f<0)return fail(stage,f);
+    return finish_file(f,write_all(f,p,n),stage);
 }
-static int copy_safe(SceUID out,const char *path){
-    if(!safe_file(path))return 1;
-    SceUID in=sceIoOpen(path,SCE_O_RDONLY,0);if(in<0)return 0;
-    char b[4096];unsigned total=0;int n,ok=1;
-    while((n=sceIoRead(in,b,sizeof b))>0){if((unsigned)n>LOG_LIMIT-total||!write_all(out,b,(unsigned)n)){ok=0;break;}total+=(unsigned)n;}
-    if(n<0)ok=0;sceIoClose(in);return ok;
+static int current_file(const char *path){
+    char buf[192];unsigned n=(unsigned)strlen(session_header);
+    SceUID f=sceIoOpen(path,SCE_O_RDONLY,0);if(f<0)return 0;
+    int r=sceIoRead(f,buf,n);sceIoClose(f);return r==(int)n&&!memcmp(buf,session_header,n);
+}
+static void report_filename(unsigned seq,char *out,unsigned cap){snprintf(out,cap,"TPC-report-%s-%04u.txt",session_tag,seq);}
+static int open_session(void){
+    sceIoMkdir("ux0:data",0777);sceIoMkdir("ux0:data/discord",0777);sceIoMkdir(LOG_DIR,0777);
+    sceIoRemove(EXPORT_PATH);sceIoRemove(EXPORT_TMP);sceIoRemove(LOG_PATH);sceIoRemove(PREV_PATH);
+    unsigned long long tick=(unsigned long long)sceKernelGetSystemTimeWide();
+    for(unsigned i=0;i<100;i++){
+        snprintf(session_tag,sizeof session_tag,APP_VERSION "-%016llx-%02u",tick,i);
+        snprintf(live_name,sizeof live_name,"TPC-log-%s.txt",session_tag);
+        snprintf(live_path,sizeof live_path,LOG_DIR "%s",live_name);
+        snprintf(session_header,sizeof session_header,MAGIC "release=" APP_RELEASE " revision=" APP_REVISION " app_ver=" APP_VERSION "\nsession=%s\n",session_tag);
+        SceUID f=sceIoOpen(live_path,SCE_O_WRONLY|SCE_O_CREAT|SCE_O_EXCL,0666);
+        if(f<0){if((uint32_t)f==0x80010011u)continue;return fail(1,f);}
+        unsigned n=(unsigned)strlen(session_header);
+        if(!finish_file(f,write_all(f,session_header,n),2))return 0;
+        __atomic_store_n(&written,n,__ATOMIC_RELEASE);
+        /* The unique file is authoritative; log.txt is a compatibility mirror. */
+        write_file(LOG_PATH,session_header,n,SCE_O_TRUNC,3);
+        return 1;
+    }
+    return fail(1,-1);
+}
+static int reset_current(void){
+    unsigned n=(unsigned)strlen(session_header);
+    if(!write_file(live_path,session_header,n,SCE_O_TRUNC,2))return 0;
+    __atomic_store_n(&written,n,__ATOMIC_RELEASE);
+    return write_file(LOG_PATH,session_header,n,SCE_O_TRUNC,3);
+}
+static int append_batch(void){
+    if(!pending)return 1;
+    if(!current_file(live_path)){
+        /* Restore the current session, never append to a file from an old boot. */
+        if(!reset_current())return 0;
+    }
+    unsigned n=__atomic_load_n(&written,__ATOMIC_RELAXED);
+    if(n+pending>LOG_LIMIT){
+        if(!reset_current())return 0;
+        n=(unsigned)strlen(session_header);
+    }
+    if(!write_file(live_path,batch,pending,SCE_O_APPEND,4))return 0;
+    __atomic_store_n(&written,n+pending,__ATOMIC_RELEASE);
+    /* Never retry a committed primary batch merely because the mirror failed. */
+    int mirror=current_file(LOG_PATH);
+    if(!mirror){
+        /* Export uses the authoritative file, not the legacy mirror. */
+        if(!write_file(LOG_PATH,session_header,(unsigned)strlen(session_header),SCE_O_TRUNC,3)){pending=0;return 0;}
+    }
+    int ok=write_file(LOG_PATH,batch,pending,SCE_O_APPEND,3);
+    pending=0;return ok;
+}
+static int copy_file(const char *source,const char *dest,int flags){
+    SceUID in=sceIoOpen(source,SCE_O_RDONLY,0);if(in<0)return fail(5,in);
+    SceUID out=sceIoOpen(dest,SCE_O_WRONLY|SCE_O_CREAT|flags,0666);
+    if(out<0){sceIoClose(in);return fail(5,out);}
+    char buf[4096];unsigned total=0;int rc=0,n;
+    while((n=sceIoRead(in,buf,sizeof buf))>0){
+        if((unsigned)n>LOG_LIMIT-total){rc=-1;break;}
+        rc=write_all(out,buf,(unsigned)n);if(rc<0)break;total+=(unsigned)n;
+    }
+    if(n<0)rc=n;
+    sceIoClose(in);return finish_file(out,rc,5);
 }
 static int export_report(void){
-    if(fd>=0&&sceIoSyncByFd(fd,0)<0)return 0;
-    sceIoRemove(EXPORT_TMP);
-    SceUID out=sceIoOpen(EXPORT_TMP,SCE_O_WRONLY|SCE_O_CREAT|SCE_O_TRUNC,0666);
-    if(out<0)return 0;
-    int ok=copy_safe(out,PREV_PATH)&&safe_file(LOG_PATH)&&copy_safe(out,LOG_PATH)&&sceIoSyncByFd(out,0)>=0;
-    if(sceIoClose(out)<0)ok=0;
-    if(ok){sceIoRemove(EXPORT_PATH);ok=sceIoRename(EXPORT_TMP,EXPORT_PATH)>=0;}
-    else sceIoRemove(EXPORT_PATH);
-    if(!ok)sceIoRemove(EXPORT_TMP);return ok;
+    if(!current_file(live_path))return fail(5,-1);
+    char name[96],path[160];
+    unsigned seq=++export_seq;
+    report_filename(seq,name,sizeof name);snprintf(path,sizeof path,LOG_DIR "%s",name);
+    if(!copy_file(live_path,path,SCE_O_EXCL))return 0;
+    if(!current_file(path)){sceIoRemove(path);return fail(5,-1);}
+    __atomic_store_n(&published_export,seq,__ATOMIC_RELEASE);
+    /* Publish a fresh legacy export as well; never present an old copy. */
+    sceIoRemove(EXPORT_PATH);sceIoRemove(EXPORT_TMP);
+    if(!copy_file(path,EXPORT_TMP,SCE_O_TRUNC)){sceIoRemove(EXPORT_TMP);return 0;}
+    int rc=sceIoRename(EXPORT_TMP,EXPORT_PATH);
+    if(rc<0){sceIoRemove(EXPORT_TMP);return fail(6,rc);}
+    return 1;
+}
+static int clear_generated(void){
+    SceUID dir=sceIoDopen(LOG_DIR);if(dir<0)return fail(7,dir);
+    SceIoDirent ent;int rc,ok=1;
+    while(1){
+        memset(&ent,0,sizeof ent);rc=sceIoDread(dir,&ent);if(rc<=0)break;
+        const char *name=ent.d_name;
+        if((!strncmp(name,"TPC-log-",8)||!strncmp(name,"TPC-report-",11))&&
+           !strchr(name,'/')&&!strchr(name,'\\')&&strcmp(name,live_name)){
+            char path[384];snprintf(path,sizeof path,LOG_DIR "%s",name);
+            int r=sceIoRemove(path);if(r<0){fail(7,r);ok=0;}
+        }
+    }
+    sceIoDclose(dir);if(rc<0){fail(7,rc);ok=0;}
+    sceIoRemove(EXPORT_PATH);sceIoRemove(EXPORT_TMP);sceIoRemove(PREV_PATH);
+    __atomic_store_n(&published_export,0,__ATOMIC_RELEASE);
+    if(!reset_current())ok=0;
+    return ok;
+}
+static void service_once(void){
+    if(!__atomic_load_n(&initialized,__ATOMIC_ACQUIRE))return;
+    if(__atomic_exchange_n(&pump_gate,1,__ATOMIC_ACQUIRE))return;
+    int req=__atomic_load_n(&request,__ATOMIC_ACQUIRE),ok=1;
+    if(req==2){
+        if(!try_lock())goto done;
+        head=count=screen_head=screen_count=0;pending=0;unlock();
+        __atomic_store_n(&dropped,0,__ATOMIC_RELAXED);
+        clear_error();ok=clear_generated();goto complete;
+    }
+    if(!pending&&try_lock()){
+        while(count){
+            const char *p=q[head].line;unsigned n=(unsigned)strlen(p);
+            memcpy(batch+pending,p,n);pending+=n;head=(head+1)%QUEUE_N;count--;
+        }
+        unlock();
+        unsigned lost=__atomic_exchange_n(&dropped,0,__ATOMIC_RELAXED);
+        if(lost)pending+=(unsigned)snprintf(batch+pending,sizeof batch-pending,"[log] dropped=%u\n",lost);
+    }
+    if(pending){clear_error();ok=append_batch();}
+    if(req==1){
+        /* Do not report a successful export while unwritten data is queued. */
+        if(!ok||pending)goto complete;
+        if(!try_lock())goto done;
+        int queued=count!=0;unlock();if(queued)goto done;
+        clear_error();ok=export_report();
+        goto complete;
+    }
+    goto done;
+complete:
+    __atomic_store_n(&request,0,__ATOMIC_RELEASE);
+    __atomic_store_n(&status,ok?2:-1,__ATOMIC_RELEASE);
+done:
+    __atomic_store_n(&pump_gate,0,__ATOMIC_RELEASE);
 }
 static int worker(SceSize argc,void *arg){
     (void)argc;(void)arg;
-    session_id=(unsigned long long)sceKernelGetSystemTimeWide();
-    snprintf(session_header,sizeof session_header,MAGIC "release=" APP_RELEASE " revision=" APP_REVISION " app_ver=" APP_VERSION "\nsession=%016llx\n",session_id);
-    sceIoRemove(EXPORT_PATH);sceIoRemove(EXPORT_TMP);
-    int opened=new_log(1);
-    __atomic_store_n(&ready,opened?1:-1,__ATOMIC_RELEASE);
-    unsigned tick=0;
-    for(;;){
-        int req=__atomic_load_n(&request,__ATOMIC_ACQUIRE);
-        if(req==2&&try_lock()){
-            head=count=screen_head=screen_count=0;unlock();
-            close_log();sceIoRemove(LOG_PATH);sceIoRemove(PREV_PATH);
-            sceIoRemove(EXPORT_PATH);sceIoRemove(EXPORT_TMP);
-            int ok=new_log(0);
-            __atomic_store_n(&ready,ok?1:-1,__ATOMIC_RELEASE);
-            __atomic_store_n(&request,0,__ATOMIC_RELEASE);
-            __atomic_store_n(&status,ok?2:-1,__ATOMIC_RELEASE);
-        }
-        for(unsigned i=0;i<QUEUE_N;i++){
-            entry e;
-            if(!try_lock())break;
-            if(!count){unlock();break;}
-            e=q[head];head=(head+1)%QUEUE_N;count--;unlock();
-            if(!append_line(e.line)){drop();__atomic_store_n(&ready,-1,__ATOMIC_RELEASE);break;}
-            __atomic_store_n(&ready,1,__ATOMIC_RELEASE);
-        }
-        unsigned lost=__atomic_exchange_n(&dropped,0,__ATOMIC_RELAXED);
-        if(lost){char b[96];snprintf(b,sizeof b,"[log] dropped=%u\n",lost);if(!append_line(b))__atomic_fetch_add(&dropped,lost,__ATOMIC_RELAXED);}
-        if(req==1){
-            int ok=export_report();
-            __atomic_store_n(&status,ok?2:-1,__ATOMIC_RELEASE);
-            __atomic_store_n(&request,0,__ATOMIC_RELEASE);
-        }
-        if(++tick>=8){tick=0;if(fd>=0&&sceIoSyncByFd(fd,0)<0)__atomic_store_n(&ready,-1,__ATOMIC_RELEASE);}
-        sceKernelDelayThread(250000);
-    }
+    for(;;){service_once();sceKernelDelayThread(100000);}
     return 0;
 }
 void console_init(vita2d_pgf *f){
     font=f;
-    SceUID t=sceKernelCreateThread("tpc_log_writer",worker,0x70,0x10000,0,
-#ifdef TPC_BG_LAB4
-    0,
-#else
-    SCE_KERNEL_CPU_MASK_USER_1,
-#endif
-    NULL);
-    if(t<0){__atomic_store_n(&ready,-1,__ATOMIC_RELEASE);return;}
-    if(sceKernelStartThread(t,0,NULL)<0){sceKernelDeleteThread(t);__atomic_store_n(&ready,-1,__ATOMIC_RELEASE);}
+    /* Initialize synchronously; a valid file exists even if the thread fails. */
+    if(!open_session()){
+        __atomic_store_n(&status,-1,__ATOMIC_RELEASE);
+    }
+    __atomic_store_n(&initialized,1,__ATOMIC_RELEASE);
+    SceUID t=sceKernelCreateThread("tpc_log_writer",worker,0x60,0x10000,0,0,NULL);
+    if(t<0){__atomic_store_n(&worker_error,t,__ATOMIC_RELEASE);return;}
+    int rc=sceKernelStartThread(t,0,NULL);
+    if(rc<0){sceKernelDeleteThread(t);__atomic_store_n(&worker_error,rc,__ATOMIC_RELEASE);return;}
+    __atomic_store_n(&worker_running,1,__ATOMIC_RELEASE);
 }
+void console_pump(void){
+    if(__atomic_load_n(&worker_running,__ATOMIC_ACQUIRE))return;
+    unsigned long long now=sceKernelGetSystemTimeWide();
+    if(now<next_pump&&!__atomic_load_n(&request,__ATOMIC_ACQUIRE))return;
+    next_pump=now+100000ULL;service_once();
+}
+int console_io_error(void){return __atomic_load_n(&io_error,__ATOMIC_ACQUIRE);}
+int console_io_stage(void){return __atomic_load_n(&io_stage,__ATOMIC_RELAXED);}
+int console_writer_error(void){return __atomic_load_n(&worker_error,__ATOMIC_ACQUIRE);}
+unsigned console_written_bytes(void){return __atomic_load_n(&written,__ATOMIC_ACQUIRE);}
+void console_current_name(char *out,unsigned cap){snprintf(out,cap,"%s",live_name);}
+void console_export_name(char *out,unsigned cap){unsigned seq=__atomic_load_n(&published_export,__ATOMIC_ACQUIRE);if(seq)report_filename(seq,out,cap);else if(cap)out[0]=0;}
 static void vlog(int debug,const char *fmt,va_list ap){
     char msg[LINE_N-64],line[LINE_N];
     log_format(msg,sizeof msg,fmt,ap);
@@ -170,10 +249,11 @@ void console_set_verbose(int on){__atomic_store_n(&verbose,!!on,__ATOMIC_RELAXED
 int console_perf_logging(void){return __atomic_load_n(&perf,__ATOMIC_RELAXED);}
 void console_set_perf_logging(int on){__atomic_store_n(&perf,!!on,__ATOMIC_RELAXED);}
 static int enqueue_request(int v){
-    if(__atomic_load_n(&ready,__ATOMIC_ACQUIRE)<0)return 0;
+    if(!__atomic_load_n(&initialized,__ATOMIC_ACQUIRE))return 0;
     int old=__atomic_load_n(&status,__ATOMIC_ACQUIRE);
     if(old==1||!__atomic_compare_exchange_n(&status,&old,1,0,__ATOMIC_ACQ_REL,__ATOMIC_RELAXED))return 0;
-    __atomic_store_n(&request,v,__ATOMIC_RELEASE);return 1;
+    __atomic_store_n(&request,v,__ATOMIC_RELEASE);
+    if(!__atomic_load_n(&worker_running,__ATOMIC_ACQUIRE))console_pump();return 1;
 }
 int console_request_export(void){return enqueue_request(1);}
 int console_request_clear(void){return enqueue_request(2);}

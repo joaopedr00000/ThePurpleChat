@@ -5502,10 +5502,16 @@ static void draw_settings(void){
         setting_button(SA_DIAG_PERF,cx,204,cw,48,console_perf_logging()?TR("Performance logging: ON","Registro de desempenho: ligado"):TR("Performance logging: OFF","Registro de desempenho: desligado"),COL_ELEVATED,COL_TEXT_BRIGHT);
         setting_button(SA_DIAG_EXPORT,cx,263,cw,48,TR("Export local diagnostic report","Exportar relatório local"),COL_BLURPLE,COL_WHITE);
         setting_button(SA_DIAG_CLEAR,cx,322,cw,48,TR("Clear local logs","Limpar registros locais"),COL_RED,COL_WHITE);
-        int ds=console_request_status();ui_text_clip(cx,385,FS_SMALL,COL_TEXT_MUTED,ds==1?TR("Working...","Processando..."):ds==2?TR("Completed","Concluído"):ds<0?TR("Operation failed","Falha na operação"):TR("No pending operation","Nenhuma operação pendente"),cw);
-        ui_text_clip(cx,417,FS_TINY,COL_TEXT_MUTED,"ux0:data/discord/logs/diagnostics.txt",cw);
-        ui_text_clip(cx,437,FS_TINY,COL_TEXT_MUTED,"Build " APP_VERSION " / " APP_REVISION,cw);
-        ui_text_wrapped(cx,447,FS_SMALL,COL_TEXT_MUTED,TR("Review the report before sharing. Nothing is sent automatically.","Revise o relatório antes de compartilhar. Nada é enviado automaticamente."),cw,FS_SMALL+4);return;
+        int ds=console_request_status(),err=console_io_error(),we=console_writer_error();
+        char live[96],report[96],detail[160];console_current_name(live,sizeof live);console_export_name(report,sizeof report);
+        snprintf(detail,sizeof detail,"%s | %u B | %s",ds==1?TR("Working","Processando"):ds==2?TR("Completed","Concluido"):ds<0?TR("Failed","Falhou"):TR("Live log","Log ativo"),console_written_bytes(),we?TR("Main-loop fallback","Gravador alternativo"):TR("Writer","Gravador"));
+        ui_text_clip(cx,379,FS_SMALL,err?COL_RED:COL_TEXT_BRIGHT,detail,cw);
+        if(err||we){snprintf(detail,sizeof detail,"IO 0x%08X / stage %d | thread 0x%08X",(unsigned)err,console_io_stage(),(unsigned)we);ui_text_clip(cx,399,FS_TINY,COL_RED,detail,cw);}
+        else ui_text_clip(cx,399,FS_TINY,COL_TEXT_MUTED,"ux0:data/discord/logs/",cw);
+        ui_text_clip(cx,419,FS_TINY,COL_TEXT_BRIGHT,live,cw);
+        ui_text_clip(cx,439,FS_TINY,COL_TEXT_BRIGHT,report[0]?report:TR("Export report to create a new file","Exporte para gerar outro arquivo"),cw);
+        ui_text_clip(cx,459,FS_TINY,COL_TEXT_MUTED,"Build " APP_VERSION " / " APP_REVISION,cw);
+        return;
     }
     if(s_settings_page==7){ui_text_wrapped(cx,92,FS_BODY,COL_TEXT,TR("Sign out of the current account?","Sair da conta atual?"),cw,FS_BODY+6);setting_button(SA_LOGOUT,cx,170,cw,56,TR("Log out","Sair da conta"),COL_RED,COL_WHITE);return;}
     const char *names[]={TR("Theme","Tema"),TR("Accent","Cor de destaque"),TR("UI scale","Escala da interface"),TR("Density","Densidade"),TR("Clock","Relógio"),TR("Open To","Abrir em"),TR("Low Battery","Economia de bateria"),TR("Language","Idioma"),TR("Mute message sounds","Silenciar sons de mensagens"),TR("Performance monitor","Monitor de desempenho")};

@@ -724,6 +724,7 @@ int main(void)
     unsigned long long perf_start=clock_ms(),perf_pump=0,perf_draw=0,perf_swap=0;
     for (;;) {
         // Reclaim retired textures only after the preceding GPU scene completed.
+        console_pump();
         browser_gpu_maintenance();
         unsigned long long loop_now=clock_ms();
         if(loop_now-perf_start>=5000){

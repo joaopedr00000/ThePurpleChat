@@ -19,6 +19,7 @@ static unsigned monitor_run;
 static int monitor_worker(SceSize args,void *arg){
  (void)args;(void)arg;
  while(__atomic_load_n(&monitor_run,__ATOMIC_ACQUIRE)){
+  console_pump();
   uint64_t now=(uint64_t)sceKernelGetSystemTimeWide();
   if(bg4_stopping())voice_audio_set_muted(1);
   bg4_write(BG4_ACTIVE,&now,sizeof now);
@@ -100,5 +101,5 @@ end:
  tokenstore_lock();mbedtls_platform_zeroize(token,sizeof token);
  sceIoRemove(BG4_ACTIVE);sceIoRemove(BG4_REQUEST);sceIoRemove(BG4_READY);sceIoRemove(BG4_MEDIA);
  console_logf("[bg4] END elapsed_ms=%u",(unsigned)((sceKernelGetSystemTimeWide()-start)/1000ULL));
- sceKernelDelayThread(2500000);return sceAppMgrDestroyAppByAppId(-2);
+ console_pump();sceKernelDelayThread(2500000);console_pump();return sceAppMgrDestroyAppByAppId(-2);
 }
