@@ -6,10 +6,12 @@
 #include <psp2/io/fcntl.h>
 #include <psp2/io/stat.h>
 #include <psp2/kernel/threadmgr.h>
-#define BG4_DIR "ux0:data/TPC-Party-R3"
+#define BG4_DIR "ux0:data/TPC-Party-Real-B1"
 #define BG4_LAUNCH_LOG BG4_DIR "/launcher.txt"
 #define BG4_ENTRY_LOG BG4_DIR "/service-entry.txt"
 #define BG4_READY BG4_DIR "/ready"
+#define BG4_MEDIA BG4_DIR "/media-ready"
+#define BG4_FAILED BG4_DIR "/failed"
 #define BG4_REQUEST BG4_DIR "/request.bin"
 #define BG4_CONFIG BG4_DIR "/channel.txt"
 #define BG4_SIM_MODE 2u

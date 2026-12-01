@@ -715,7 +715,13 @@ static int voice_join_impl(const char *guild_id,const char *channel_id,const cha
     // ask the main gateway to move us into the voice channel (op4)
     gateway_voice_update(guild_id, channel_id);
 
-    s_thread = sceKernelCreateThread("cl_voice", worker, 0x50, 0x40000, 0, SCE_KERNEL_CPU_MASK_USER_2, NULL);
+    s_thread = sceKernelCreateThread("cl_voice", worker, 0x50, 0x40000, 0, 
+#ifdef TPC_BG_LAB4
+      0,
+#else
+      SCE_KERNEL_CPU_MASK_USER_2,
+#endif
+      NULL);
     if (s_thread < 0) { gateway_voice_update(guild_id, ""); s_active = 0; s_run = 0; s_status = "Idle"; return -1; }
     if (sceKernelStartThread(s_thread, 0, NULL) < 0) {
         sceKernelDeleteThread(s_thread); s_thread = -1;

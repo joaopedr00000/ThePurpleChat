@@ -74,7 +74,7 @@ jobs:
             git -C /tmp/vita-toolchain fetch --depth 1 https://github.com/vitasdk/vita-toolchain.git fccf894c28651221d79de87b213f4cdc8f1e9104
             git -C /tmp/vita-toolchain checkout --detach FETCH_HEAD
             git -C /tmp/vita-toolchain submodule update --init --recursive --depth 1
-            curl -fL --retry 3 https://github.com/vitasdk/artifacts/releases/download/libelf-0.8.13/libelf-0.8.13.tar.gz -o /tmp/libelf.tar.gz
+            curl -fL --retry 4 --retry-all-errors --connect-timeout 15 --max-time 90 "https://github.com/vitasdk/artifacts/releases/download/libelf-0.8.13/libelf-0.8.13.tar.gz?build=$(date +%s)" -o /tmp/libelf.tar.gz
             echo "591a9b4ec81c1f2042a97aa60564e0cb79d041c52faa7416acb38bc95bd2c76d  /tmp/libelf.tar.gz" | sha256sum -c -
             tar -xf /tmp/libelf.tar.gz -C /tmp
             (
@@ -90,7 +90,7 @@ jobs:
             cmake --build /tmp/vita-toolchain/build --target vita-elf-create -j2
             converter=/tmp/vita-toolchain/build/src/vita-elf-create
             test -x "$converter"
-            cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE="$VITASDK/share/vita.toolchain.cmake" -DVITA_ELF_CREATE="$converter" -DVOICE_JOIN_ENABLE="$1" -DVOICE_DAVE_ENABLE="$1" -DVD_UNSAFE_VPK="$2" -DVD_NOTICE_PUBLIC_KEY="$VD_NOTICE_PUBLIC_KEY"
+            cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE="$VITASDK/share/vita.toolchain.cmake" -DVITA_ELF_CREATE="$converter" -DTPC_BG4_PARTY_PROBE=OFF -DVOICE_JOIN_ENABLE="$1" -DVOICE_DAVE_ENABLE="$1" -DVD_UNSAFE_VPK="$2" -DVD_NOTICE_PUBLIC_KEY="$VD_NOTICE_PUBLIC_KEY"
             cmake --build build --target discord -j2
             arm-vita-eabi-readelf -r build/discord > build/relocations.txt
             cmake --build build -j2
@@ -99,8 +99,8 @@ jobs:
           test -s build/discord.vpk
           python3 scripts/verify_modern_assets.py build/discord.vpk
           python3 scripts/verify_bg4_package.py build/discord.vpk
-          cp build/discord.vpk TPC-Party-R3.vpk
-          sha256sum TPC-Party-R3.vpk > TPC-Party-R3.sha256
+          cp build/discord.vpk TPC-Party-Real-B1.vpk
+          sha256sum TPC-Party-Real-B1.vpk > TPC-Party-Real-B1.sha256
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: failure()
         with:
@@ -109,10 +109,10 @@ jobs:
           if-no-files-found: ignore
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: TPC-Party-R3
+          name: TPC-Party-Real-B1
           path: |
-            TPC-Party-R3.vpk
-            TPC-Party-R3.sha256
+            TPC-Party-Real-B1.vpk
+            TPC-Party-Real-B1.sha256
             build/discord
             build/sbom.cdx.json
           if-no-files-found: error

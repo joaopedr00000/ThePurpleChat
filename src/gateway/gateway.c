@@ -1818,7 +1818,13 @@ int gateway_start(const char *token, const char *cacert_path)
     // Pin the worker to CPU core 2 (main/render is on core 0) so the CPU-bound
     // READY parse runs in parallel with rendering.
     s_thread = sceKernelCreateThread("gw_worker", worker, 0x50, 0x100000, 0,
-                                     SCE_KERNEL_CPU_MASK_USER_2, NULL);
+                                     
+#ifdef TPC_BG_LAB4
+      0,
+#else
+      SCE_KERNEL_CPU_MASK_USER_2,
+#endif
+      NULL);
     if (s_thread < 0) { s_run = false; return -1; }
     if (sceKernelStartThread(s_thread, 0, NULL) < 0) { sceKernelDeleteThread(s_thread); s_thread = -1; s_run = false; return -1; }
     return 0;

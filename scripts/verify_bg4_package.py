@@ -31,8 +31,8 @@ with ZipFile(sys.argv[1]) as z:
         require(z.read(name)[:4] == b'SCE\0', "Invalid SELF: " + name)
     main = read_sfo(z.read('sce_sys/param.sfo'))
     bg = read_sfo(z.read('sce_sys/param2.sfo'))
-    require(main.get('TITLE_ID') == 'TPCBG0006' and main.get('CATEGORY') == 'gdc', "Incorrect launcher ID/category")
-    require(bg.get('TITLE_ID') == 'TPCBG0007' and bg.get('CATEGORY') == 'gdd', "Incorrect service ID/category")
+    require(main.get('TITLE_ID') == 'TPCBG0008' and main.get('CATEGORY') == 'gdc', "Incorrect launcher ID/category")
+    require(bg.get('TITLE_ID') == 'TPCBG0009' and bg.get('CATEGORY') == 'gdd', "Incorrect service ID/category")
     for name in ('INSTALL_DIR_ADDCONT', 'INSTALL_DIR_SAVEDATA'):
-        require(bg.get(name) == 'TPCBG0006', "Incorrect service pairing: " + name)
-    print("Verified experimental launcher and service pair TPCBG0006/TPCBG0007")
+        require(bg.get(name) == 'TPCBG0008', "Incorrect service pairing: " + name)
+    print("Verified experimental launcher and service pair TPCBG0008/TPCBG0009")

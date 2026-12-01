@@ -39,7 +39,19 @@ int voice_audio_selftest(void) { return voice_crypto_selftest(); }
 #define VA_JITTER_SLOTS 16
 #define VA_OPUS_MAX 1275
 #define VA_DECODE_MAX 5760
+#ifdef TPC_BG_LAB4
+#define VA_PREFILL 3
+#define VA_RX_PROFILE SCE_AUDIO_OUT_PORT_TYPE_VOICE
+#define VA_RX_AFFINITY 0
+#define VA_TX_AFFINITY 0
+#define VA_COMPLEXITY 2
+#else
 #define VA_PREFILL 5
+#define VA_RX_PROFILE SCE_AUDIO_OUT_PORT_TYPE_MAIN
+#define VA_RX_AFFINITY SCE_KERNEL_CPU_MASK_USER_2
+#define VA_TX_AFFINITY SCE_KERNEL_CPU_MASK_USER_1
+#define VA_COMPLEXITY 3
+#endif
 #define VA_RX_RATE 48000
 #define VA_MIC_FRAME 320
 
@@ -209,7 +221,15 @@ static int rx_worker(SceSize sz, void *p)
     unsigned buf_index=0,log_start=audio_ms(),output_start=audio_ms(),output_frames=0;
 
     unsigned packets=0,outer=0,no_key=0,inner=0,decoded=0,outfail=0,ticks=0,late=0,plc=0,bad=0,overflow=0,work_max=0,over_budget=0;
+    unsigned next=audio_ms(),max_gap=0,max_out=0,last=0,skipped=0,resync=0;
     while (s_run) {
+#ifdef TPC_BG_LAB4
+        unsigned now_tick=audio_ms();int32_t until=(int32_t)(next-now_tick);
+        if(until>0){sceKernelDelayThread((unsigned)until*1000);continue;}
+        unsigned missed=(now_tick-next)/20;next+=(missed+1)*20;skipped+=missed;
+        if(last&&now_tick-last>max_gap)max_gap=now_tick-last;last=now_tick;
+        if(missed>=3){for(int k=0;k<VA_MAX_SPEAKERS;k++)if(s_spk[k].dec){va_speaker *sp=&s_spk[k];sp->count=0;sp->started=sp->wait=sp->missing=sp->pcm_n=sp->pcm_pos=0;opus_decoder_ctl(sp->dec,OPUS_RESET_STATE);}resync++;}
+#endif
         int16_t *mix=buffers[buf_index++&1];memset(mix,0,VA_FRAME_SAMPLES*sizeof *mix);memset(sum,0,sizeof sum);
         unsigned drain_start=audio_ms();
         for (int guard = 0; guard < 64 && s_run; guard++) {
@@ -260,6 +280,9 @@ static int rx_worker(SceSize sz, void *p)
             int qr=jitter_put(sp,seq,ts,opus,olen);if(qr==-2)late++;else if(qr==-3)overflow++;else if(qr<0)bad++;
         }
         int active=0;for(int k=0;k<VA_MAX_SPEAKERS;k++)if(s_spk[k].dec){
+#ifdef TPC_BG_LAB4
+            va_speaker *sp=&s_spk[k];if(sp->count>6){while(sp->count>VA_PREFILL)jitter_pop(sp);sp->started=sp->wait=sp->missing=sp->pcm_n=sp->pcm_pos=0;opus_decoder_ctl(sp->dec,OPUS_RESET_STATE);resync++;}
+#endif
             memset(frame,0,sizeof frame);if(!playout(&s_spk[k],frame,&plc,&bad,&decoded))continue;
             int peer_gain=voice_ssrc_volume(s_spk[k].ssrc);
             int64_t energy=0;for(int j=0;j<VA_FRAME_SAMPLES;j++){int v=frame[j];energy+=(int64_t)v*v;if(peer_gain)sum[j]+=gain_sample(v,peer_gain);}
@@ -277,6 +300,10 @@ static int rx_worker(SceSize sz, void *p)
         if(s_aport>=0){if(sceAudioOutOutput(s_aport,mix)<0){outfail++;sceKernelDelayThread(20000);}else{s_played++;output_frames+=VA_FRAME_SAMPLES;}}
         else sceKernelDelayThread(20 * 1000);
         unsigned now=audio_ms();
+#ifdef TPC_BG_LAB4
+        unsigned output_ms=now-drain_start-work;if(output_ms>max_out)max_out=output_ms;
+        if(now-log_start>=5000)console_logf("[bg-rx] max_gap_ms=%u output_wait_max_ms=%u skipped=%u resync=%u",max_gap,max_out,skipped,resync);
+#endif
         if(now-log_start>=5000){unsigned elapsed=now-output_start;console_logf("[voice-rx] mono PCM frames=%u elapsed_ms=%u effective_hz=%u",output_frames,elapsed,elapsed?(unsigned)((uint64_t)output_frames*1000/elapsed):0);console_logf("[voice-rx] work_max_ms=%u over_20ms=%u",work_max,over_budget);work_max=over_budget=0;log_start=now;output_start=now;output_frames=0;}
         if(++ticks%250==0)console_logf("[voice-rx] UDP=%u outer_fail=%u no_key=%u inner_fail=%u opus=%u out_fail=%u late=%u plc=%u bad=%u overflow=%u",packets,outer,no_key,inner,decoded,outfail,late,plc,bad,overflow);
     }
@@ -302,6 +329,8 @@ int voice_audio_ptt_blocked(void){return __atomic_load_n(&g_settings.push_to_tal
 static int s_muted = 1;  // explicit unmute required; default to privacy
 void voice_audio_set_muted(int muted) { __atomic_store_n(&s_muted, !!muted, __ATOMIC_RELAXED); }
 int voice_audio_muted(void) { return __atomic_load_n(&s_muted, __ATOMIC_RELAXED); }
+static int bg_mic_allowed=1;
+void voice_audio_bg_mic_allowed(int allowed){bg_mic_allowed=!!allowed;}
 int voice_audio_mic_available(void){return s_run&&s_mic>=0&&s_enc&&s_tx_thread>=0;}
 
 static int tx_send(const uint8_t *payload, int len, uint16_t *seq, uint32_t *ts, uint32_t *ctr)
@@ -422,7 +451,7 @@ int voice_audio_start(int udp_fd, unsigned ssrc, const unsigned char secret_key[
     console_logf("[voice] UDP nonblocking result=%d",nb);
     if(nb<0){console_logf("[voice] UDP setup failed before audio port");return -1;}
 
-    s_aport=sceAudioOutOpenPort(SCE_AUDIO_OUT_PORT_TYPE_MAIN,VA_FRAME_SAMPLES,VA_RX_RATE,SCE_AUDIO_OUT_MODE_MONO);
+    s_aport=sceAudioOutOpenPort(VA_RX_PROFILE,VA_FRAME_SAMPLES,VA_RX_RATE,SCE_AUDIO_OUT_MODE_MONO);
     if (s_aport < 0) {console_logf("[voice] audio out open failed 0x%08x", (unsigned)s_aport);return -1;}
     int actual_len=sceAudioOutGetConfig(s_aport,SCE_AUDIO_OUT_CONFIG_TYPE_LEN),actual_rate=sceAudioOutGetConfig(s_aport,SCE_AUDIO_OUT_CONFIG_TYPE_FREQ),actual_mode=sceAudioOutGetConfig(s_aport,SCE_AUDIO_OUT_CONFIG_TYPE_MODE);
     console_logf("[voice-rx] PCM config len=%d rate=%d mode=%d (expected 960/48000/mono)",actual_len,actual_rate,actual_mode);
@@ -436,11 +465,12 @@ int voice_audio_start(int udp_fd, unsigned ssrc, const unsigned char secret_key[
     #endif
     s_run = 1;
     s_rx_thread = sceKernelCreateThread("cl_voice_rx", rx_worker, 0x40, 0x10000, 0,
-                                        SCE_KERNEL_CPU_MASK_USER_2, NULL);
+                                        VA_RX_AFFINITY, NULL);
     if (s_rx_thread < 0) { voice_audio_stop(); return -1; }
     if(sceKernelStartThread(s_rx_thread,0,NULL)<0){sceKernelDeleteThread(s_rx_thread);s_rx_thread=-1;voice_audio_stop();return -1;}
 
     // TX: Opus encoder (mono 48k) + mic (VOICE port, 16kHz mono).
+    if(!bg_mic_allowed){console_logf("[bg-real] receive only; microphone not opened");return 0;}
     int eerr = 0;
     s_enc = opus_encoder_create(16000,1,OPUS_APPLICATION_VOIP,&eerr);
     if (s_enc) {
@@ -448,7 +478,7 @@ int voice_audio_start(int udp_fd, unsigned ssrc, const unsigned char secret_key[
         opus_encoder_ctl(s_enc, OPUS_SET_INBAND_FEC(1));
         opus_encoder_ctl(s_enc, OPUS_SET_PACKET_LOSS_PERC(10));
         opus_encoder_ctl(s_enc, OPUS_SET_SIGNAL(OPUS_SIGNAL_VOICE));
-        opus_encoder_ctl(s_enc, OPUS_SET_COMPLEXITY(3));
+        opus_encoder_ctl(s_enc, OPUS_SET_COMPLEXITY(VA_COMPLEXITY));
         opus_encoder_ctl(s_enc, OPUS_SET_DTX(1));
     } else console_logf("[voice] opus encoder create failed %d", eerr);
     int route_rc=settings_apply_mic_source();
@@ -456,7 +486,7 @@ int voice_audio_start(int udp_fd, unsigned ssrc, const unsigned char secret_key[
     s_mic = sceAudioInOpenPort(SCE_AUDIO_IN_PORT_TYPE_VOICE, VA_MIC_GRAIN, 16000,
                                SCE_AUDIO_IN_PARAM_FORMAT_S16_MONO);
     if (s_mic < 0) console_logf("[voice] mic open failed 0x%08x", (unsigned)s_mic);
-    s_tx_thread = sceKernelCreateThread("cl_voice_tx",tx_worker,0x40,0x10000,0,SCE_KERNEL_CPU_MASK_USER_1,NULL);
+    s_tx_thread = sceKernelCreateThread("cl_voice_tx",tx_worker,0x40,0x10000,0,VA_TX_AFFINITY,NULL);
     if (s_tx_thread >= 0 && sceKernelStartThread(s_tx_thread,0,NULL)<0){sceKernelDeleteThread(s_tx_thread);s_tx_thread=-1;}
     console_logf("[voice] audio start out=%d mic=%d encoder=%d tx=%d",s_aport,s_mic,s_enc!=NULL,s_tx_thread>=0);
 

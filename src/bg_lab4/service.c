@@ -15,7 +15,18 @@
 #include <psp2/kernel/processmgr.h>
 #include <mbedtls/platform_util.h>
 #include <stdio.h>
-unsigned int _newlib_heap_size_user=40*1024*1024;
+unsigned int _newlib_heap_size_user=16*1024*1024;
+static unsigned monitor_run;
+static int monitor_worker(SceSize args,void *arg){
+ (void)args;(void)arg;
+ while(__atomic_load_n(&monitor_run,__ATOMIC_ACQUIRE)){
+  uint64_t now=(uint64_t)sceKernelGetSystemTimeWide();
+  if(bg4_stopping())voice_audio_set_muted(1);
+  bg4_write(BG4_ACTIVE,&now,sizeof now);
+  sceKernelDelayThread(500000);
+ }
+ return 0;
+}
 #define BG4_MAX_US 300000000ULL
 static int wait_gateway(uint64_t deadline){
  while((uint64_t)sceKernelGetSystemTimeWide()<deadline&&!bg4_stopping()&&!gateway_auth_failed()){
@@ -24,19 +35,28 @@ static int wait_gateway(uint64_t deadline){
  }return 0;
 }
 int main(void){
- bg4_request req={0};char token[128]={0},ca[256]={0};int net=0,gw=0,joined=0;
+ bg4_request req={0};char token[128]={0},ca[256]={0};int net=0,gw=0,joined=0,ever_ready=0;SceUID monitor=-1;
  uint64_t start=sceKernelGetSystemTimeWide(),deadline=start+BG4_MAX_US;
- sceIoMkdir(BG4_DIR,0777);console_init(NULL);
- console_logf("[bg4] START");
+ sceIoMkdir(BG4_DIR,0777);const char entry[]="PARTY REAL B1 service entered\n";bg4_write(BG4_ENTRY_LOG,entry,sizeof entry-1);console_init(NULL);
+ SceAppMgrBudgetInfo budget={0};budget.size=sizeof budget;int brc=sceAppMgrGetBudgetInfo(&budget);
+ console_logf("[bg-real] START budget_rc=%d total_kib=%u free_kib=%u heap_kib=16384",brc,budget.total_user_rw_mem/1024,budget.free_user_rw/1024);
  if(!bg4_read(BG4_REQUEST,&req,sizeof req)){console_logf("[bg4] no request");goto end;}
  if(sceIoRemove(BG4_REQUEST)<0||req.magic!=BG4_MAGIC||req.mic>BG4_SIM_MIC_MODE||start<req.issued||start-req.issued>30000000ULL||(req.mic>=BG4_SIM_MODE?(req.guild[0]||req.channel[0]):(!bg4_id(req.guild,1)||!bg4_id(req.channel,0)))||bg4_stopping()){console_logf("[bg4] invalid or expired request");goto end;}
  if(!bg4_write(BG4_ACTIVE,&start,sizeof start))goto end;
- if(req.mic>=BG4_SIM_MODE){bg4_sim_call(req.mic==BG4_SIM_MIC_MODE,deadline,2);goto end;}
+ const unsigned char mark=1;
+ if(req.mic>=BG4_SIM_MODE){bg4_write(BG4_READY,&mark,1);bg4_sim_call(req.mic==BG4_SIM_MIC_MODE,deadline,2);ever_ready=1;goto end;}
+ __atomic_store_n(&monitor_run,1,__ATOMIC_RELEASE);
+ monitor=sceKernelCreateThread("bg_real_monitor",monitor_worker,0x70,0x10000,0,0,NULL);
+ if(monitor<0)goto end;
+ if(sceKernelStartThread(monitor,0,NULL)<0){sceKernelDeleteThread(monitor);monitor=-1;goto end;}
+ bg4_write(BG4_READY,&mark,1);
  settings_load();
  if(settings_locked()||tokenstore_protection()!=TOKENSTORE_AUTOMATIC||!tokenstore_open(NULL,false)||!tokenstore_load(token,sizeof token)){
   console_logf("[bg4] saved automatic account unavailable or app locked; no bypass");goto end;
  }
- tokenstore_lock();g_settings.push_to_talk=0;
+ tokenstore_lock();
+ if(req.mic&&g_settings.push_to_talk){console_logf("[bg-real] push to talk enabled; refusing live mic without controls");goto end;}
+ voice_audio_bg_mic_allowed(req.mic==1);
  store_init();if(!store_bg_initialized()){console_logf("[bg4] store allocation failed");goto end;}
  net_app_path(ca,sizeof ca,"data/cacert.pem");ca_bundle_init(ca);
  if(!ca_bundle_get()||net_init()!=0){console_logf("[bg4] network/CA init failed");goto end;}net=1;
@@ -46,29 +66,39 @@ int main(void){
  store_lock();store_set_me(me.username,me.global_name,me.id,me.avatar);store_unlock();
  if(gateway_start(token,ca)!=0)goto end;
  gw=1;
- if(!wait_gateway(sceKernelGetSystemTimeWide()+30000000ULL))goto end;
+ if(!wait_gateway((uint64_t)sceKernelGetSystemTimeWide()+30000000ULL)){console_logf("[bg-real] gateway timeout");goto end;}
+ if(bg4_stopping())goto end;
  if(voice_join(req.guild,req.channel,token,ca)!=0){console_logf("[bg4] voice join refused");goto end;}joined=1;
  mbedtls_platform_zeroize(token,sizeof token);
- int was_ready=0;uint64_t last=0;
+ int was_ready=0;uint64_t last=0,join_deadline=(uint64_t)sceKernelGetSystemTimeWide()+35000000ULL;
  while((uint64_t)sceKernelGetSystemTimeWide()<deadline&&!bg4_stopping()&&voice_active()&&!gateway_auth_failed()){
   uint64_t now=sceKernelGetSystemTimeWide();int ready=voice_media_ready();
+  if(!ever_ready&&now>=join_deadline){console_logf("[bg-real] media handshake timeout");break;}
   if(ready&&!was_ready){
-   console_logf("[bg4] media ready mic_requested=%d",req.mic);
-   if(req.mic&&voice_audio_mic_available())voice_set_muted(0);
-  }else if(!ready&&was_ready){voice_set_muted(1);console_logf("[bg4] media disconnected");}
+   console_logf("[bg-real] media ready mic_requested=%d",req.mic);
+   if(!ever_ready){
+    if(req.mic&&!voice_audio_mic_available()){console_logf("[bg-real] requested mic unavailable");break;}
+    if(bg4_stopping())break;
+    if(req.mic)voice_set_muted(0);
+    ever_ready=1;bg4_write(BG4_MEDIA,&mark,1);
+   }
+  }else if(!ready&&was_ready){voice_set_muted(1);console_logf("[bg-real] media disconnected; staying muted");}
   was_ready=ready;
   if(now-last>=1000000ULL){
-   last=now;if(!bg4_write(BG4_ACTIVE,&now,sizeof now))break;
+   last=now;
    console_logf("[bg4] tick elapsed_ms=%u ready=%d mic=%d decoded=%u ping_ms=%d",(unsigned)((now-start)/1000ULL),ready,!voice_audio_muted(),voice_audio_received(),voice_ping_ms());
   }
   sceKernelDelayThread(100000);
  }
 end:
+ if(!ever_ready){unsigned char fail=1;bg4_write(BG4_FAILED,&fail,1);}
+ __atomic_store_n(&monitor_run,0,__ATOMIC_RELEASE);
+ if(monitor>=0){SceUInt timeout=2000000;if(sceKernelWaitThreadEnd(monitor,NULL,&timeout)>=0)sceKernelDeleteThread(monitor);}
  if(joined){voice_set_muted(1);voice_leave();sceKernelDelayThread(500000);}
  if(gw)gateway_stop();
  if(net)net_finish();
  tokenstore_lock();mbedtls_platform_zeroize(token,sizeof token);
- sceIoRemove(BG4_ACTIVE);sceIoRemove(BG4_REQUEST);
+ sceIoRemove(BG4_ACTIVE);sceIoRemove(BG4_REQUEST);sceIoRemove(BG4_READY);sceIoRemove(BG4_MEDIA);
  console_logf("[bg4] END elapsed_ms=%u",(unsigned)((sceKernelGetSystemTimeWide()-start)/1000ULL));
  sceKernelDelayThread(2500000);return sceAppMgrDestroyAppByAppId(-2);
 }

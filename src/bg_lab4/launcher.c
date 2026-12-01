@@ -23,19 +23,24 @@ static void launch_log(const char *stage,int rc){
 }
 int main(void){
  sceIoMkdir("ux0:data",0777);sceIoMkdir(BG4_DIR,0777);
- launch_log("PARTY-R3 launcher main entered",0);
+ launch_log("PARTY-REAL-B1 launcher main entered",0);
  vita2d_init();vita2d_pgf *font=vita2d_load_default_pgf();if(!font){vita2d_fini();return 1;}
- const char *status="Close the normal ThePurpleChat first. Read docs.";
+ const char *status="Close normal Discord first. Configure channel.txt.";uint64_t waiting=0;int real_pending=0;
  SceCtrlData pad={0};sceCtrlPeekBufferPositive(0,&pad,1);unsigned prev=pad.buttons;
  for(;;){
   SceCtrlData p={0};sceCtrlPeekBufferPositive(0,&p,1);unsigned press=p.buttons&~prev;prev=p.buttons;
-  if(press&SCE_CTRL_CIRCLE)break;
-  if(press&SCE_CTRL_SQUARE){unsigned char one=1;status=bg4_write(BG4_STOP,&one,1)?"Stop requested. Wait for END in log.":"Stop request failed";}
-  if(press&(SCE_CTRL_CROSS|SCE_CTRL_TRIANGLE|SCE_CTRL_START|SCE_CTRL_SELECT)){
+  if(waiting){
+   if(bg4_exists(BG4_FAILED)){waiting=0;status="Call failed. Read log.txt.";} 
+   else if(bg4_exists(real_pending?BG4_MEDIA:BG4_READY)){launch_log("service/media confirmed; launcher exiting",0);break;}
+   else if((uint64_t)sceKernelGetSystemTimeWide()>=waiting){unsigned char stop=1;bg4_write(BG4_STOP,&stop,1);waiting=0;status="Start timeout. Stop requested. Read log.txt.";}
+  }
+  if(press&SCE_CTRL_CIRCLE){if(waiting){unsigned char stop=1;bg4_write(BG4_STOP,&stop,1);}break;}
+  if(press&SCE_CTRL_SQUARE){waiting=0;unsigned char one=1;status=bg4_write(BG4_STOP,&one,1)?"Stop requested. Wait for END in log.":"Stop request failed";}
+  if(!waiting&&(press&(SCE_CTRL_CROSS|SCE_CTRL_TRIANGLE|SCE_CTRL_START|SCE_CTRL_SELECT))){
    bg4_request req={0};uint64_t last=0,now=sceKernelGetSystemTimeWide();
    if(bg4_read(BG4_ACTIVE,&last,sizeof last)&&now>=last&&now-last<12000000ULL){status="Service already active. Square stops it.";}
    #ifndef TPC_BG4_PARTY_PROBE
-   else if(!(press&(SCE_CTRL_START|SCE_CTRL_SELECT))&&!config(&req))status="Missing/invalid ux0:data/TPC-BG4/channel.txt";
+   else if(!(press&(SCE_CTRL_START|SCE_CTRL_SELECT))&&!config(&req))status="Missing/invalid ux0:data/TPC-Party-Real-B1/channel.txt";
    #endif
    else{
     req.magic=BG4_MAGIC;
@@ -45,7 +50,7 @@ int main(void){
     req.mic=(press&SCE_CTRL_START)?BG4_SIM_MODE:(press&SCE_CTRL_SELECT)?BG4_SIM_MIC_MODE:!!(press&SCE_CTRL_TRIANGLE);
     #endif
     req.issued=now;
-    sceIoRemove(BG4_STOP);sceIoRemove(BG4_ACTIVE);sceIoRemove(BG4_READY);sceIoRemove(BG4_ENTRY_LOG);
+    sceIoRemove(BG4_STOP);sceIoRemove(BG4_ACTIVE);sceIoRemove(BG4_READY);sceIoRemove(BG4_ENTRY_LOG);sceIoRemove(BG4_MEDIA);sceIoRemove(BG4_FAILED);
     launch_log("request mode",(int)req.mic);
     if(!bg4_write(BG4_REQUEST,&req,sizeof req))status="Could not write one-time request";
     else{
@@ -53,11 +58,9 @@ int main(void){
      launch_log("load BgAppUtil",rc);
      if(rc>=0){rc=sceBgAppUtilStartBgApp(0);launch_log("start mode 0",rc);if((unsigned)rc==0x80106502u){rc=sceBgAppUtilStartBgApp(1);launch_log("start mode 1",rc);}}
      if(rc>=0){
-      /* Await an explicit entry marker briefly, not just a successful launch request. */
-      uint64_t until=(uint64_t)sceKernelGetSystemTimeWide()+5000000ULL;
-      while((uint64_t)sceKernelGetSystemTimeWide()<until&&!bg4_exists(BG4_READY))sceKernelDelayThread(100000);
-      if(bg4_exists(BG4_READY)){launch_log("service confirmed; launcher exiting",0);break;}
-      launch_log("no service acknowledgement",-1);status="No service acknowledgement. Send launcher.txt and service-entry.txt.";
+      real_pending=req.mic<BG4_SIM_MODE;
+      waiting=(uint64_t)sceKernelGetSystemTimeWide()+(real_pending?90000000ULL:10000000ULL);
+      status=real_pending?"Connecting to Discord; Square cancels. Wait for media ready.":"Starting offline probe...";
       continue;
      }
      sceIoRemove(BG4_REQUEST);static char err[80];snprintf(err,sizeof err,"BG start failed: 0x%08X",(unsigned)rc);status=err;
@@ -65,21 +68,21 @@ int main(void){
    }
   }
   vita2d_start_drawing();vita2d_clear_screen();
-  vita2d_pgf_draw_text(font,32,55,0xffffffff,1.2f,"ThePurpleChat - Party R3");
+  vita2d_pgf_draw_text(font,32,55,0xffffffff,1.2f,"ThePurpleChat - Party Real B1");
   #ifdef TPC_BG4_PARTY_PROBE
   vita2d_pgf_draw_text(font,32,110,0xffffffff,1.0f,"Latency lab / low memory / offline / 5 minute limit");
   vita2d_pgf_draw_text(font,32,160,0xffffffff,1.0f,"X: MAIN audio control test (no mic)");
   vita2d_pgf_draw_text(font,32,210,0xffffffff,1.0f,"Triangle: BGM audio comparison (no mic)");
   #else
-  vita2d_pgf_draw_text(font,32,110,0xffffffff,1.0f,"Experimental real voice / no chat UI / 5 minute limit");
-  vita2d_pgf_draw_text(font,32,160,0xffffffff,1.0f,"X: join muted (listen only)");
-  vita2d_pgf_draw_text(font,32,210,0xffffffff,1.0f,"Triangle: join with LIVE microphone after connection");
+  vita2d_pgf_draw_text(font,32,110,0xffffffff,1.0f,"Real Discord voice / no chat UI / 5 minute limit");
+  vita2d_pgf_draw_text(font,32,160,0xffffffff,1.0f,"X: join configured channel (listen only)");
+  vita2d_pgf_draw_text(font,32,210,0xffffffff,1.0f,"Triangle: join with LIVE mic after encrypted connection");
   #endif
   vita2d_pgf_draw_text(font,32,260,0xffffffff,1.0f,"Square: stop background call | Circle: close launcher");
   vita2d_pgf_draw_text(font,32,306,0xffffffff,1.0f,"START: VOICE audio (no mic)");
   vita2d_pgf_draw_text(font,32,344,0xffffffff,1.0f,"SELECT: VOICE audio + microphone probe (not saved)");
   vita2d_pgf_draw_text(font,32,395,0xffffffff,0.85f,status);
-  vita2d_pgf_draw_text(font,32,444,0xffffffff,0.85f,"Keep lab LiveArea intact. No network in Party probe.");
+  vita2d_pgf_draw_text(font,32,444,0xffffffff,0.85f,"Keep LiveArea intact. START/SELECT offline; X/Triangle online.");
   vita2d_end_drawing();vita2d_swap_buffers();sceKernelDelayThread(16000);
  }
  launch_log("launcher exit",0);vita2d_free_pgf(font);vita2d_fini();sceKernelExitProcess(0);return 0;

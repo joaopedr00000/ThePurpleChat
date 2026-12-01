@@ -12,7 +12,7 @@
 #include <psp2/io/stat.h>
 
 #ifdef TPC_BG_LAB4
-#define LOG_DIR "ux0:data/TPC-BG4/"
+#define LOG_DIR "ux0:data/TPC-Party-Real-B1/"
 #else
 #define LOG_DIR "ux0:data/discord/logs/"
 #endif
@@ -136,7 +136,13 @@ static int worker(SceSize argc,void *arg){
 }
 void console_init(vita2d_pgf *f){
     font=f;
-    SceUID t=sceKernelCreateThread("tpc_log_writer",worker,0x70,0x10000,0,SCE_KERNEL_CPU_MASK_USER_1,NULL);
+    SceUID t=sceKernelCreateThread("tpc_log_writer",worker,0x70,0x10000,0,
+#ifdef TPC_BG_LAB4
+    0,
+#else
+    SCE_KERNEL_CPU_MASK_USER_1,
+#endif
+    NULL);
     if(t<0){__atomic_store_n(&ready,-1,__ATOMIC_RELEASE);return;}
     if(sceKernelStartThread(t,0,NULL)<0){sceKernelDeleteThread(t);__atomic_store_n(&ready,-1,__ATOMIC_RELEASE);}
 }
