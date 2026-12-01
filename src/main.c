@@ -44,6 +44,7 @@
 #include "gateway/gateway.h"
 #include "model/store.h"
 #include "model/settings.h"
+#include "party_lab/installer.h"
 #include "media/sounds.h"
 #include "ui/browser.h"
 #include "qrcodegen.h"
@@ -648,6 +649,10 @@ int main(void)
         if(ok)break;
         sceKernelDelayThread(1000000);
     }
+
+    #ifndef CORDLESS_AUTOEXIT
+    party_installer_screen(0);
+    #endif
 
     /* Encrypted persistent sessions are automatic by default. Prompt only
        when the user previously opted into password protection (or has an

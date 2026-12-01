@@ -19,6 +19,7 @@
 #include "media/download_policy.h"
 #include "model/store.h"
 #include "model/settings.h"
+#include "party_lab/installer.h"
 #include "api/discord.h"
 #include "gateway/gateway.h"
 #include "voice/voice.h"
@@ -415,7 +416,7 @@ static int s_vault_mode=TOKENSTORE_AUTOMATIC;
 static const int s_settings_pages[]={0,2,3,4,5,6,8,9,7};
 #define SETTINGS_PAGE_COUNT ((int)(sizeof s_settings_pages/sizeof s_settings_pages[0]))
 #define SETTINGS_NAV_STEP 48
-enum { SA_NAME=1,SA_AVATAR,SA_BIO,SA_CUSTOM,SA_SWITCH,SA_LOCK,SA_LOCK_SET,SA_LOCK_REMOVE,SA_LOGOUT,SA_MIC_TEST,SA_AUDIO_TEST,SA_MIC_GAIN,SA_OUT_GAIN,SA_MIC_SOURCE,SA_NOISE,SA_PTT,SA_SENS,SA_ECHO,SA_STATUS=20,SA_PREF=30,SA_SECURITY_MONITOR=50,SA_VAULT_TOGGLE,SA_VAULT_UNLOCK,SA_DIAG_VERBOSE,SA_DIAG_PERF,SA_DIAG_EXPORT,SA_DIAG_CLEAR };
+enum { SA_NAME=1,SA_AVATAR,SA_BIO,SA_CUSTOM,SA_SWITCH,SA_LOCK,SA_LOCK_SET,SA_LOCK_REMOVE,SA_LOGOUT,SA_MIC_TEST,SA_AUDIO_TEST,SA_MIC_GAIN,SA_OUT_GAIN,SA_MIC_SOURCE,SA_NOISE,SA_PTT,SA_SENS,SA_ECHO,SA_STATUS=20,SA_PREF=30,SA_SECURITY_MONITOR=50,SA_VAULT_TOGGLE,SA_VAULT_UNLOCK,SA_DIAG_VERBOSE,SA_DIAG_PERF,SA_DIAG_EXPORT,SA_DIAG_CLEAR,SA_PARTY_INSTALL };
 typedef struct {int id,x,y,w,h;} setting_hit;
 static setting_hit s_setting_hits[24];
 static int s_setting_n;
@@ -5476,6 +5477,7 @@ static void settings_action(int id,int x,int tap){
     else if(id==SA_DIAG_PERF){console_set_perf_logging(!console_perf_logging());}
     else if(id==SA_DIAG_EXPORT){if(!console_request_export())set_toast(TR("Diagnostics busy or unavailable","Diagnóstico ocupado ou indisponível"));}
     else if(id==SA_DIAG_CLEAR){if(!console_request_clear())set_toast(TR("Diagnostics busy or unavailable","Diagnóstico ocupado ou indisponível"));}
+    else if(id==SA_PARTY_INSTALL){if(voice_active()||voice_mic_test_active())set_toast(TR("Leave call or stop test first","Saia da chamada ou pare o teste primeiro"));else if(tap)party_installer_screen(1);}
     else if(id==SA_SECURITY_MONITOR){g_settings.perf_overlay^=1;settings_save();}
     else if(id==SA_VAULT_TOGGLE)vault_settings_action(false);
     else if(id==SA_VAULT_UNLOCK)vault_settings_action(true);
@@ -5652,6 +5654,7 @@ static void draw_settings(void){
         ui_text_clip(cx,419,FS_TINY,COL_TEXT_BRIGHT,live,cw);
         ui_text_clip(cx,439,FS_TINY,COL_TEXT_BRIGHT,report[0]?report:TR("Export report to create a new file","Exporte para gerar outro arquivo"),cw);
         ui_text_clip(cx,459,FS_TINY,COL_TEXT_MUTED,"Build " APP_VERSION " / " APP_REVISION,cw);
+        setting_button(SA_PARTY_INSTALL,cx,485,cw,40,TR("VitaParty Bridge - Install / update","VitaParty Bridge - Instalar / atualizar"),COL_ELEVATED,COL_TEXT_BRIGHT);
         return;
     }
     if(s_settings_page==7){ui_text_wrapped(cx,92,FS_BODY,COL_TEXT,TR("Sign out of the current account?","Sair da conta atual?"),cw,FS_BODY+6);setting_button(SA_LOGOUT,cx,170,cw,56,TR("Log out","Sair da conta"),COL_RED,COL_WHITE);return;}

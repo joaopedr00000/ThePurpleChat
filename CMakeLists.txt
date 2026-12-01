@@ -16,7 +16,7 @@ include("${VITASDK}/share/vita.cmake" REQUIRED)
 ## App identity ---------------------------------------------------------------
 set(VITA_APP_NAME  "Discord")
 set(VITA_TITLEID   "VDSC00001")
-set(VITA_VERSION   "01.44" CACHE STRING "Monotonic VPK APP_VER (NN.NN)")
+set(VITA_VERSION   "01.45" CACHE STRING "Monotonic VPK APP_VER (NN.NN)")
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_CXX_STANDARD 17)
@@ -35,6 +35,7 @@ option(CORDLESS_INSECURE_TLS "Obsolete insecure TLS option (rejected)" OFF)
 add_executable(${PROJECT_NAME}
   src/main.c
   src/storage.c
+  src/party_lab/installer.c
   src/update/updater.c
   src/update/notice.c
   src/update/notice_format.c
