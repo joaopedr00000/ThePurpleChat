@@ -43,15 +43,17 @@ int module_start(SceSize argc,const void *args){
     (void)argc;(void)args;
     separator=0;button=0;
     if(party_boot(EARLY,LOG,"quickmenu-qmr")<0)return SCE_KERNEL_START_FAILED;
-    int rc=QuickMenuRebornSeparator(SEP,20.0f);
-    if(rc<0)goto fail;
+    /* V2.5 source declares int but does not return values on these paths.
+       Do not mistake indeterminate registers for a failure. */
+    QuickMenuRebornSeparator(SEP,20.0f);
     separator=1;
     if(!QuickMenuRebornRegisterWidget(BTN,NULL,0))goto fail;
     button=1;
-    if(QuickMenuRebornSetWidgetSize(BTN,520,75,0,0)<0||
-       QuickMenuRebornSetWidgetColor(BTN,1,1,1,1)<0||
-       QuickMenuRebornAssignOnLoadHandler(on_load,BTN)<0||
-       QuickMenuRebornRegisterEventHanlder(BTN,0x10000008,on_press,NULL)<0)goto fail;
+    QuickMenuRebornSetWidgetSize(BTN,520,75,0,0);
+    QuickMenuRebornSetWidgetColor(BTN,1,1,1,1);
+    QuickMenuRebornSetWidgetLabel(BTN,"Discord - Audio test");
+    QuickMenuRebornAssignOnLoadHandler(on_load,BTN);
+    QuickMenuRebornRegisterEventHanlder(BTN,0x10000008,on_press,NULL);
     party_write(EARLY,"[menu] QMR widget registered; waiting for menu open\n");
     return SCE_KERNEL_START_SUCCESS;
 fail:

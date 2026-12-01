@@ -37,6 +37,8 @@ jobs:
         run: |
           command -v ffmpeg >/dev/null || (sudo apt-get update -qq && sudo apt-get install -y ffmpeg)
           python3 scripts/prepare_sounds.py
+      - name: Fetch pinned QuickMenuReborn V2.5 release assets
+        run: bash scripts/prepare_qmr.sh
       - name: Build with official VitaSDK image
         env:
           VD_NOTICE_PUBLIC_KEY: ${{ vars.VD_NOTICE_PUBLIC_KEY }}

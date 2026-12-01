@@ -61,8 +61,8 @@ static int loop(SceSize args,void *arg) {
     if(armed)party_log(LOG,"[bridge] explicit delayed tone armed for +45s\n");
     while(__atomic_load_n(&running,__ATOMIC_ACQUIRE)&&!party_exists(STOP)){
         uint64_t now=sceKernelGetSystemTimeWide();
-        if(now-start>=900000000ULL)break;
-        if(now>=next){memory_snapshot("heartbeat");audio_snapshot("heartbeat");next=now+5000000ULL;}
+        /* Resident until explicit stop/reboot. Keep a bounded idle footprint. */
+        if(now>=next){memory_snapshot("heartbeat");audio_snapshot("heartbeat");next=now+30000000ULL;}
         if(armed&&now-start>=45000000ULL){
             armed=0;party_log(LOG,"[bridge] delayed test triggered\n");tone();
         }else if(party_exists(TONE)){
@@ -70,7 +70,7 @@ static int loop(SceSize args,void *arg) {
             sceClibSnprintf(msg,sizeof msg,"[bridge] manual tone request consume=%08x\n",(unsigned)rc);party_log(LOG,msg);
             if(rc>=0){armed=0;tone();}
         }
-        sceKernelDelayThread(250000);
+        sceKernelDelayThread(500000);
     }
     memory_snapshot("worker_exit");return 0;
 }
@@ -82,7 +82,7 @@ int module_start(SceSize argc,const void *args) {
     /* Never consume a stale request from an earlier boot. */
     sceIoRemove(TONE);
     delayed_test=party_exists(DELAYED)&&sceIoRemove(DELAYED)>=0;
-    party_log(LOG,"[bridge] Lab1 01.43 start (15 min maximum, mic OFF, static PCM)\n");
+    party_log(LOG,"[bridge] Lab start (" TPC_LAB_VERSION ", resident, mic OFF, static PCM)\n");
     __atomic_store_n(&running,1,__ATOMIC_RELEASE);
     worker=sceKernelCreateThread("TPCPartyLab",loop,0x10000100,0x8000,0,0,NULL);
     char status[128];sceClibSnprintf(status,sizeof status,"[bridge] create thread=%08x\n",(unsigned)worker);party_write(early,status);

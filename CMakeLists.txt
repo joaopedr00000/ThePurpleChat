@@ -16,7 +16,7 @@ include("${VITASDK}/share/vita.cmake" REQUIRED)
 ## App identity ---------------------------------------------------------------
 set(VITA_APP_NAME  "Discord")
 set(VITA_TITLEID   "VDSC00001")
-set(VITA_VERSION   "01.46" CACHE STRING "Monotonic VPK APP_VER (NN.NN)")
+set(VITA_VERSION   "01.47" CACHE STRING "Monotonic VPK APP_VER (NN.NN)")
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_CXX_STANDARD 17)
@@ -253,6 +253,10 @@ endif()
 # Optional, explicitly enabled by the tester outside the app. Never auto-edit tai config.
 option(TPC_PARTY_LABS "Bundle experimental SceShell plugins" ON)
 if(TPC_PARTY_LABS)
+  list(APPEND TPC_PARTY_FILES
+    FILE "${CMAKE_SOURCE_DIR}/assets/qmr/QuickMenuReborn.suprx" "data/plugins/QuickMenuReborn.suprx"
+    FILE "${CMAKE_SOURCE_DIR}/assets/qmr/qmr_plugin.rco" "data/plugins/qmr_plugin.rco"
+    FILE "${CMAKE_SOURCE_DIR}/assets/qmr/SHA256SUMS" "data/plugins/QMR-SHA256SUMS")
   # QuickMenuReborn user-library import stub; no direct PAF hooks.
   set(TPC_QMR_STUB_DIR "${CMAKE_CURRENT_BINARY_DIR}/qmr_stubs")
   add_custom_command(OUTPUT "${TPC_QMR_STUB_DIR}/libQuickMenuReborn_stub.a"

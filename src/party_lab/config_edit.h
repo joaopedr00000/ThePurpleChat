@@ -39,10 +39,8 @@ static inline int tpc_edit_config(const char *in,size_t len,char *out,size_t cap
         }else if(tpc_line_eq(p,n,TPC_BRIDGE_LINE)||tpc_line_eq(p,n,TPC_OLD_MENU_LINE)){
             if(!in_main)return -1; /* unexpected placement, don't alter config */
         }else{
-            if(in_main){
-                int kind=tpc_line_eq(p,n,TPC_QMR_UR)?1:tpc_line_eq(p,n,TPC_QMR_UX)?2:0;
-                if(kind){if(*qmr&&*qmr!=kind)return -1;*qmr=kind;}
-            }
+            int kind=tpc_line_eq(p,n,TPC_QMR_UR)?1:tpc_line_eq(p,n,TPC_QMR_UX)?2:0;
+            if(kind){if(!in_main||*qmr)return -1;*qmr=kind;}
             if(tpc_append(out,cap,&used,p,n)<0)return -1;
         }
         at=end;
@@ -51,6 +49,22 @@ static inline int tpc_edit_config(const char *in,size_t len,char *out,size_t cap
         if(used&&out[used-1]!='\n'&&tpc_append(out,cap,&used,nl,nn)<0)return -1;
         if(tpc_append(out,cap,&used,"*main",5)<0||tpc_append(out,cap,&used,nl,nn)<0||
            tpc_append(out,cap,&used,TPC_BRIDGE_LINE,sizeof(TPC_BRIDGE_LINE)-1)<0||tpc_append(out,cap,&used,nl,nn)<0)return -1;
+    }
+    if(enable&&!*qmr){
+        /* Add QMR directly after our bridge entry, without moving other lines. */
+        size_t a=0;
+        while(a<used){
+            size_t e=a;while(e<used&&out[e]!='\n')e++;if(e<used)e++;
+            if(tpc_line_eq(out+a,e-a,TPC_BRIDGE_LINE)){
+                a=e;size_t add=sizeof(TPC_QMR_UR)-1+nn;
+                if(add>=cap-used)return -1;
+                memmove(out+a+add,out+a,used-a+1);
+                memcpy(out+a,TPC_QMR_UR,sizeof(TPC_QMR_UR)-1);
+                memcpy(out+a+sizeof(TPC_QMR_UR)-1,nl,nn);
+                used+=add;break;
+            }
+            a=e;
+        }
     }
     return (int)used;
 }
