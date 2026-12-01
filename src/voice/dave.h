@@ -31,6 +31,7 @@ void          dave_session_free(dave_session *s);
 int  dave_established(dave_session *s);
 // Drop all MLS state (protocol downgrade to passthrough / leaving).
 void dave_reset(dave_session *s);
+void dave_recognize_user(dave_session *s,const char *uid,int present);
 
 // Voice-gateway DAVE opcode handlers. Each returns 0 on success, -1 on error, and
 // leaves session state intact on failure. Buffers are raw MLS/TLS wire bytes.
@@ -38,7 +39,7 @@ int dave_on_external_sender(dave_session *s, const uint8_t *pkg, size_t len);  /
 int dave_make_key_package(dave_session *s, uint8_t *out, size_t *len, size_t cap);  // op 26 out
 int dave_prepare_epoch(dave_session *s, uint64_t epoch);  // op 24 in
 // op 27 in -> MLS Commit (out) + Welcome for any added member (wout), sent as op
-// 28. recognized[] (nrecognized) is accepted but not validated. 0 ok, -1 error.
+// 28. Recognition is maintained through dave_recognize_user. 0 ok, -1 error.
 int dave_on_proposals(dave_session *s, const uint8_t *data, size_t len,
                       const char *const *recognized, int nrecognized,
                       uint8_t *out, size_t *out_len, size_t cap,

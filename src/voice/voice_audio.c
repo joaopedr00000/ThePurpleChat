@@ -242,7 +242,7 @@ static int rx_worker(SceSize sz, void *p)
             packets++;
             if (n < 12) {short_packets++;continue;}
             int ptype = pkt[1] & 0x7F;
-            if (ptype != 120) {other_packets++;continue;}
+            if ((pkt[0]>>6)!=2||ptype != 120) {other_packets++;if(other_packets<=8)console_logf("[voice-rx] nonvoice UDP len=%d version=%u type=%u",n,(unsigned)(pkt[0]>>6),(unsigned)pkt[1]);continue;}
             rtp_voice++;  // Discord Opus; never feed video/RTCP to decoder
             unsigned ssrc = ((unsigned)pkt[8] << 24) | ((unsigned)pkt[9] << 16) |
                             ((unsigned)pkt[10] << 8) | pkt[11];

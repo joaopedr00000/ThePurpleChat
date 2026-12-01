@@ -203,6 +203,8 @@ struct dave_session
   mlspp::HPKEPrivateKey init_priv;  // KeyPackage.init_key
   mlspp::HPKEPrivateKey leaf_priv;  // LeafNode.encryption_key
   std::optional<mlspp::ExternalSender> ext_sender;
+  std::optional<mlspp::LeafNode> self_leaf;
+  std::set<uint64_t> recognized_users;
   std::optional<mlspp::KeyPackage> my_kp;
   std::optional<mlspp::State> state;
   bool established=false;
@@ -223,8 +225,7 @@ struct dave_session
 
   mlspp::LeafNode build_leaf() const
   {
-    mlspp::Capabilities caps;
-    caps.versions = { mlspp::ProtocolVersion::mls10 };
+    auto caps = mlspp::Capabilities::create_default();
     caps.cipher_suites = { mlspp::CipherSuite::ID::P256_AES128GCM_SHA256_P256 };
     caps.credentials = { mlspp::CredentialType::basic };
     auto cred = mlspp::Credential::basic(be64(user_id_u64));
@@ -238,6 +239,21 @@ struct dave_session
                            sig_priv);
   }
 
+  const mlspp::LeafNode& leaf(){if(!self_leaf)self_leaf=build_leaf();return *self_leaf;}
+  bool recognized(const mlspp::Credential& c) const {
+    if(c.type()!=mlspp::CredentialType::basic)return false;
+    const auto& b=c.get<mlspp::BasicCredential>().identity;
+    if(b.size()!=8)return false;
+    uint64_t id=0;for(auto x:b)id=(id<<8)|x;
+    return id==user_id_u64||recognized_users.count(id)!=0;
+  }
+  bool valid_welcome(const mlspp::State& st) const {
+    if(!ext_sender||st.group_id()!=be64(group_id))return false;
+    auto ext=st.extensions().find<mlspp::ExternalSendersExtension>();
+    if(!ext||ext->senders.size()!=1||mlspp::tls::marshal(ext->senders.front())!=mlspp::tls::marshal(*ext_sender))return false;
+    for(const auto& node:st.roster())if(!recognized(node.credential))return false;
+    return true;
+  }
   mlspp::ExtensionList group_extensions() const
   {
     mlspp::ExtensionList exts;
@@ -277,6 +293,12 @@ dave_established(dave_session* s)
 }
 
 extern "C" void
+dave_recognize_user(dave_session* s,const char* uid,int present){
+  if(!s||!uid)return;
+  uint64_t id=parse_uid(uid);if(!id||id==s->user_id_u64)return;
+  try {if(present)s->recognized_users.insert(id);else s->recognized_users.erase(id);}catch(...){console_logf("[dave] roster allocation failed");}
+}
+extern "C" void
 dave_reset(dave_session* s)
 {
   if (s) {
@@ -310,7 +332,8 @@ dave_make_key_package(dave_session* s, uint8_t* out, size_t* len, size_t cap)
     return -1;
   }
   try {
-    auto leaf = s->build_leaf();
+    const auto& leaf = s->leaf();
+    s->init_priv=mlspp::HPKEPrivateKey::generate(s->suite);
     mlspp::KeyPackage kp(
       s->suite, s->init_priv.public_key, leaf, mlspp::ExtensionList{}, s->sig_priv);
     s->my_kp = kp;
@@ -342,7 +365,7 @@ dave_prepare_epoch(dave_session* s, uint64_t epoch)
     return -1;
   }
   try {
-    auto leaf = s->build_leaf();
+    const auto& leaf = s->leaf();
     mlspp::State st(be64(s->group_id),
                     s->suite,
                     s->leaf_priv,
@@ -368,7 +391,7 @@ dave_on_welcome(dave_session* s, const uint8_t* data, size_t len,
     return -1;
   }
   (void)recognized;
-  (void)nrecognized;  // recognized[] is not validated
+  (void)nrecognized;  // recognition maintained from voice gateway op11/13
   try {
     auto welcome = mlspp::tls::get<mlspp::Welcome>(to_bytes(data, len));
     mlspp::State st(s->init_priv,
@@ -378,7 +401,9 @@ dave_on_welcome(dave_session* s, const uint8_t* data, size_t len,
                     welcome,
                     std::nullopt,  // ratchet tree is inline in the Welcome
                     {});  // no PSKs
+    if(!s->valid_welcome(st)){console_logf("[dave] welcome validation failed");return -1;}
     s->state = std::move(st);s->established=true;s->pending_state.reset();s->outbound.clear();s->proposals.clear();
+    console_logf("[dave] welcome members=%u",(unsigned)s->state->roster().size());
     console_logf("[dave] joined MLS group via welcome, epoch=%llu",
                  (unsigned long long)s->state->epoch());
     return 0;
@@ -399,7 +424,7 @@ dave_on_commit(dave_session* s, const uint8_t* data, size_t len)
   try {
     auto msg = mlspp::tls::get<mlspp::MLSMessage>(to_bytes(data, len));
     auto raw=to_bytes(data,len);
-    for(auto &candidate:s->outbound){if(candidate.first==raw){s->state=std::move(candidate.second);s->established=true;s->pending_state.reset();s->outbound.clear();s->proposals.clear();return 0;}}
+    for(auto &candidate:s->outbound){if(candidate.first==raw){s->state=std::move(candidate.second);s->established=true;s->pending_state.reset();s->outbound.clear();s->proposals.clear();console_logf("[dave] own commit epoch=%llu members=%u",(unsigned long long)s->state->epoch(),(unsigned)s->state->roster().size());return 0;}}
     if(!s->established)return -1;
     auto next = (s->pending_state?*s->pending_state:*s->state).handle(msg);
     if (!next) return -1;
@@ -425,7 +450,7 @@ dave_on_proposals(dave_session* s, const uint8_t* data, size_t len,
     return -1;
   }
   (void)recognized;
-  (void)nrecognized;  // recognized[] is not validated
+  (void)nrecognized;  // recognition maintained from voice gateway op11/13
   try {
     // Proposals from the external sender: a TLS list of MLSMessage. Cache each
     // via handle(), then produce a Commit (all v1.0 members are committers).
@@ -434,14 +459,36 @@ dave_on_proposals(dave_session* s, const uint8_t* data, size_t len,
     auto queued=s->proposals;
     auto next_state=*s->state;
     if(revoke){std::vector<bytes> refs;stream>>refs;for(const auto& ref:refs){bool found=false;for(auto it=queued.begin();it!=queued.end();++it)if(it->first==ref){queued.erase(it);found=true;break;}if(!found)return -1;}}
-    else {std::vector<mlspp::MLSMessage> msgs;stream>>msgs;for(auto& m:msgs){auto validated=next_state.unwrap(m);auto ref=s->suite.ref(validated.authenticated_content());bool found=false;for(const auto& q:queued)if(q.first==ref)found=true;if(!found)queued.emplace_back(ref,m);}}
+    else {
+      std::vector<mlspp::MLSMessage> msgs;stream>>msgs;unsigned adds=0,removes=0;
+      for(auto& m:msgs){
+        auto validated=next_state.unwrap(m);
+        const auto& ac=validated.authenticated_content();
+        if(ac.wire_format!=mlspp::WireFormat::mls_public_message||ac.content.epoch!=next_state.epoch()||
+           ac.content.sender.sender_type()!=mlspp::SenderType::external||ac.content.content_type()!=mlspp::ContentType::proposal){
+          console_logf("[dave] rejected proposal envelope");return -1;
+        }
+        const auto& proposal=mlspp::tls::var::get<mlspp::Proposal>(ac.content.content);
+        if(proposal.proposal_type()==mlspp::ProposalType::add){
+          adds++;
+          const auto& leaf=mlspp::tls::var::get<mlspp::Add>(proposal.content).key_package.leaf_node;
+          if(!s->recognized(leaf.credential)){console_logf("[dave] rejected unrecognized add");return -1;}
+        }else if(proposal.proposal_type()==mlspp::ProposalType::remove){removes++;}
+        else{console_logf("[dave] rejected proposal type=%u",(unsigned)proposal.proposal_type());return -1;}
+        auto ref=s->suite.ref(ac);bool found=false;
+        for(const auto& q:queued)if(q.first==ref)found=true;
+        if(!found)queued.emplace_back(ref,m);
+      }
+      console_logf("[dave] proposals add=%u remove=%u recognized=%u",adds,removes,(unsigned)s->recognized_users.size());
+    }
     console_logf("[dave] proposals revoke=%d queued=%u epoch=%llu established=%d",(int)revoke,(unsigned)queued.size(),(unsigned long long)s->state->epoch(),(int)s->established);
     for(auto& q:queued)next_state.handle(q.second);
     if(queued.empty()){s->proposals.clear();s->pending_state.reset();*out_len=*wout_len=0;return 0;}
     // inline_tree=true so the emitted Welcome carries the ratchet tree; the join
     // path (dave_on_welcome) reads it with tree=nullopt, so both must agree.
-    mlspp::CommitOpts opts;
+    mlspp::CommitOpts opts{};
     opts.inline_tree = true;
+    opts.force_path = false;
     auto [commit, welcome, next] =
       next_state.commit(mlspp::hpke::random_bytes(32), opts, {});
     // Marshal and bounds-check both Commit and Welcome before advancing the epoch,
@@ -478,6 +525,10 @@ dave_sender_key(dave_session* s, const char* sender_user_id, uint8_t generation,
     uint64_t uid = parse_uid(sender_user_id);
     // base = MLS-Exporter("Discord Secure Frames v0", LE64(user_id), 16); the
     // exporter hashes the context internally, so pass the raw 8 bytes.
+    bool member=false;for(const auto& node:s->state->roster()){
+      if(node.credential.type()==mlspp::CredentialType::basic&&node.credential.get<mlspp::BasicCredential>().identity==be64(uid)){member=true;break;}
+    }
+    if(!member)return -1;
     auto base = s->state->do_export("Discord Secure Frames v0", le64(uid), 16);
     mlspp::HashRatchet ratchet(s->suite, base);
     auto kn = ratchet.get(generation);

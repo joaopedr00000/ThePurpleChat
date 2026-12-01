@@ -1,0 +1,2 @@
+# DAVE 01.23
+Align MLS leaf reuse, fresh init keys, proposal envelope and recognized-user validation, Welcome group ID/external sender/roster verification, op11/13 participant tracking and sender key membership with discord/libdave and DAVE protocol. Strict encrypted media; no unencrypted fallback. Log add/remove counts and nonvoice UDP headers without identifiers or payload. Full overlapping receive ratchets remain pending. The peer removal/re-add loop is not proven fixed. Standard gd VPK preferred.

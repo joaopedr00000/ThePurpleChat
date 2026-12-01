@@ -287,10 +287,10 @@ static int dave_handle_json(ws_client *ws, int op, json_t *d)
             pv < 1 || pv > DAVE_PROTOCOL_VERSION || epoch < 1) {
             dave_media_pause(); s_status = "Invalid DAVE epoch"; return -1;
         }
-        dave_media_pause();
+        if(epoch==1)dave_media_pause();
         console_logf("[dave] prepare_epoch v=%d epoch=%lld", pv, (long long)epoch);
         s_dave_ver = pv;
-        if (s_dave && pv >= 1) {
+        if (s_dave && pv >= 1 && epoch==1) {
             // epoch 1: we are the first member, create the group locally
             dave_prepare_epoch(s_dave, (uint64_t)epoch);
             uint8_t kp[8192]; size_t kl = 0;
@@ -352,7 +352,8 @@ static void dave_handle_binary(ws_client *ws, const uint8_t *msg, size_t n)
             json_t *r=json_pack("{s:i,s:{s:i}}","op",DAVE_OP_INVALID_COMMIT_WELCOME,"d","transition_id",tid);vws_send(ws,r);json_decref(r);
             s_status="DAVE transition failed";
             dave_reset(s_dave);uint8_t kp[8192];size_t kl=0;
-            if(dave_make_key_package(s_dave,kp,&kl,sizeof kp)==0)dave_send_binary(ws,DAVE_OP_KEY_PACKAGE,kp,kl);
+            if(dave_make_key_package(s_dave,kp,&kl,sizeof kp)==0){dave_prepare_epoch(s_dave,1);dave_send_binary(ws,DAVE_OP_KEY_PACKAGE,kp,kl);}
+            console_logf("[dave] requested MLS recovery tid=%u",tid);
         }
         break;}
 
@@ -622,6 +623,20 @@ retry:
                     }
                     if(audio_started){s_connected=1;s_status="Transport ready";if(!had_call){had_call=1;sounds_ring(0);sounds_play(SOUND_JOIN);}
                     }
+                } else if (op == 11) {
+#if VOICE_DAVE_ENABLE
+                    json_t *ids=json_object_get(d,"user_ids");size_t i;json_t *id;
+                    dave_lock();
+                    if(json_is_array(ids)){json_array_foreach(ids,i,id){const char *uid=json_string_value(id);if(uid)dave_recognize_user(s_dave,uid,1);}}
+                    dave_unlock();console_logf("[voice] clients connect count=%u",(unsigned)json_array_size(ids));
+#endif
+                } else if (op == 13) {
+#if VOICE_DAVE_ENABLE
+                    const char *uid=json_string_value(json_object_get(d,"user_id"));
+                    dave_lock();
+                    if(uid){dave_recognize_user(s_dave,uid,0);for(int i=0;i<VOICE_SSRC_MAP_N;i++)if(!strcmp(s_ssrc_map[i].uid,uid)){memset(&s_ssrc_map[i],0,sizeof s_ssrc_map[i]);__atomic_add_fetch(&s_key_revision,1,__ATOMIC_ACQ_REL);}}
+                    dave_unlock();console_logf("[voice] client disconnect");
+#endif
                 } else if (op == 5) {  // incoming Speaking: ssrc<->user_id
 #if VOICE_DAVE_ENABLE
                     dave_lock();dave_note_speaker(d);dave_unlock();
