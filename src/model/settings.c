@@ -57,7 +57,9 @@ void settings_load(void)
     if(g_settings.mic_gain<0||g_settings.mic_gain>200)g_settings.mic_gain=100;
     if(g_settings.output_gain<0||g_settings.output_gain>200)g_settings.output_gain=100;
     if(g_settings.font_size<0||g_settings.font_size>2)g_settings.font_size=2;
+    #ifndef TPC_BG_LAB4
     theme_apply_all();
+    #endif
 }
 
 int settings_apply_mic_source(void){

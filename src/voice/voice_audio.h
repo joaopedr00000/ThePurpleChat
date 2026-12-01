@@ -31,6 +31,7 @@ int voice_audio_ptt_blocked(void);
 void voice_audio_set_deafened(int deafened);
 int voice_audio_deafened(void);
 int voice_audio_mic_available(void);
+void voice_audio_bg_mic_allowed(int allowed);
 unsigned voice_audio_received(void);
 int voice_audio_local_speaking(void);
 int voice_audio_remote_speaking(unsigned ssrc);

@@ -15,6 +15,7 @@ void browser_notify(const char *msg);
 void browser_input(unsigned pressed, unsigned held, int ly);
 
 void browser_draw(void);
+bool browser_wants_background_voice(void);
 // Exclusive video gallery/upload surface, main render thread only.
 bool browser_video_modal_active(void);
 void browser_video_modal_input(unsigned pressed,int tap_x,int tap_y,bool tap);

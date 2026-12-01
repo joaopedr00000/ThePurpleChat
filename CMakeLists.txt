@@ -16,7 +16,7 @@ include("${VITASDK}/share/vita.cmake" REQUIRED)
 ## App identity ---------------------------------------------------------------
 set(VITA_APP_NAME  "Discord")
 set(VITA_TITLEID   "VDSC00001")
-set(VITA_VERSION   "01.18" CACHE STRING "Monotonic VPK APP_VER (NN.NN)")
+set(VITA_VERSION   "01.19" CACHE STRING "Monotonic VPK APP_VER (NN.NN)")
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_CXX_STANDARD 17)
@@ -222,6 +222,33 @@ foreach(SOUND mute unmute message join leave ring ringback)
   endif()
 endforeach()
 option(VD_UNSAFE_VPK "Allow elevated Vita homebrew permissions" ON)
+option(TPC_INTEGRATED_BG "Integrated experimental background voice" ON)
+if(TPC_INTEGRATED_BG AND VOICE_JOIN_ENABLE AND VOICE_DAVE_ENABLE AND VD_UNSAFE_VPK)
+  target_compile_definitions(${PROJECT_NAME} PRIVATE TPC_INTEGRATED_BG=1)
+  target_link_libraries(${PROJECT_NAME} SceBgAppUtil_stub)
+  get_target_property(BG_SOURCES ${PROJECT_NAME} SOURCES)
+  list(REMOVE_ITEM BG_SOURCES src/main.c)
+  add_executable(tpc_bg_service src/bg_lab4/service.c ${BG_SOURCES})
+  get_target_property(BG_INCLUDES ${PROJECT_NAME} INCLUDE_DIRECTORIES)
+  get_target_property(BG_LIBS ${PROJECT_NAME} LINK_LIBRARIES)
+  get_target_property(BG_DEFS ${PROJECT_NAME} COMPILE_DEFINITIONS)
+  list(REMOVE_ITEM BG_DEFS TPC_INTEGRATED_BG=1)
+  target_include_directories(tpc_bg_service PRIVATE ${BG_INCLUDES})
+  target_link_libraries(tpc_bg_service ${BG_LIBS})
+  target_compile_definitions(tpc_bg_service PRIVATE ${BG_DEFS} TPC_BG_LAB4=1 VD_UNSAFE_VPK=1)
+  target_compile_options(tpc_bg_service PRIVATE -ffunction-sections -fdata-sections)
+  target_link_options(tpc_bg_service PRIVATE "-Wl,--defsym=__sce_headroom=0x4000" -Wl,--gc-sections)
+  add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/eboot2.bin"
+    COMMAND ${VITA_ELF_CREATE} $<TARGET_FILE:tpc_bg_service> "${CMAKE_CURRENT_BINARY_DIR}/bg-service.velf"
+    COMMAND ${VITA_MAKE_FSELF} -c -m 32768 -at 3 "${CMAKE_CURRENT_BINARY_DIR}/bg-service.velf" "${CMAKE_CURRENT_BINARY_DIR}/eboot2.bin"
+    DEPENDS tpc_bg_service VERBATIM)
+  add_custom_target(tpc_bg_service_self ALL DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/eboot2.bin")
+  add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/param2.sfo"
+    COMMAND ${VITA_MKSFOEX} -s APP_VER=${VITA_VERSION} -d ATTRIBUTE=528384 -s CATEGORY=gdd -s INSTALL_DIR_ADDCONT=VDSC00001 -s INSTALL_DIR_SAVEDATA=VDSC00001 -s TITLE_ID=TPCBG0010 -s STITLE=TPC-Voice -s TITLE=TPC-Voice TPC-Voice "${CMAKE_CURRENT_BINARY_DIR}/param2.sfo" VERBATIM)
+  add_custom_target(tpc_bg_param ALL DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/param2.sfo")
+  set(VITA_MKSFOEX_FLAGS "-d ATTRIBUTE=16814080 -d ATTRIBUTE_MINOR=17 -s CATEGORY=gdc -s PUBTOOLINFO=has_bg=1")
+  set(TPC_BG_VPK_FILES FILE "${CMAKE_CURRENT_BINARY_DIR}/eboot2.bin" eboot2.bin FILE "${CMAKE_CURRENT_BINARY_DIR}/param2.sfo" sce_sys/param2.sfo)
+endif()
 if(VD_UNSAFE_VPK)
   target_compile_definitions(${PROJECT_NAME} PRIVATE VD_UNSAFE_VPK=1)
   vita_create_self(${PROJECT_NAME}.self ${PROJECT_NAME} UNSAFE)
@@ -233,6 +260,7 @@ vita_create_vpk(${PROJECT_NAME}.vpk ${VITA_TITLEID} ${PROJECT_NAME}.self
   VERSION ${VITA_VERSION}
   NAME    ${VITA_APP_NAME}
   ${SOUND_VPK_FILES}
+  ${TPC_BG_VPK_FILES}
   # Custom LiveArea art (scripts/gen_livearea.py).
   FILE    sce_sys/icon0.png                     sce_sys/icon0.png
   FILE    sce_sys/pic0.png                      sce_sys/pic0.png
@@ -247,3 +275,7 @@ vita_create_vpk(${PROJECT_NAME}.vpk ${VITA_TITLEID} ${PROJECT_NAME}.self
   FILE    third_party/licenses/Phosphor.txt data/licenses/Phosphor.txt
   FILE    third_party/licenses/NanoSVG.txt data/licenses/NanoSVG.txt
 )
+
+if(TARGET tpc_bg_service_self)
+  add_dependencies(${PROJECT_NAME}.vpk-vpk tpc_bg_service_self tpc_bg_param)
+endif()

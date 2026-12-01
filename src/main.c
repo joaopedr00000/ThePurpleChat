@@ -30,6 +30,10 @@
 #include "ui/inlinekbd.h"
 #include "voice/voice.h"
 #include "voice/voice_audio.h"
+#ifdef TPC_INTEGRATED_BG
+#include "bg_lab4/protocol.h"
+#include <psp2/bgapputil.h>
+#endif
 #include "ui/imagecache.h"
 #include "auth/remoteauth.h"
 #include "auth/native_login.h"
@@ -542,6 +546,53 @@ static void pump_qr_login(void)
     }
 }
 
+#ifdef TPC_INTEGRATED_BG
+/* Only one account/gateway owns a voice session at a time. */
+static void bg_screen(void){
+    int stopping=0;unsigned prev=0;
+    while(bg4_live()||bg4_pending()){
+        SceCtrlData p={0};sceCtrlPeekBufferPositive(0,&p,1);unsigned press=p.buttons&~prev;prev=p.buttons;
+        if(press&SCE_CTRL_CIRCLE){vita2d_fini();sceKernelExitProcess(0);}
+        if(press&SCE_CTRL_CROSS){unsigned char one=1;stopping=bg4_write(BG4_STOP,&one,1);}
+        vita2d_start_drawing();vita2d_clear_screen();
+        vita2d_pgf_draw_text(g_font,32,95,1.0f,0xffffffff,"ThePurpleChat - Background voice / Voz em segundo plano");
+        vita2d_pgf_draw_text(g_font,32,165,1.0f,0xffffffff,stopping?"Stopping / Encerrando...":bg4_exists(BG4_MEDIA)?"Connected / Conectado":"Connecting / Conectando...");
+        vita2d_pgf_draw_text(g_font,32,240,1.0f,0xffffffff,"X: End call and open chat / Encerrar e abrir chat");
+        vita2d_pgf_draw_text(g_font,32,300,1.0f,0xffffffff,"O: Return to LiveArea / Voltar ao LiveArea");
+        vita2d_end_drawing();vita2d_swap_buffers();sceKernelDelayThread(100000);
+    }
+}
+static void bg_handoff(void){
+    bg4_request req={0};char saved[128]={0};
+    if(!voice_media_ready()||voice_deafened()||settings_locked()||g_settings.push_to_talk||tokenstore_protection()!=TOKENSTORE_AUTOMATIC||
+       !tokenstore_load(saved,sizeof saved)||strcmp(saved,g_token)){
+        nl_wipe(saved,sizeof saved);browser_notify(TR("Background needs connected call, automatic vault, no app lock/PTT/deafen","Segundo plano exige chamada conectada, cofre automatico, sem bloqueio/PTT/ensurdecer"));return;
+    }
+    nl_wipe(saved,sizeof saved);
+    snprintf(req.guild,sizeof req.guild,"%s",voice_guild_id());snprintf(req.channel,sizeof req.channel,"%s",voice_channel_id());
+    snprintf(req.account,sizeof req.account,"%s",g_me.id);req.mic=!voice_audio_muted();req.magic=BG4_MAGIC;
+    if(!bg4_id(req.guild,1)||!bg4_id(req.channel,0)||!bg4_id(req.account,0)||bg4_live()||bg4_pending()){browser_notify(TR("Background unavailable","Segundo plano indisponivel"));return;}
+    sceIoMkdir(BG4_DIR,0777);
+    if(sceIoGetstat(BG4_DIR,&(SceIoStat){0})<0){browser_notify(TR("Background storage unavailable","Armazenamento indisponivel"));return;}
+    int rc=sceSysmoduleLoadModule(SCE_SYSMODULE_BG_APP_UTIL);
+    if(rc<0){console_logf("[bg-handoff] module rc=%d",rc);browser_notify(TR("Background module failed","Falha no modulo de segundo plano"));return;}
+    voice_set_muted(1);voice_leave();gateway_stop();tokenstore_lock();nl_wipe(g_token,sizeof g_token);
+    sceIoRemove(BG4_STOP);sceIoRemove(BG4_READY);sceIoRemove(BG4_MEDIA);sceIoRemove(BG4_FAILED);sceIoRemove(BG4_ACTIVE);
+    req.issued=sceKernelGetSystemTimeWide();
+    if(bg4_write(BG4_REQUEST,&req,sizeof req)){
+        rc=sceBgAppUtilStartBgApp(0);
+        if((unsigned)rc==0x80106502u)rc=sceBgAppUtilStartBgApp(1);
+    }else rc=-1;
+    console_logf("[bg-handoff] start rc=%d",rc);
+    if(rc>=0){
+        uint64_t until=sceKernelGetSystemTimeWide()+5000000ULL;
+        while(sceKernelGetSystemTimeWide()<until&&!bg4_exists(BG4_READY)&&!bg4_exists(BG4_FAILED))sceKernelDelayThread(100000);
+    }else sceIoRemove(BG4_REQUEST);
+    /* Don't restart the UI gateway while the service may be starting. */
+    vita2d_fini();sceKernelExitProcess(0);
+}
+#endif
+
 int main(void)
 {
     bool storage_ok=storage_prepare();
@@ -567,6 +618,9 @@ int main(void)
             if(pad.buttons&SCE_CTRL_CIRCLE){vita2d_fini();sceKernelExitProcess(0);return 0;}
         }
     }
+    #ifdef TPC_INTEGRATED_BG
+    bg_screen();
+    #endif
     console_init(g_font);
     console_logf("[app] CPU MHz=%d GPU MHz=%d",scePowerGetArmClockFrequency(),scePowerGetGpuClockFrequency());
     SceKernelSystemSwVersion fw={0};fw.size=sizeof fw;
@@ -825,6 +879,9 @@ int main(void)
                 }
                 tw_down = down;
             }
+                #ifdef TPC_INTEGRATED_BG
+                if(browser_wants_background_voice()){bg_handoff();break;}
+                #endif
                 if(browser_video_modal_active()){tw_down=false;break;}
                 // Gateway 4004 (token invalidated): stop gateway, clear saved login, back to QR.
                 if (gateway_auth_failed()) {

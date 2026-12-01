@@ -38,6 +38,7 @@ void voice_on_state(const char *channel_id,const char *session_id,const char *us
 // session description arrives.
 int         voice_active(void);
 int         voice_connected(void);
+const char *voice_guild_id(void);
 const char *voice_channel_id(void);  // channel we're joining/in ("" if none)
 const char *voice_status(void);  // short status text for the UI
 

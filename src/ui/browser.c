@@ -364,7 +364,7 @@ static bool s_call_panel;
 static int s_call_sel,s_call_hang_armed;
 static bool s_call_controls,s_pad_options;
 static int s_call_control,s_pad_option_sel;
-static int s_call_control_rect[4][4],s_pad_option_rect[6][4];
+static int s_call_control_rect[5][4],s_pad_option_rect[6][4];
 #define CALL_COMPACT_H 176
 static int s_call_compact_rect[4],s_call_compact_buttons[4][4];
 static int s_call_tiles[12][4],s_call_gains[12][4];
@@ -2612,7 +2612,13 @@ static void pad_options_activate(int row){
     else if(action==4)s_channels_collapsed=!s_channels_collapsed;
     else if(action==5){s_attach_open=1;s_attach_sel=0;}
 }
+static int bg_handoff_armed,bg_handoff_requested;
+bool browser_wants_background_voice(void){int r=bg_handoff_requested;bg_handoff_requested=0;return !!r;}
 static void call_control_activate(int id){
+    if(id!=4)bg_handoff_armed=0;
+#ifdef TPC_INTEGRATED_BG
+    if(id==4){if(!voice_media_ready()){set_toast(TR("Wait for encrypted audio","Aguarde audio criptografado"));return;}if(bg_handoff_armed){bg_handoff_requested=1;bg_handoff_armed=0;}else{bg_handoff_armed=1;set_toast(TR("Confirm: reconnect in background with current mic state","Confirme: reconectar em segundo plano com microfone atual"));}return;}
+#endif
     if(id==0){
         if(voice_audio_mic_available()&&(!voice_audio_muted()||voice_media_ready()))
             voice_set_muted(!voice_audio_muted());
@@ -2641,7 +2647,13 @@ void browser_input(unsigned pressed, unsigned held, int ly)
             if(s_call_controls){
                 if((pressed&SCE_CTRL_UP)&&s_call_hit_n>0)s_call_controls=false;
                 else if((pressed&SCE_CTRL_LEFT)&&s_call_control>0)s_call_control--;
-                else if((pressed&SCE_CTRL_RIGHT)&&s_call_control<3)s_call_control++;
+                else if((pressed&SCE_CTRL_RIGHT)&&s_call_control<(
+#ifdef TPC_INTEGRATED_BG
+                4
+#else
+                3
+#endif
+                ))s_call_control++;
             }else{
                 if((pressed&SCE_CTRL_LEFT)&&s_call_sel>0)s_call_sel--;
                 else if((pressed&SCE_CTRL_RIGHT)&&s_call_sel+1<s_call_hit_n)s_call_sel++;
@@ -2883,7 +2895,7 @@ void browser_touch(int x, int y, int dy, bool tap)
         if(tap){
             if(y<64&&x>SCREEN_W-84){s_call_panel=false;s_call_hang_armed=0;return;}
             if(y>=SCREEN_H-65){
-                for(int i=0;i<4;i++){int *r=s_call_control_rect[i];if(x>=r[0]&&x<r[0]+r[2]&&y>=r[1]&&y<r[1]+r[3]){s_call_controls=true;s_call_control=i;call_control_activate(i);break;}}
+                for(int i=0;i<5;i++){int *r=s_call_control_rect[i];if(x>=r[0]&&x<r[0]+r[2]&&y>=r[1]&&y<r[1]+r[3]){s_call_controls=true;s_call_control=i;call_control_activate(i);break;}}
                 return;
             }
             for(int i=0;i<s_call_hit_n;i++){
@@ -6397,7 +6409,13 @@ static void draw_call_panel(void){
     ui_text_clip(234,SCREEN_H-46,FS_SMALL,COL_WHITE,voice_deafened()?TR("Undeafen","Ativar áudio"):TR("Deafen","Silenciar tudo"),142);
     ui_rounded_rect(SCREEN_W-198,SCREEN_H-60,178,48,10,COL_RED);
     ui_text_bold_clip(SCREEN_W-186,SCREEN_H-46,FS_SMALL,COL_WHITE,s_call_hang_armed?TR("Confirm leave","Confirmar saída"):TR("Leave call","Encerrar"),154);
-    int rects[4][4]={{20,SCREEN_H-60,156,48},{190,SCREEN_H-60,194,48},{400,SCREEN_H-60,230,48},{SCREEN_W-198,SCREEN_H-60,178,48}};memcpy(s_call_control_rect,rects,sizeof rects);
+    int rects[5][4]={{20,SCREEN_H-60,156,48},{190,SCREEN_H-60,194,48},{400,SCREEN_H-60,230,48},{SCREEN_W-198,SCREEN_H-60,178,48},{0,0,0,0}};
+#ifdef TPC_INTEGRATED_BG
+    rects[4][0]=642;rects[4][1]=SCREEN_H-60;rects[4][2]=112;rects[4][3]=48;
+    ui_rounded_rect(642,SCREEN_H-60,112,48,10,COL_BLURPLE);
+    ui_text_bold_clip(650,SCREEN_H-46,FS_SMALL,COL_WHITE,bg_handoff_armed?TR("Confirm","Confirmar"):TR("Play","Jogar"),100);
+#endif
+    memcpy(s_call_control_rect,rects,sizeof rects);
     if(s_call_controls)focus_outline(s_call_control_rect[s_call_control]);
     draw_toast();
 }
