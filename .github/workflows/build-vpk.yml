@@ -123,6 +123,21 @@ jobs:
             build/sbom.cdx.json
           if-no-files-found: error
 
+      - name: Generate isolated installation comparison package
+        if: matrix.variant == 'background-integrated' && github.ref == 'refs/heads/security/integrated-background-voice'
+        run: |
+          python3 scripts/bg_install_probe.py Discord-background-integrated.vpk TPC-background-install-probe.vpk
+          sha256sum TPC-background-install-probe.vpk > TPC-background-install-probe.sha256
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: matrix.variant == 'background-integrated' && github.ref == 'refs/heads/security/integrated-background-voice'
+        with:
+          name: TPC-background-install-probe
+          path: |
+            TPC-background-install-probe.vpk
+            TPC-background-install-probe.sha256
+            docs/background-install-probe.md
+          if-no-files-found: error
+
   publish-beta:
     # Explicit, one-time maintainer-requested release. Never publish PR builds.
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[publish-beta-1]')
