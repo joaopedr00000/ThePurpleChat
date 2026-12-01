@@ -79,7 +79,7 @@ typedef struct {
 #define MAX_BOT_OPTIONS 25
 typedef struct {char label[101],value[101];bool selected;} bot_option;
 typedef struct {char custom_id[101],label[101],url[384];unsigned char type,style,disabled,first,count,min,max;} bot_control;
-typedef struct {char application[24];unsigned flags;int count,options;bot_control controls[MAX_BOT_CONTROLS];bot_option values[MAX_BOT_OPTIONS];} bot_components;
+typedef struct {char application[24];unsigned flags;int count,options,unsupported;bot_control controls[MAX_BOT_CONTROLS];bot_option values[MAX_BOT_OPTIONS];} bot_components;
 typedef struct {char id[24],name[144],preview[768],original[768];long long size;int kind,w,h;} message_attachment;
 
 typedef struct {

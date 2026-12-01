@@ -382,7 +382,12 @@ static void bot_tree(json_t *arr,message *m,int depth){
   int type=(int)json_integer_value(json_object_get(x,"type"));
   if(type==1||type==9||type==17){bot_tree(json_object_get(x,"components"),m,depth+1);json_t *side=json_object_get(x,"accessory");if(json_is_object(side)){json_t *one=json_array();if(one){json_array_append(one,side);bot_tree(one,m,depth+1);json_decref(one);}}continue;}
   if(type==10){const char *v=json_string_value(json_object_get(x,"content"));if(v){size_t n=strlen(m->content);if(n+2<sizeof m->content)snprintf(m->content+n,sizeof m->content-n,"%s%s",n?"\n":"",v);}continue;}
-  if((type!=2&&type!=3)||m->bot.count>=MAX_BOT_CONTROLS)continue;
+  if(type==14)continue; /* visual separator */
+  if((type!=2&&type!=3)||m->bot.count>=MAX_BOT_CONTROLS){
+   m->bot.unsupported++;
+   console_logf("[bot-components] unsupported or capped type=%d",type);
+   continue;
+  }
   bot_control *c=&m->bot.controls[m->bot.count];memset(c,0,sizeof *c);
   c->type=type;c->style=(unsigned char)json_integer_value(json_object_get(x,"style"));c->disabled=json_is_true(json_object_get(x,"disabled"));
   bot_copy(c->custom_id,sizeof c->custom_id,x,"custom_id");bot_copy(c->label,sizeof c->label,x,type==2?"label":"placeholder");bot_copy(c->url,sizeof c->url,x,"url");
@@ -406,11 +411,13 @@ void discord_parse_components(json_t *m,message *out){
  memset(&out->bot,0,sizeof out->bot);
  bot_copy(out->bot.application,sizeof out->bot.application,m,"application_id");
  if(!out->bot.application[0])bot_copy(out->bot.application,sizeof out->bot.application,json_object_get(m,"application"),"id");
+ if(!out->bot.application[0])bot_copy(out->bot.application,sizeof out->bot.application,json_object_get(m,"interaction_metadata"),"application_id");
  if(!out->bot.application[0])snprintf(out->bot.application,sizeof out->bot.application,"%s",app);
  if(!out->bot.application[0]&&out->is_bot&&!json_object_get(m,"webhook_id"))snprintf(out->bot.application,sizeof out->bot.application,"%s",out->author_id);
  out->bot.flags=json_object_get(m,"flags")?(unsigned)json_integer_value(json_object_get(m,"flags")):flags;
  if(out->bot.flags&(1u<<15))out->content[0]=0;
  bot_tree(arr,out,0);
+ if(json_array_size(arr))console_logf("[bot-components] rows=%u parsed=%d unsupported=%d application=%d flags=%u",(unsigned)json_array_size(arr),out->bot.count,out->bot.unsupported,bot_id(out->bot.application),out->bot.flags);
 }
 int discord_component_submit(const char *cid,const char *gid,const char *mid,const bot_components *bot,int index,unsigned selected,const char *session,const char *token,const char *ca){
  if(!bot||index<0||index>=bot->count||index>=MAX_BOT_CONTROLS||!bot_id(cid)||!bot_id(mid)||!bot_id(bot->application)||!session||!session[0])return -1;

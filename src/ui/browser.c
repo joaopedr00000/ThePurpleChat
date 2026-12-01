@@ -295,6 +295,9 @@ static void spoiler_reveal(const char *id)
 }
 static msg_hit s_mhit[MAX_MESSAGES];
 static int     s_nmhit;
+typedef struct {int x0,y0,x1,y1,index;char mid[24];} bot_hit;
+static bot_hit s_bot_hits[48];static int s_bot_hit_n;
+static int s_bot_pane_top,s_bot_pane_bot;
 typedef struct { int y0, y1; char cid[24], mid[24]; } reply_hit;
 static reply_hit s_rephit[MAX_MESSAGES];
 static int       s_nrephit;
@@ -2626,7 +2629,7 @@ static int bot_menu_available(void){
 }
 static void bot_menu_open(void){
  int n=0,found=0;store_lock();message *ms=store_messages(&n);for(int i=0;i<n;i++)if(!strcmp(ms[i].id,s_act_msg)&&ms[i].bot.count){s_bot=ms[i].bot;snprintf(s_bot_mid,sizeof s_bot_mid,"%s",ms[i].id);snprintf(s_bot_cid,sizeof s_bot_cid,"%s",ms[i].channel_id[0]?ms[i].channel_id:s_open_ch.id);found=1;break;}store_unlock();
- if(!found){s_menu=0;return;}snprintf(s_bot_gid,sizeof s_bot_gid,"%s",s_cur_guild_id);
+ if(!found){s_menu=0;set_toast(TR("Controls unavailable; refresh the channel","Controles indisponiveis; atualize o canal"));return;}snprintf(s_bot_gid,sizeof s_bot_gid,"%s",s_cur_guild_id);
  s_bot_index=-1;s_bot_scroll=0;s_menu=4;s_menu_sel=0;s_menu_rows=s_bot.count;
 }
 static int bot_worker(SceSize sz,void *p){
@@ -2660,6 +2663,23 @@ static void bot_menu_pick(int index){
  if(c->max==1)s_bot_selected=(s_bot_selected&bit)?0:bit;
  else if(s_bot_selected&bit)s_bot_selected&=~bit;
  else if(__builtin_popcount(s_bot_selected)<c->max)s_bot_selected|=bit;
+}
+static int bot_controls_height(const message *m){
+ return m->bot.count*44+(m->bot.unsupported?28:0);
+}
+static void draw_bot_controls(int x,int y,int w,const message *m){
+ if(w<32)return;
+ for(int k=0;k<m->bot.count;k++){
+  const bot_control *c=&m->bot.controls[k];int yy=y+k*44;
+  unsigned col=c->disabled?COL_ELEVATED:c->type==3?COL_ELEVATED:c->style==3?COL_GREEN:c->style==4?COL_RED:c->style==1?COL_BLURPLE:COL_SIDEBAR;
+  ui_rounded_rect(x,yy,w,38,6,col);
+  ui_text_clip(x+10,yy+9,FS_SMALL,c->disabled?COL_TEXT_MUTED:COL_TEXT_BRIGHT,c->label,w-42);
+  if(c->type==3||c->style==5)ui_text(x+w-22,yy+8,FS_SMALL,COL_TEXT_MUTED,">");
+  if(!c->disabled&&yy+38>s_bot_pane_top&&yy<s_bot_pane_bot&&s_bot_hit_n<48){
+   bot_hit *h=&s_bot_hits[s_bot_hit_n++];h->x0=x;h->x1=x+w;h->y0=yy>s_bot_pane_top?yy:s_bot_pane_top;h->y1=yy+38<s_bot_pane_bot?yy+38:s_bot_pane_bot;h->index=k;snprintf(h->mid,sizeof h->mid,"%s",m->id);
+  }
+ }
+ if(m->bot.unsupported)ui_text_clip(x,y+m->bot.count*44+2,FS_TINY,COL_TEXT_MUTED,TR("Some bot components are not supported","Alguns componentes do bot ainda nao sao suportados"),w);
 }
 static void draw_bot_menu(void){
  if(s_menu_sel<s_bot_scroll)s_bot_scroll=s_menu_sel;
@@ -3481,6 +3501,13 @@ void browser_touch(int x, int y, int dy, bool tap)
             compose_message();return;
         }
         if(x>=g_msg_x&&x<msg_right0&&y>TOPBAR_H&&y<CHAT_BOTTOM){
+            for(int i=0;i<s_bot_hit_n;i++){
+                bot_hit *h=&s_bot_hits[i];if(x<h->x0||x>=h->x1||y<h->y0||y>=h->y1)continue;
+                snprintf(s_act_msg,sizeof s_act_msg,"%s",h->mid);
+                bot_menu_open();
+                if(s_menu==4&&h->index<s_menu_rows)bot_menu_pick(h->index);
+                return;
+            }
             for(int i=0;i<s_nattachment_hit;i++)if(x>=s_attachment_hit[i].x0&&x<s_attachment_hit[i].x1&&y>=s_attachment_hit[i].y0&&y<s_attachment_hit[i].y1){open_attachment(s_attachment_hit[i].cid,s_attachment_hit[i].mid,&s_attachment_hit[i].a);return;}
             for(int i=0;i<s_naudiohit;i++)if(x>=s_audiohit[i].x0&&x<s_audiohit[i].x1&&y>=s_audiohit[i].y0&&y<s_audiohit[i].y1){
                 if(!audio_player_open(s_audiohit[i].url,s_audiohit[i].name,s_cacert))set_toast(TR("Audio unavailable (close call or retry)","Áudio indisponível (encerre a chamada ou tente novamente)"));return;
@@ -4835,7 +4862,7 @@ static void draw_forum(int msg_w)
 
 static void draw_messages(void)
 {
-    s_naudiohit=0;s_nattachment_hit=0;
+    s_naudiohit=0;s_nattachment_hit=0;s_bot_hit_n=0;
     int msg_right = SCREEN_W - s_member_w;  // right edge (member panel takes the rest)
     int msg_w = msg_right - g_msg_x;
     ui_rect(g_msg_x, 0, msg_w, SCREEN_H, COL_CHAT);
@@ -4854,6 +4881,7 @@ static void draw_messages(void)
     bool compact_call=call_compact_visible();
     int pane_top = TOPBAR_H + 8 + (compact_call?CALL_COMPACT_H:0);
     int pane_bot = CHAT_BOTTOM;
+    s_bot_pane_top=pane_top;s_bot_pane_bot=pane_bot;
     int pane_h = pane_bot - pane_top;
     // Density: compact hides the avatar (author drawn inline) and tightens spacing.
     int compact = (g_settings.density == 1);
@@ -4879,7 +4907,7 @@ static void draw_messages(void)
     // (embed/attachment-only). Consecutive same-author normals share one header.
     #define MSG_IS_SYSTEM(m) ((m).type == 7 || \
         ((m).content[0] == '\0' && !(m).has_image && !(m).has_file && \
-         !(m).has_embed && !(m).has_poll && !(m).has_video && !(m).has_invite && !(m).bot.count))
+         !(m).has_embed && !(m).has_poll && !(m).has_video && !(m).has_invite && !(m).bot.count && !(m).bot.unsupported))
 
     // Block heights cached; recomputed only when the message set changes.
     static int      s_bh[MAX_MESSAGES];
@@ -4920,7 +4948,7 @@ static void draw_messages(void)
             for(int k=0;k<msgs[i].attachment_count;k++)imgh+=attachment_height(&msgs[i].attachments[k],tw,NULL,NULL);
             if (msgs[i].has_invite) imgh += INV_TILE_H + 8;
             if (msgs[i].has_poll) imgh += poll_height(&msgs[i], tw) + 8;
-            if(msgs[i].bot.count)imgh+=48;
+            imgh+=bot_controls_height(&msgs[i]);
             if (msgs[i].reaction_count)
                 imgh += draw_reactions(0, 0, &msgs[i], tw, false) + 8;
             if (sys) s_bh[i] = FS_SMALL+(compact?6:12);
@@ -5059,7 +5087,7 @@ static void draw_messages(void)
                                           cy += INV_TILE_H + 8; }
                 if (msgs[i].has_poll) { draw_poll(txt_x, cy + 4, &msgs[i], tw);
                                         cy += poll_height(&msgs[i], tw) + 8; }
-                if(msgs[i].bot.count){ui_rounded_rect(txt_x,cy+4,tw,40,6,COL_BLURPLE);ui_text_clip(txt_x+10,cy+12,FS_BODY,COL_WHITE,TR("Bot controls - open message menu","Controles do bot - abrir menu da mensagem"),tw-20);cy+=48;}
+                if(msgs[i].bot.count||msgs[i].bot.unsupported){draw_bot_controls(txt_x,cy+4,tw,&msgs[i]);cy+=bot_controls_height(&msgs[i]);}
                 if (msgs[i].reaction_count)
                     draw_reactions(txt_x, cy + 4, &msgs[i], tw, true);
             } else {
@@ -5142,7 +5170,7 @@ static void draw_messages(void)
                                           cy += INV_TILE_H + 8; }
                 if (msgs[i].has_poll) { draw_poll(txt_x, cy + 4, &msgs[i], tw);
                                         cy += poll_height(&msgs[i], tw) + 8; }
-                if(msgs[i].bot.count){ui_rounded_rect(txt_x,cy+4,tw,40,6,COL_BLURPLE);ui_text_clip(txt_x+10,cy+12,FS_BODY,COL_WHITE,TR("Bot controls - open message menu","Controles do bot - abrir menu da mensagem"),tw-20);cy+=48;}
+                if(msgs[i].bot.count||msgs[i].bot.unsupported){draw_bot_controls(txt_x,cy+4,tw,&msgs[i]);cy+=bot_controls_height(&msgs[i]);}
                 if (msgs[i].reaction_count)
                     draw_reactions(txt_x, cy + 4, &msgs[i], tw, true);
             }
@@ -6719,7 +6747,7 @@ static void draw_pad_options(void){
 }
 void browser_draw(void)
 {
-    s_call_compact_rect[2]=0;
+    s_call_compact_rect[2]=0;s_bot_hit_n=0;
     if(voice_mic_test_active()&&(!s_settings_open||s_settings_page!=2))voice_mic_test_stop();
     char incoming[24];if(voice_incoming(incoming)){audio_player_close();if(voice_mic_test_active())voice_mic_test_stop();draw_incoming_call(incoming);return;}
     if(!voice_active()){s_call_panel=false;s_call_hang_armed=0;}
