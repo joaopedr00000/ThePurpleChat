@@ -9,6 +9,7 @@
 #include <psp2/kernel/threadmgr.h>
 #include <psp2/io/fcntl.h>
 #include <psp2/io/stat.h>
+#include <psp2/io/dirent.h>
 
 #ifdef TPC_BG_LAB4
 #define LOG_DIR "ux0:data/discord/background/"
@@ -92,11 +93,13 @@ static int open_session(void){
     }
     return fail(1,-1);
 }
+static int copy_file(const char *source,const char *dest,int flags);
 static int reset_current(void){
     unsigned n=(unsigned)strlen(session_header);
     if(!write_file(live_path,session_header,n,SCE_O_TRUNC,2))return 0;
     __atomic_store_n(&written,n,__ATOMIC_RELEASE);
-    return write_file(LOG_PATH,session_header,n,SCE_O_TRUNC,3);
+    write_file(LOG_PATH,session_header,n,SCE_O_TRUNC,3);
+    return 1;
 }
 static int append_batch(void){
     if(!pending)return 1;
@@ -109,13 +112,21 @@ static int append_batch(void){
         if(!reset_current())return 0;
         n=(unsigned)strlen(session_header);
     }
-    if(!write_file(live_path,batch,pending,SCE_O_APPEND,4))return 0;
+    if(!write_file(live_path,batch,pending,SCE_O_APPEND,4)){
+        /* A failed sync/close can happen after the bytes were written. Do not
+         * replay the same batch and grow duplicates in the live diagnostic. */
+        SceIoStat st;
+        if(sceIoGetstat(live_path,&st)>=0&&st.st_size>=0&&(uint64_t)st.st_size>n){
+            __atomic_store_n(&written,(unsigned)st.st_size,__ATOMIC_RELEASE);pending=0;
+        }
+        return 0;
+    }
     __atomic_store_n(&written,n+pending,__ATOMIC_RELEASE);
     /* Never retry a committed primary batch merely because the mirror failed. */
     int mirror=current_file(LOG_PATH);
     if(!mirror){
         /* Export uses the authoritative file, not the legacy mirror. */
-        if(!write_file(LOG_PATH,session_header,(unsigned)strlen(session_header),SCE_O_TRUNC,3)){pending=0;return 0;}
+        int ok=copy_file(live_path,LOG_PATH,SCE_O_TRUNC);pending=0;return ok;
     }
     int ok=write_file(LOG_PATH,batch,pending,SCE_O_APPEND,3);
     pending=0;return ok;
@@ -133,11 +144,13 @@ static int copy_file(const char *source,const char *dest,int flags){
     sceIoClose(in);return finish_file(out,rc,5);
 }
 static int export_report(void){
+    __atomic_store_n(&published_export,0,__ATOMIC_RELEASE);
+    sceIoRemove(EXPORT_PATH);
     if(!current_file(live_path))return fail(5,-1);
     char name[96],path[160];
     unsigned seq=++export_seq;
     report_filename(seq,name,sizeof name);snprintf(path,sizeof path,LOG_DIR "%s",name);
-    if(!copy_file(live_path,path,SCE_O_EXCL))return 0;
+    if(!copy_file(live_path,path,SCE_O_EXCL)){sceIoRemove(path);return 0;}
     if(!current_file(path)){sceIoRemove(path);return fail(5,-1);}
     __atomic_store_n(&published_export,seq,__ATOMIC_RELEASE);
     /* Publish a fresh legacy export as well; never present an old copy. */
@@ -154,7 +167,7 @@ static int clear_generated(void){
         memset(&ent,0,sizeof ent);rc=sceIoDread(dir,&ent);if(rc<=0)break;
         const char *name=ent.d_name;
         if((!strncmp(name,"TPC-log-",8)||!strncmp(name,"TPC-report-",11))&&
-           !strchr(name,'/')&&!strchr(name,'\\')&&strcmp(name,live_name)){
+           !strchr(name,'/')&&!strchr(name,'\\')&&strlen(name)>4&&!strcmp(name+strlen(name)-4,".txt")&&strcmp(name,live_name)){
             char path[384];snprintf(path,sizeof path,LOG_DIR "%s",name);
             int r=sceIoRemove(path);if(r<0){fail(7,r);ok=0;}
         }
@@ -187,7 +200,7 @@ static void service_once(void){
     if(pending){clear_error();ok=append_batch();}
     if(req==1){
         /* Do not report a successful export while unwritten data is queued. */
-        if(!ok||pending)goto complete;
+        if(!ok||pending){__atomic_store_n(&published_export,0,__ATOMIC_RELEASE);sceIoRemove(EXPORT_PATH);goto complete;}
         if(!try_lock())goto done;
         int queued=count!=0;unlock();if(queued)goto done;
         clear_error();ok=export_report();

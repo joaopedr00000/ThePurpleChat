@@ -22,6 +22,7 @@ jobs:
       - run: bash tests/host_i18n.sh
       - run: bash tests/host_notice.sh
       - run: bash tests/host_logs.sh
+      - run: bash tests/host_log_writer.sh
   build:
     needs: vault-host
     runs-on: ubuntu-latest
