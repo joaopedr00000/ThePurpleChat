@@ -1197,6 +1197,7 @@ static void open_attachment(const char *cid,const char *mid,const message_attach
     if(!refreshed)media=*a;
     console_logf("[media] open kind=%d refresh=%d",media.kind,refreshed);
     if(media.kind==2){
+        audio_player_close();
         int rc=media.original[0]?video_play_attachment(media.original,s_cacert,1):-2;
         if(rc==-403||rc==-404){
             if(discord_refresh_attachment(cid,mid,a->id,s_token,s_cacert,&media))rc=video_play_attachment(media.original,s_cacert,1);

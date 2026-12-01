@@ -1697,8 +1697,27 @@ static json_t *attachment_message(const char *cid,const char *mid,const char *to
     snprintf(api,sizeof api,DISCORD_API_BASE "/channels/%s/messages/%s",cid,mid);
     long code=rest_call("GET",api,NULL,token,ca,&body);
     console_logf("[attachment] metadata HTTP=%ld",code);
+    if(code==200&&body){
+        json_t *root=json_loads(body,0,NULL);free(body);
+        const char *id=json_string_value(json_object_get(root,"id"));
+        if(id&&!strcmp(id,mid))return root;
+        json_decref(root);return NULL;
+    }
+    free(body);body=NULL;
+    /* The chat client already uses this authorized message-list endpoint for
+     * history. Select only the exact message, never a nearby attachment. */
+    if(code!=403&&code!=404)return NULL;
+    snprintf(api,sizeof api,DISCORD_API_BASE "/channels/%s/messages?limit=25&around=%s",cid,mid);
+    code=rest_call("GET",api,NULL,token,ca,&body);
+    console_logf("[attachment] history lookup HTTP=%ld",code);
     if(code!=200||!body){free(body);return NULL;}
-    json_t *root=json_loads(body,0,NULL);free(body);return root;
+    json_t *list=json_loads(body,0,NULL);free(body);
+    json_t *entry,*match=NULL;size_t i;
+    json_array_foreach(list,i,entry){
+        const char *id=json_string_value(json_object_get(entry,"id"));
+        if(id&&!strcmp(id,mid)){match=json_incref(entry);break;}
+    }
+    json_decref(list);return match;
 }
 static json_t *attachment_find(json_t *root,const char *aid){
     json_t *atts=json_object_get(root,"attachments"),*a;size_t i;
