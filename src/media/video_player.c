@@ -21,6 +21,7 @@
 #include <psp2/audioout.h>
 #include <psp2/sysmodule.h>
 #include <psp2/kernel/sysmem.h>
+#include <psp2/kernel/dmac.h>
 #include <psp2/kernel/threadmgr.h>
 #include <psp2/kernel/processmgr.h>
 #include <psp2/display.h>
@@ -167,12 +168,21 @@ static void *phys_alloc(int size, SceUID *out_id)
 }
 
 // Upload a decoded RGBA frame (source stride = pitch px) to a vita2d texture.
-static void upload_frame(vita2d_texture *t, const unsigned char *src, int w, int h, int pitch_px)
+static int upload_frame(vita2d_texture *t,const unsigned char *src,int w,int h,int pitch_px,int *dma_ok)
 {
-    unsigned char *dst = vita2d_texture_get_datap(t);
-    unsigned int dstride = vita2d_texture_get_stride(t);
-    for (int y = 0; y < h; y++)
-        memcpy(dst + (size_t)y * dstride, src + (size_t)y * pitch_px * 4, (size_t)w * 4);
+    unsigned char *dst=vita2d_texture_get_datap(t);
+    unsigned int dstride=vita2d_texture_get_stride(t);
+    unsigned int stride=(unsigned)pitch_px*4;
+    /* The texture has decoder-aligned dimensions so one contiguous DMA copy
+     * replaces hundreds of uncached CPU row copies. Fall back on rejection. */
+    if(*dma_ok&&dstride==stride){
+        int rc=sceDmacMemcpy(dst,src,(SceSize)((size_t)stride*h));
+        if(rc>=0)return 1;
+        console_logf("[vid] DMA rejected rc=%d; CPU fallback",rc);*dma_ok=0;
+    }
+    if(dstride==stride)memcpy(dst,src,(size_t)stride*h);
+    else for(int y=0;y<h;y++)memcpy(dst+(size_t)y*dstride,src+(size_t)y*stride,(size_t)w*4);
+    return 0;
 }
 
 static int tapped(void)
@@ -253,7 +263,8 @@ static int video_play_internal(const char *url,const char *cacert_path,int can_d
     for (int i = 0; i < mv.num_samples; i++) if (mv.samples[i].size > maxs) maxs = mv.samples[i].size;
     size_t au_cap=(size_t)maxs*5+mv.sps_len+mv.pps_len+64;
     unsigned char *au = au_cap<=64u*1024*1024?malloc(au_cap):NULL;
-    vita2d_texture *tex = vita2d_create_empty_texture(W, H);
+    vita2d_texture *tex = vita2d_create_empty_texture(aW,aH);
+    int dma_ok=1,dma_frames=0,uploads=0;
     if (!au || !tex) { console_logf("[vid] scratch/tex alloc fail"); free(au); if (tex) vita2d_free_texture(tex); goto cleanup; }
 
     // 3b. Decode audio up front, then start a real-time playback thread.
@@ -278,7 +289,7 @@ static int video_play_internal(const char *url,const char *cacert_path,int can_d
     SceCtrlData pad={0};sceCtrlPeekBufferPositive(0,&pad,1);unsigned prev=pad.buttons;
     /* Start the audio clock only when the first decoded picture is ready. */
     int clock_started=0,decoded=0,presented=0,skipped=0,errors=0,redraw=1;
-    unsigned long long decode_us=0,upload_us=0,draw_us=0,max_decode_us=0,max_late=0;
+    unsigned long long decode_us=0,upload_us=0,wait_us=0,draw_us=0,max_decode_us=0,max_late=0;
     long long last_draw=-1000,stats_at=anchor;
     console_logf("[vid] duration_ms=%lld nominal_fps_x100=%lld",duration,duration?(long long)mv.num_samples*100000/duration:0);
     result=0;
@@ -367,21 +378,23 @@ static int video_play_internal(const char *url,const char *cacert_path,int can_d
             if(overdue&&have_frame){skipped++;}
             else if(seek_target<0||i>=seek_target||!have_frame){
                 unsigned long long up=sceKernelGetProcessTimeWide();
-                vita2d_wait_rendering_done();upload_frame(tex,ob,W,H,aW);
-                upload_us+=sceKernelGetProcessTimeWide()-up;
+                vita2d_wait_rendering_done();
+                unsigned long long cp=sceKernelGetProcessTimeWide();wait_us+=cp-up;
+                dma_frames+=upload_frame(tex,ob,aW,aH,aW,&dma_ok);uploads++;
+                upload_us+=sceKernelGetProcessTimeWide()-cp;
                 have_frame=1;redraw=1;
                 if(!clock_started&&seek_target<0){clock_started=1;anchor=sceKernelGetProcessTimeWide()/1000ULL-pts[i];__atomic_store_n(&actx.paused,paused,__ATOMIC_RELEASE);}
             }
         }
         i++;
-        if(seek_target>=0&&i<=seek_target){if((i&7)==0){vita2d_start_drawing();vita2d_clear_screen();if(have_frame){float sc=960.0f/W;if(440.0f/H<sc)sc=440.0f/H;vita2d_draw_texture_scale(tex,(960-W*sc)/2,(440-H*sc)/2,sc,sc);}ui_text(32,482,FS_BODY,COL_WHITE,TR("Seeking...","Avançando vídeo..."));vita2d_end_drawing();vita2d_swap_buffers();}continue;}
+        if(seek_target>=0&&i<=seek_target){if((i&7)==0){vita2d_start_drawing();vita2d_clear_screen();if(have_frame){float sc=960.0f/W;if(440.0f/H<sc)sc=440.0f/H;vita2d_draw_texture_part_scale(tex,(960-W*sc)/2,(440-H*sc)/2,0,0,W,H,sc,sc);}ui_text(32,482,FS_BODY,COL_WHITE,TR("Seeking...","Avançando vídeo..."));vita2d_end_drawing();vita2d_swap_buffers();}continue;}
         if(seek_target>=0){seek_target=-1;clock_started=have_frame;anchor=sceKernelGetProcessTimeWide()/1000ULL-position;__atomic_store_n(&actx.paused,paused||!clock_started,__ATOMIC_RELEASE);redraw=1;}
         else position=pts[i];
         if(overdue&&!redraw)continue;
         }
         now=sceKernelGetProcessTimeWide()/1000ULL;
         if(now-stats_at>=2000){
-            console_logf("[vid] perf dec=%d present=%d skip=%d err=%d avg_decode_us=%llu avg_upload_us=%llu avg_draw_us=%llu max_decode_us=%llu late_ms=%llu",decoded,presented,skipped,errors,decoded?decode_us/decoded:0,presented?upload_us/presented:0,presented?draw_us/presented:0,max_decode_us,max_late);
+            console_logf("[vid] perf dec=%d present=%d skip=%d err=%d dma=%d avg_decode_us=%llu avg_copy_us=%llu avg_wait_us=%llu avg_draw_us=%llu late_ms=%llu",decoded,presented,skipped,errors,dma_frames,decoded?decode_us/decoded:0,uploads?upload_us/uploads:0,uploads?wait_us/uploads:0,presented?draw_us/presented:0,max_late);
             stats_at=now;
         }
         /* Avoid redrawing unchanged video frames at display refresh rate. */
@@ -391,7 +404,7 @@ static int video_play_internal(const char *url,const char *cacert_path,int can_d
         float sx=960.0f/W,sy=440.0f/H,sc=(sx<sy?sx:sy)*zoom;
         int dw=(int)(W*sc),dh=(int)(H*sc);
         vita2d_start_drawing();vita2d_clear_screen();ui_rect(0,0,SCREEN_W,SCREEN_H,RGBA8(0,0,0,255));
-        if(have_frame)vita2d_draw_texture_scale(tex,(960-dw)/2,(440-dh)/2,sc,sc);
+        if(have_frame)vita2d_draw_texture_part_scale(tex,(960-dw)/2,(440-dh)/2,0,0,W,H,sc,sc);
         ui_rounded_rect(650,10,72,40,8,COL_ELEVATED);ui_text(672,16,FS_BODY,COL_WHITE,"-");
         ui_rounded_rect(730,10,72,40,8,COL_ELEVATED);ui_text(752,16,FS_BODY,COL_WHITE,"+");
         if(can_download){ui_rounded_rect(810,10,72,40,8,COL_ELEVATED);pi_draw(PI_ARROW_DOWN,846,30,26,COL_WHITE);}
@@ -408,7 +421,7 @@ static int video_play_internal(const char *url,const char *cacert_path,int can_d
         vita2d_end_drawing();vita2d_swap_buffers();
         draw_us+=sceKernelGetProcessTimeWide()-draw_start;presented++;
     }
-    console_logf("[vid] summary dec=%d present=%d skip=%d err=%d late_ms=%llu",decoded,presented,skipped,errors,max_late);
+    console_logf("[vid] summary dec=%d present=%d skip=%d err=%d dma=%d avg_copy_us=%llu avg_wait_us=%llu late_ms=%llu",decoded,presented,skipped,errors,dma_frames,uploads?upload_us/uploads:0,uploads?wait_us/uploads:0,max_late);
     free(pts);
     // Stop audio (signal + wake any blocked Output by waiting it out).
     __atomic_store_n(&astop,1,__ATOMIC_RELEASE);

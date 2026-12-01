@@ -1681,7 +1681,7 @@ int discord_send_bytes(const char *channel_id, const char *content,
 typedef struct {SceUID fd;int index,count;discord_download_progress progress;} attachment_sink;
 static int attachment_write(void *ctx,const unsigned char *p,int n){
     attachment_sink *s=ctx;
-    while(n){int r=sceIoWrite(s->fd,p,n);if(r<=0)return 0;p+=r;n-=r;}return 1;
+    while(n){int r=sceIoWrite(s->fd,p,n);if(r<=0){console_logf("[download] write failed rc=%d",r);return 0;}p+=r;n-=r;}return 1;
 }
 static int attachment_progress(void *ctx,int received,int total){
     attachment_sink *s=ctx;return s->progress(s->index,s->count,received,total);

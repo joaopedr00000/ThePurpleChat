@@ -179,6 +179,86 @@ static void collect_cookies(const char *hdr, int hdr_len, char *jar, size_t cap)
 
 // Core HTTPS request. `follow` chases 3xx as GET; `only_200` returns a body only on
 // 200 (else any status with a body); `cookie_jar`, if set, collects Set-Cookie pairs.
+
+/* Find an exact header field value. Return 0 absent, 1 found, -1 duplicate or oversized. */
+static int file_header(const unsigned char *b,int n,const char *key,char *out,size_t cap){
+    size_t k=strlen(key);int found=0;out[0]=0;
+    for(int i=0;i+1<n;i++){
+        if(b[i]!='\n')continue;
+        int p=i+1;
+        if(p+(int)k>=n||strncasecmp((const char*)b+p,key,k)||b[p+k]!=':')continue;
+        if(found)return -1;
+        p+=(int)k+1;while(p<n&&(b[p]==' '||b[p]=='\t'))p++;
+        int e=p;while(e<n&&b[e]!='\r'&&b[e]!='\n')e++;
+        while(e>p&&(b[e-1]==' '||b[e-1]=='\t'))e--;
+        if((size_t)(e-p)>=cap)return -1;
+        memcpy(out,b+p,e-p);out[e-p]=0;found=1;
+    }
+    return found;
+}
+typedef struct {
+    mbedtls_ssl_context *ssl;unsigned char *buf;int pos,len;
+    unsigned long long until;
+} attachment_reader;
+static int file_fill(attachment_reader *r){
+    if(r->pos<r->len)return 1;
+    r->pos=r->len=0;
+    while(deadline_ms()<r->until){
+        int n=mbedtls_ssl_read(r->ssl,r->buf,16384);
+        if(n==MBEDTLS_ERR_SSL_WANT_READ||n==MBEDTLS_ERR_SSL_WANT_WRITE)continue;
+        if(n==0||n==MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY)return 0;
+        if(n<0)return -1;
+        r->len=n;return 1;
+    }
+    return -1;
+}
+static int file_line(attachment_reader *r,char *line,int cap){
+    int n=0;
+    while(n+1<cap){
+        if(file_fill(r)!=1)return -1;
+        unsigned char c=r->buf[r->pos++];
+        if(c=='\r'){
+            if(file_fill(r)!=1||r->buf[r->pos++]!='\n')return -1;
+            line[n]=0;return n;
+        }
+        if(c=='\n'||c==0)return -1;
+        line[n++]=(char)c;
+    }
+    return -1;
+}
+static int file_bytes(attachment_reader *r,int count,int total,int *received,https_file_sink sink,https_file_progress progress,void *ctx){
+    if(count<0||count>total-*received)return 0;
+    while(count){
+        if(!progress(ctx,*received,total)||file_fill(r)!=1)return 0;
+        int n=r->len-r->pos;if(n>count)n=count;
+        if(!sink(ctx,r->buf+r->pos,n))return 0;
+        r->pos+=n;count-=n;*received+=n;
+    }
+    return 1;
+}
+static int file_chunks(attachment_reader *r,int total,int *received,https_file_sink sink,https_file_progress progress,void *ctx){
+    char line[1024];
+    for(;;){
+        if(!progress(ctx,*received,total)||file_line(r,line,sizeof line)<0)return 0;
+        unsigned long size=0;int digits=0;const char *p=line;
+        for(;*p&&*p!=';';p++){
+            unsigned d;if(*p>='0'&&*p<='9')d=*p-'0';
+            else if(*p>='a'&&*p<='f')d=*p-'a'+10;
+            else if(*p>='A'&&*p<='F')d=*p-'A'+10;else return 0;
+            if(++digits>8||size>0x0ffffffful)return 0;
+            size=size*16+d;
+        }
+        if(!digits||size>(unsigned)(total-*received))return 0;
+        if(!size){
+            /* Bound trailer size; require end of message and exact file size. */
+            for(int i=0;i<64;i++){int n=file_line(r,line,sizeof line);if(n<0)return 0;if(!n)return *received==total;}
+            return 0;
+        }
+        if(!file_bytes(r,(int)size,total,received,sink,progress,ctx))return 0;
+        if(file_line(r,line,sizeof line)!=0)return 0;
+    }
+}
+
 static int do_request(const char *method, const char *url, const char *cacert_path,
                       const char *const *headers, const unsigned char *body, int body_len,
                       unsigned char **out, int *out_len, long *http_code,
@@ -286,8 +366,9 @@ static int do_request(const char *method, const char *url, const char *cacert_pa
         free(chunk);if(sent!=body_len)goto done;
     }
 
-    /* File transfers use fixed memory and the exact original attachment size.
-     * Refuse unexpected transfer/content encoding rather than save wrong bytes. */
+    /* Stream original bytes without allocating the attachment in RAM. Accept
+     * exact Content-Length, bounded chunked framing, or a clean EOF with
+     * exact size. Reject compressed/ambiguous responses and mismatched sizes. */
     if(sink){
         unsigned char *block=malloc(65537);if(!block)goto done;
         int used=0,hlen=0,received=0;long code=0;
@@ -300,22 +381,27 @@ static int do_request(const char *method, const char *url, const char *cacert_pa
         }
         if(hlen&&sscanf((char*)block,"HTTP/%*d.%*d %ld",&code)==1){
             if(http_code)*http_code=code;
-            int body_n=used-hlen;
-            if(code==200&&content_length(block,hlen)==max_bytes&&
-               !mem_ci_has((char*)block,hlen,"transfer-encoding:")&&
-               !mem_ci_has((char*)block,hlen,"content-encoding:")&&body_n<=max_bytes&&
-               (!body_n||sink(file_ctx,block+hlen,body_n))){
-                received=body_n;
-                while(received<max_bytes&&deadline_ms()<until&&file_progress(file_ctx,received,max_bytes)){
-                    int want=max_bytes-received;if(want>16384)want=16384;
-                    int r=mbedtls_ssl_read(&ssl,block,want);
-                    if(r==MBEDTLS_ERR_SSL_WANT_READ||r==MBEDTLS_ERR_SSL_WANT_WRITE)continue;
-                    if(r<=0||r>want||!sink(file_ctx,block,r))break;
-                    received+=r;
+            char transfer[64],encoding[64],length[64];
+            int te=file_header(block,hlen,"Transfer-Encoding",transfer,sizeof transfer);
+            int ce=file_header(block,hlen,"Content-Encoding",encoding,sizeof encoding);
+            int cl=file_header(block,hlen,"Content-Length",length,sizeof length);
+            long expected=cl==1?content_length(block,hlen):-1;
+            int chunked=te==1&&!strcasecmp(transfer,"chunked");
+            console_logf("[download] response HTTP=%ld expected=%d length=%ld chunked=%d encoding_ok=%d",code,max_bytes,expected,chunked,ce==0||(ce==1&&!strcasecmp(encoding,"identity")));
+            if(code==200&&te>=0&&ce>=0&&cl>=0&&(ce==0||!strcasecmp(encoding,"identity"))&&
+                ((chunked&&cl==0)||(te==0&&(cl==0||expected==max_bytes)))){
+                attachment_reader r={&ssl,block,hlen,used,until};
+                int ok=0;
+                if(chunked)ok=file_chunks(&r,max_bytes,&received,sink,file_progress,file_ctx);
+                else if(cl==1){
+                    ok=file_bytes(&r,max_bytes,max_bytes,&received,sink,file_progress,file_ctx)&&r.pos==r.len;
+                }else{
+                    ok=file_bytes(&r,max_bytes,max_bytes,&received,sink,file_progress,file_ctx)&&file_fill(&r)==0;
                 }
-                if(received==max_bytes&&file_progress(file_ctx,received,max_bytes))ret=0;
+                if(ok&&received==max_bytes&&file_progress(file_ctx,received,max_bytes))ret=0;
             }
         }
+        console_logf("[download] transfer received=%d expected=%d rc=%d",received,max_bytes,ret);
         free(block);goto done;
     }
     // Stop at the HTTP message boundary rather than waiting for TCP EOF.
