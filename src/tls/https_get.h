@@ -30,6 +30,10 @@ int https_request_stream(const char *method,const char *url,const char *ca,
                          https_body_reader reader,https_body_progress progress,void *ctx,
                          long *http_code,int max_bytes);
 
+// Stream an original Discord CDN attachment into an already open file descriptor.
+int https_download_discord_file(const char *url,const char *ca,int fd,long long expected,
+                                long *http_code,int (*progress)(long long,long long,void*),void *ctx);
+
 // Dedicated release transport: authenticated HTTPS, bounded GitHub redirects,
 // progress and cancellation. Callback returns nonzero to continue.
 typedef int (*https_update_progress)(int received,int total);
