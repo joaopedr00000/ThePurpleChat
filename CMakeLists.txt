@@ -16,7 +16,7 @@ include("${VITASDK}/share/vita.cmake" REQUIRED)
 ## App identity ---------------------------------------------------------------
 set(VITA_APP_NAME  "Discord")
 set(VITA_TITLEID   "VDSC00001")
-set(VITA_VERSION   "01.36" CACHE STRING "Monotonic VPK APP_VER (NN.NN)")
+set(VITA_VERSION   "01.37" CACHE STRING "Monotonic VPK APP_VER (NN.NN)")
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_CXX_STANDARD 17)
@@ -249,6 +249,22 @@ if(TPC_INTEGRATED_BG AND VOICE_JOIN_ENABLE AND VOICE_DAVE_ENABLE AND VD_UNSAFE_V
   set(VITA_MKSFOEX_FLAGS "-d ATTRIBUTE=16814080 -d ATTRIBUTE_MINOR=17 -d ATTRIBUTE2=0 -d PARENTAL_LEVEL=1 -s PSP2_DISP_VER=03.600 -d PSP2_SYSTEM_VER=56623104 -s CONTENT_ID=HB0001-VDSC00001_00-0000000000000000 -s CATEGORY=gdc -s PUBTOOLINFO=has_bg=1")
   set(TPC_BG_VPK_FILES FILE "${CMAKE_CURRENT_BINARY_DIR}/eboot2.bin" eboot2.bin FILE "${CMAKE_CURRENT_BINARY_DIR}/param2.sfo" sce_sys/param2.sfo)
 endif()
+# Optional, explicitly enabled by the tester outside the app. Never auto-edit tai config.
+option(TPC_PARTY_LABS "Bundle experimental SceShell plugins" ON)
+if(TPC_PARTY_LABS)
+  foreach(lab IN ITEMS VitaPartyBridge VitaPartyQuickMenu)
+    add_executable(${lab}_elf src/party_lab/${lab}.c)
+    target_compile_options(${lab}_elf PRIVATE -Os -ffunction-sections -fdata-sections)
+    target_link_options(${lab}_elf PRIVATE -nostartfiles -nodefaultlibs -Wl,-e,module_start -Wl,--gc-sections)
+    target_link_libraries(${lab}_elf SceLibKernel_stub SceKernelThreadMgr_stub SceKernelModulemgr_stub SceProcessmgr_stub SceIofilemgr_stub SceAudio_stub taihen_stub gcc)
+    add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/${lab}.suprx"
+      COMMAND ${VITA_ELF_CREATE} -e "${CMAKE_SOURCE_DIR}/src/party_lab/${lab}.yml" $<TARGET_FILE:${lab}_elf> "${CMAKE_CURRENT_BINARY_DIR}/${lab}.velf"
+      COMMAND ${VITA_MAKE_FSELF} -c "${CMAKE_CURRENT_BINARY_DIR}/${lab}.velf" "${CMAKE_CURRENT_BINARY_DIR}/${lab}.suprx"
+      DEPENDS ${lab}_elf "${CMAKE_SOURCE_DIR}/src/party_lab/${lab}.yml" VERBATIM)
+    add_custom_target(${lab}_self ALL DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/${lab}.suprx")
+    list(APPEND TPC_PARTY_FILES FILE "${CMAKE_CURRENT_BINARY_DIR}/${lab}.suprx" "data/plugins/${lab}.suprx")
+  endforeach()
+endif()
 if(VD_UNSAFE_VPK)
   target_compile_definitions(${PROJECT_NAME} PRIVATE VD_UNSAFE_VPK=1)
   vita_create_self(${PROJECT_NAME}.self ${PROJECT_NAME} UNSAFE)
@@ -261,6 +277,7 @@ vita_create_vpk(${PROJECT_NAME}.vpk ${VITA_TITLEID} ${PROJECT_NAME}.self
   NAME    ${VITA_APP_NAME}
   ${SOUND_VPK_FILES}
   ${TPC_BG_VPK_FILES}
+  ${TPC_PARTY_FILES}
   # Custom LiveArea art (scripts/gen_livearea.py).
   FILE    sce_sys/icon0.png                     sce_sys/icon0.png
   FILE    sce_sys/pic0.png                      sce_sys/pic0.png
@@ -278,4 +295,8 @@ vita_create_vpk(${PROJECT_NAME}.vpk ${VITA_TITLEID} ${PROJECT_NAME}.self
 
 if(TARGET tpc_bg_service_self)
   add_dependencies(${PROJECT_NAME}.vpk-vpk tpc_bg_service_self tpc_bg_param)
+endif()
+
+if(TPC_PARTY_LABS)
+  add_dependencies(${PROJECT_NAME}.vpk-vpk VitaPartyBridge_self VitaPartyQuickMenu_self)
 endif()

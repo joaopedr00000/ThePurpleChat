@@ -1,0 +1,73 @@
+/* SPDX-License-Identifier: MIT -- CangacoDev BR.
+ * Lab 1: no account, network, microphone, or system hooks. */
+#include "common.h"
+#include <psp2/audioout.h>
+#include <psp2/kernel/sysmem.h>
+#define LOG PARTY_DIR "/bridge.log"
+#define TONE PARTY_DIR "/tone.request"
+#define STOP PARTY_DIR "/bridge.stop"
+#define BLOCK_BYTES (64*1024)
+#define FRAME_SAMPLES 960
+static SceUID worker=-1;
+static unsigned running;
+static void memory_snapshot(const char *stage) {
+    SceKernelFreeMemorySizeInfo m={0};m.size=sizeof m;
+    int rc=sceKernelGetFreeMemorySize(&m);char line[256];
+    sceClibSnprintf(line,sizeof line,"[bridge] %s t_us=%llu free_rc=%08x user=%d cdram=%d phycont=%d\n",stage,(unsigned long long)sceKernelGetSystemTimeWide(),(unsigned)rc,m.size_user,m.size_cdram,m.size_phycont);
+    party_log(LOG,line);
+}
+static void tone(void) {
+    if(sceIoRemove(TONE)<0)return; /* one shot, explicit request only */
+    memory_snapshot("before_audio");
+    SceUID block=sceKernelAllocMemBlock("TPCVoiceLab",SCE_KERNEL_MEMBLOCK_TYPE_USER_RW,BLOCK_BYTES,NULL);
+    void *base=NULL;int port=-1;
+    if(block<0||sceKernelGetMemBlockBase(block,&base)<0||!base){party_log(LOG,"[bridge] 64KiB allocation failed\n");goto done;}
+    port=sceAudioOutOpenPort(SCE_AUDIO_OUT_PORT_TYPE_VOICE,FRAME_SAMPLES,48000,SCE_AUDIO_OUT_MODE_MONO);
+    char line[128];sceClibSnprintf(line,sizeof line,"[bridge] VOICE open=%08x reserved_bytes=%d\n",(unsigned)port,BLOCK_BYTES);party_log(LOG,line);
+    if(port<0)goto done;
+    int16_t *pcm=base;unsigned phase=0,frames=0;int rc=0;
+    /* Quiet 440Hz triangular wave, 5 seconds maximum, no live mic. */
+    for(unsigned f=0;f<250&&__atomic_load_n(&running,__ATOMIC_ACQUIRE)&&!party_exists(STOP);f++){
+        for(unsigned j=0;j<FRAME_SAMPLES;j++){
+            int x=(int)phase;int tri=x<24000?x:48000-x;
+            pcm[j]=(int16_t)((tri-12000)/12);
+            phase+=440;if(phase>=48000)phase-=48000;
+        }
+        rc=sceAudioOutOutput(port,pcm);if(rc<0)break;frames++;
+    }
+    sceClibSnprintf(line,sizeof line,"[bridge] tone frames=%u rc=%08x\n",frames,(unsigned)rc);party_log(LOG,line);
+done:
+    if(port>=0)sceAudioOutReleasePort(port);
+    if(block>=0)sceKernelFreeMemBlock(block);
+    memory_snapshot("after_audio");
+}
+static int loop(SceSize args,void *arg) {
+    (void)args;(void)arg;
+    uint64_t start=sceKernelGetSystemTimeWide(),next=0;
+    while(__atomic_load_n(&running,__ATOMIC_ACQUIRE)&&!party_exists(STOP)){
+        uint64_t now=sceKernelGetSystemTimeWide();
+        if(now-start>=900000000ULL)break;
+        if(now>=next){memory_snapshot("heartbeat");next=now+5000000ULL;}
+        if(party_exists(TONE))tone();
+        sceKernelDelayThread(250000);
+    }
+    memory_snapshot("worker_exit");return 0;
+}
+int module_start(SceSize argc,const void *args) {
+    (void)argc;(void)args;if(!party_shell())return SCE_KERNEL_START_FAILED;
+    sceIoMkdir("ux0:data/discord",0777);sceIoMkdir(PARTY_DIR,0777);
+    if(party_exists(STOP))return SCE_KERNEL_START_FAILED;
+    /* Never consume a stale request from an earlier boot. */
+    sceIoRemove(TONE);
+    party_log(LOG,"[bridge] Lab1 start (15 min maximum, mic OFF)\n");
+    __atomic_store_n(&running,1,__ATOMIC_RELEASE);
+    worker=sceKernelCreateThread("TPCPartyLab",loop,0x10000100,0x8000,0,0,NULL);
+    if(worker<0)return SCE_KERNEL_START_FAILED;
+    if(sceKernelStartThread(worker,0,NULL)<0){sceKernelDeleteThread(worker);worker=-1;return SCE_KERNEL_START_FAILED;}
+    return SCE_KERNEL_START_SUCCESS;
+}
+int module_stop(SceSize argc,const void *args){
+    (void)argc;(void)args;__atomic_store_n(&running,0,__ATOMIC_RELEASE);
+    if(worker>=0){SceUInt timeout=2000000;if(sceKernelWaitThreadEnd(worker,NULL,&timeout)<0)return SCE_KERNEL_STOP_FAIL;sceKernelDeleteThread(worker);worker=-1;}
+    party_log(LOG,"[bridge] stopped\n");return SCE_KERNEL_STOP_SUCCESS;
+}

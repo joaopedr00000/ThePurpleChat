@@ -1,0 +1,15 @@
+# VitaParty Bridge Lab 1 / QuickMenu Lab 1 — 01.37
+CangaçoDev BR. Experimental, no Discord network or microphone in these plugins yet. No live Party patch, no kernel plugin, no permanent system files modified. The regular gd VPK and original VDSC00001 title are unchanged. Both SUPRX binaries are bundled at data/plugins/; no automatic loading or config.txt modification. 
+
+## Test one plugin at a time
+Backup the active tai config (ur0:tai/config.txt or ux0:tai/config.txt depending on setup) first. Copy VitaPartyBridge.suprx from ux0:app/VDSC00001/data/plugins/ to ur0:tai/. Under existing *main add ur0:tai/VitaPartyBridge.suprx, reboot. No other changes. Start a game, keep it running 30-60s, read ux0:data/discord/party-lab/bridge.log. Heartbeat every five seconds, global free memory counters (not a process RSS measure), 15-minute maximum. For audio: while the game is running create an empty tone.request in that directory using FTP, one quiet 5-second tone through VOICE port. No capture. To stop create bridge.stop (remove before future tests), then remove config line and reboot. If shell fails to load, use HENkaku plugin bypass (hold L during boot where supported) or recovery method appropriate to your setup, restore config. Do not test both modules together initially.
+
+QuickMenu: remove bridge config line, add ur0:tai/VitaPartyQuickMenu.suprx under *main after copying. Default is observation only. Check quickmenu.log for hook status and matched label; open actual quick menu while in Party to expose native priority control. To try visual substitution create empty menu-label-test.enable before reboot. It changes only matching English/PT labels returned through the documented ScePafToplevel API; on 3.74 the API or resource may be different, and the hook may fail or never match. The native Party callback is unchanged: this is NOT Discord audio prioritization. No hardcoded firmware offsets, no arbitrary memory writes. Remove the config line and reboot to revert. The actual timer, native mic mute and ducking will require confirmed UI and audio control paths.
+
+## Memory
+LowMemMode disables SceShell's launch budget check for certain firmware module IDs; its source lacks a verified 3.74 ID. It neither compresses RAM nor allocates a dedicated voice budget. Do not incorporate its bypass. Bridge lab allocates a 64 KiB USER_RW block only during tone, uses one 32 KiB worker stack and logs free memory before/after; it frees the block and port. No game budget changes. Next measure real voice-service memory and implement bounded Opus/DAVE pools; stop cleanly if capacity insufficient. No promise of 64 KiB for actual Discord.
+## References
+https://github.com/GrapheneCt/LowMemMode
+https://github.com/GrapheneCt/PSVshellPlus
+https://github.com/psv-plugins-archive/QuickMenuPlus/blob/master/ScePaf.yml (PAF NIDs, no GPL source copied)
+https://manuals.playstation.net/document/en/psvita/party/duringparty.html
