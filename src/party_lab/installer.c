@@ -46,7 +46,7 @@ static int verify(const char *p,const void *buf,int n){
 static int replace_file(const char *live,const void *buf,int n,int cap){
     char stage[256],backup[256],park[256];
     if(snprintf(stage,sizeof stage,"%s.tpc-new",live)>=(int)sizeof stage||
-       snprintf(backup,sizeof backup,"%s.tpc-01.45.bak",live)>=(int)sizeof backup||
+       snprintf(backup,sizeof backup,"%s.tpc-" APP_VERSION ".bak",live)>=(int)sizeof backup||
        snprintf(park,sizeof park,"%s.tpc-old",live)>=(int)sizeof park)return -1;
     if(stat_path(stage)!=0||stat_path(park)!=0)return -2;
     int exists=stat_path(live);if(exists<0)return -3;
@@ -117,6 +117,7 @@ static void mark_seen(void){
 }
 void party_installer_screen(int force){
     if(!force&&stat_path(MARK)!=0)return;
+    sceTouchSetSamplingState(SCE_TOUCH_PORT_FRONT,SCE_TOUCH_SAMPLING_STATE_START);
     /* This is a lab installer, not the completed voice feature. */
     int result=-999,finished=0;unsigned prev=0;int touch_prev=0,armed=0;
     for(;;){
@@ -142,7 +143,7 @@ void party_installer_screen(int force){
         }else{
             char detail[128];snprintf(detail,sizeof detail,TR("Installer result: %d","Resultado da instalacao: %d"),result);
             ui_text_bold(80,120,24,result>=0?COL_GREEN:COL_RED,detail);
-            const char *msg=result==1?TR("Bridge and QuickMenu client installed. Reboot the Vita.","Bridge e cliente do menu instalados. Reinicie o Vita."):result==0?TR("Bridge installed. QuickMenuReborn not found/configured; install it separately, then run this assistant again. Reboot to test.","Bridge instalado. QuickMenuReborn nao encontrado/configurado; instale-o separadamente e execute novamente este assistente. Reinicie para testar."):result==-100?TR("Config missing, unreadable or ambiguous. No changes. Check which tai config is active.","Config ausente, ilegivel ou ambiguo. Sem alteracoes. Verifique qual config tai esta ativo."):TR("Installation stopped. Check diagnostic log and .tpc-01.45.bak / .tpc-old files. Do not reboot until config.txt is present.","Instalacao interrompida. Confira log e arquivos .tpc-01.45.bak / .tpc-old. Nao reinicie ate confirmar que config.txt existe.");
+            const char *msg=result==1?TR("Bridge and QuickMenu client installed. Reboot the Vita.","Bridge e cliente do menu instalados. Reinicie o Vita."):result==0?TR("Bridge installed. QuickMenuReborn not found/configured; install it separately, then run this assistant again. Reboot to test.","Bridge instalado. QuickMenuReborn nao encontrado/configurado; instale-o separadamente e execute novamente este assistente. Reinicie para testar."):result==-100?TR("Config missing, unreadable or ambiguous. No changes. Check which tai config is active.","Config ausente, ilegivel ou ambiguo. Sem alteracoes. Verifique qual config tai esta ativo."):TR("Installation stopped. Check diagnostic log and .tpc-" APP_VERSION ".bak / .tpc-old files. Do not reboot until config.txt is present.","Instalacao interrompida. Confira log e arquivos .tpc-" APP_VERSION ".bak / .tpc-old. Nao reinicie ate confirmar que config.txt existe.");
             ui_text_wrapped(80,180,21,COL_TEXT,msg,800,30);
             ui_rounded_rect(498,440,382,64,8,COL_SIDEBAR);ui_text(518,458,22,COL_TEXT_BRIGHT,TR("O  Continue","O  Continuar"));
         }

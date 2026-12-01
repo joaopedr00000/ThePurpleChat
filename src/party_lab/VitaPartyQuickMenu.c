@@ -19,7 +19,8 @@ extern int QuickMenuRebornSetWidgetColor(const char *,float,float,float,float);
 extern int QuickMenuRebornSetWidgetLabel(const char *,const char *);
 extern int QuickMenuRebornAssignOnLoadHandler(QmrLoad,const char *);
 extern int QuickMenuRebornRegisterEventHanlder(const char *,SceInt32,QmrEvent,void *);
-static int separator,button;
+/* Keep an initialized writable segment in this otherwise BSS-only module. */
+static volatile int separator=-1,button=-1;
 static void on_load(const char *id){
     QuickMenuRebornSetWidgetLabel(id,"Discord - Audio test");
     party_log(LOG,"[menu] QMR widget opened\n");
@@ -40,6 +41,7 @@ static void cleanup(void){
 }
 int module_start(SceSize argc,const void *args){
     (void)argc;(void)args;
+    separator=0;button=0;
     if(party_boot(EARLY,LOG,"quickmenu-qmr")<0)return SCE_KERNEL_START_FAILED;
     int rc=QuickMenuRebornSeparator(SEP,20.0f);
     if(rc<0)goto fail;
