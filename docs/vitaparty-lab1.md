@@ -19,3 +19,6 @@ https://manuals.playstation.net/document/en/psvita/party/duringparty.html
 
 
 01.39: fix missing SceSysmem user stub for memory APIs and use sceClibMemset rather than compiler-generated libc memset in the no-default-libraries plugins. CI builds and converts both lab modules before the main application, so future plugin build failures surface earlier. No change to runtime features or permissions; physical tests still required.
+
+
+01.40: explicitly retain module_stop at link time (the linker garbage collector previously removed the unreferenced stop symbol). CI checks both module_start and module_stop with nm before attempting SELF conversion. Both entrypoints are required, not optional.

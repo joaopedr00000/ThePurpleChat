@@ -86,6 +86,11 @@ jobs:
             test -x "$converter"
             bash scripts/build_dave.sh
             cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE="$VITASDK/share/vita.toolchain.cmake" -DVITA_ELF_CREATE="$converter" -DVOICE_JOIN_ENABLE="$1" -DVOICE_DAVE_ENABLE="$1" -DVD_UNSAFE_VPK="$2" -DTPC_INTEGRATED_BG="$3" -DVD_NOTICE_PUBLIC_KEY="$VD_NOTICE_PUBLIC_KEY"
+            cmake --build build --target VitaPartyBridge_elf VitaPartyQuickMenu_elf -j2
+            for lab in VitaPartyBridge VitaPartyQuickMenu; do
+              arm-vita-eabi-nm --defined-only "build/${lab}_elf" | grep -E " [Tt] module_start$"
+              arm-vita-eabi-nm --defined-only "build/${lab}_elf" | grep -E " [Tt] module_stop$"
+            done
             cmake --build build --target VitaPartyBridge_self VitaPartyQuickMenu_self -j2
             cmake --build build --target discord -j2
             arm-vita-eabi-readelf -r build/discord > build/relocations.txt
