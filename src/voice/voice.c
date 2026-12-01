@@ -66,10 +66,14 @@ static int           s_local_port;
 
 static SceUID s_thread = -1;
 static int s_ping_ms=-1;
-static struct {char id[24];int gain;} s_peer_gain[128];
+static voice_peer_audio s_peer_gain[VOICE_PEER_AUDIO_MAX];
 int voice_ping_ms(void){return __atomic_load_n(&s_ping_ms,__ATOMIC_RELAXED);}
-int voice_peer_volume(const char *id){int g=100;if(!id||!*id)return g;store_lock();for(int i=0;i<128;i++)if(!strcmp(s_peer_gain[i].id,id)){g=s_peer_gain[i].gain;break;}store_unlock();return g;}
-void voice_peer_set_volume(const char *id,int gain){if(!id||!*id)return;if(gain<0)gain=0;if(gain>200)gain=200;store_lock();int slot=-1;for(int i=0;i<128;i++){if(!strcmp(s_peer_gain[i].id,id)){slot=i;break;}if(slot<0&&!s_peer_gain[i].id[0])slot=i;}if(slot>=0){snprintf(s_peer_gain[slot].id,24,"%s",id);s_peer_gain[slot].gain=gain;}store_unlock();}
+int voice_peer_volume(const char *id){store_lock();int g=peer_audio_volume(s_peer_gain,id);store_unlock();return g;}
+int voice_peer_is_muted(const char *id){store_lock();int r=peer_audio_muted(s_peer_gain,id);store_unlock();return r;}
+void voice_peer_set_volume(const char *id,int gain){store_lock();peer_audio_set_volume(s_peer_gain,id,gain);store_unlock();}
+int voice_peer_toggle_mute(const char *id){store_lock();int r=peer_audio_toggle(s_peer_gain,id);store_unlock();return r;}
+unsigned voice_peer_audio_snapshot(voice_peer_audio *out,unsigned cap){store_lock();unsigned n=peer_audio_snapshot(s_peer_gain,out,cap);store_unlock();return n;}
+int voice_peer_audio_restore(const voice_peer_audio *in,unsigned count){store_lock();int r=peer_audio_restore(s_peer_gain,in,count);store_unlock();return r;}
 static voice_peer s_peers[128];
 static char s_incoming[24];
 static int s_outgoing_wait,s_outgoing_ringing_seen;
@@ -139,7 +143,7 @@ static const char *dave_uid_for_ssrc(unsigned ssrc)
 
 int voice_ssrc_volume(unsigned ssrc){
 #if VOICE_DAVE_ENABLE
-    char uid[24]="";dave_lock();const char *p=dave_uid_for_ssrc(ssrc);if(p)snprintf(uid,sizeof uid,"%s",p);dave_unlock();return voice_peer_volume(uid);
+    char uid[24]="";dave_lock();const char *p=dave_uid_for_ssrc(ssrc);if(p)snprintf(uid,sizeof uid,"%s",p);dave_unlock();store_lock();int gain=peer_audio_effective(s_peer_gain,uid);store_unlock();return gain;
 #else
     (void)ssrc;return 100;
 #endif

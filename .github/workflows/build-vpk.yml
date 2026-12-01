@@ -23,6 +23,7 @@ jobs:
       - run: bash tests/host_notice.sh
       - run: bash tests/host_logs.sh
       - run: bash tests/host_log_writer.sh
+      - run: cc -std=c11 -Wall -Wextra -Werror -Isrc tests/peer_audio_test.c -o /tmp/tpc-peer-audio && /tmp/tpc-peer-audio
   build:
     needs: vault-host
     runs-on: ubuntu-latest

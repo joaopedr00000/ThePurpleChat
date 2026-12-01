@@ -44,7 +44,7 @@ with ZipFile(sys.argv[1]) as z:
         require(manifest.get('CONTENT_ID') == 'HB0001-' + tid + '_00-0000000000000000', "Invalid content ID: " + tid)
         require(manifest.get('ATTRIBUTE') == attr, "Invalid ATTRIBUTE: " + tid)
         require(manifest.get('ATTRIBUTE2') == 0, "Unexpected enlarged memory request: " + tid)
-        require(manifest.get('APP_VER') == '01.25', "Incorrect version: " + tid)
+        require(manifest.get('APP_VER') == '01.26', "Incorrect version: " + tid)
         require(manifest.get('PARENTAL_LEVEL') == 1, "Incorrect parental level: " + tid)
     require(main.get('ATTRIBUTE_MINOR') == 17, "Incorrect launcher minor attribute")
     print("Verified experimental VPK pair VDSC00001/TPCBG0010, distinct content IDs, no enlarged memory")

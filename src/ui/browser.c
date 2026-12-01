@@ -367,7 +367,7 @@ static int s_call_control,s_pad_option_sel;
 static int s_call_control_rect[5][4],s_pad_option_rect[6][4];
 #define CALL_COMPACT_H 176
 static int s_call_compact_rect[4],s_call_compact_buttons[4][4];
-static int s_call_tiles[12][4],s_call_gains[12][4];
+static int s_call_tiles[12][4],s_call_gains[12][4],s_call_mutes[12][4];
 static bool call_compact_touch(int x,int y,bool tap);
 static void draw_call_compact(int x,int w);
 static void draw_pad_options(void);
@@ -382,6 +382,11 @@ static void modal_outline(int kind,int **r,int n){if(s_modal_kind!=kind)return;i
 static int s_call_hit_n;
 static char s_call_hit[12][24];
 static void call_gain_step(int delta){if(s_call_sel<0||s_call_sel>=s_call_hit_n||!s_call_hit[s_call_sel][0])return;const char *id=s_call_hit[s_call_sel];voice_peer_set_volume(id,voice_peer_volume(id)+delta);}
+static void call_toggle_peer_mute(int i){
+    if(i<0||i>=s_call_hit_n||!s_call_hit[i][0])return;
+    int r=voice_peer_toggle_mute(s_call_hit[i]);
+    set_toast(r<0?TR("Participant mute unavailable","Não foi possível silenciar"):r?TR("Participant muted locally","Participante silenciado para você"):TR("Participant audio restored","Áudio do participante restaurado"));
+}
 static void password_edit(int remove){
     char old[256]={0},a[256]={0},b[256]={0};
     if(settings_locked()&&(!ime_get_secret(TR("Current unlock password","Senha de desbloqueio atual"),old,sizeof old)||!settings_check_password(old)))goto cleanup;
@@ -2683,8 +2688,7 @@ void browser_input(unsigned pressed, unsigned held, int ly)
         if(pressed&SCE_CTRL_CROSS){
             if(s_call_controls)call_control_activate(s_call_control);
             else if(s_call_sel>=0&&s_call_sel<s_call_hit_n&&s_call_hit[s_call_sel][0]){
-                /* Select participant, then adjust via shoulder buttons. */
-                char v[100];snprintf(v,sizeof v,TR("L/R: adjust participant volume (%d%%)","L/R: ajustar volume do participante (%d%%)"),voice_peer_volume(s_call_hit[s_call_sel]));set_toast(v);
+                call_toggle_peer_mute(s_call_sel);
             }
         }
         return;
@@ -2915,6 +2919,8 @@ void browser_touch(int x, int y, int dy, bool tap)
                 int *r=s_call_tiles[i],*g=s_call_gains[i];
                 if(x>=r[0]&&x<r[0]+r[2]&&y>=r[1]&&y<r[1]+r[3]){
                     s_call_sel=i;s_call_controls=false;s_call_hang_armed=0;
+                    int *mr=s_call_mutes[i];
+                    if(s_call_hit[i][0]&&mr[2]>0&&x>=mr[0]&&x<mr[0]+mr[2]&&y>=mr[1]&&y<mr[1]+mr[3]){call_toggle_peer_mute(i);return;}
                     if(s_call_hit[i][0]&&g[2]>0&&y>=g[1]-8&&y<g[1]+g[3]+8){
                         int gain=(x-g[0])*200/g[2];voice_peer_set_volume(s_call_hit[i],gain);
                     }
@@ -3684,11 +3690,13 @@ static void draw_sidebar(guild *g, bool home)
                     store_lock();int known=store_user_identity(p->id,name,av);store_unlock();
                     if(!known){snprintf(name,sizeof name,"%s",TR("Participant","Participante"));call_identity_request(p->id);}
                     call_avatar_url(p->id,av,url);
-                    int speaking=!p->muted&&voice_peer_speaking(p->id);
+                    int local_muted=voice_peer_is_muted(p->id);
+                    int speaking=!p->muted&&!local_muted&&voice_peer_speaking(p->id);
                     if(speaking)ui_rounded_rect(SIDE_X+43,py+1,30,30,15,COL_GREEN);
                     draw_avatar(SIDE_X+58,py+16,13,url,name,COL_BLURPLE);
                     ui_text_clip(SIDE_X+79,py+6,FS_SMALL,speaking?COL_GREEN:COL_TEXT_MUTED,name,SIDE_W-108);
-                    if(p->muted)pi_draw(p->deafened?PI_HEADPHONES_SLASH:PI_MICROPHONE_SLASH,SIDE_X+SIDE_W-17,py+16,17,COL_TEXT_MUTED);
+                    if(local_muted)pi_draw(PI_SPEAKER_SLASH,SIDE_X+SIDE_W-17,py+16,17,COL_RED);
+                    else if(p->muted)pi_draw(p->deafened?PI_HEADPHONES_SLASH:PI_MICROPHONE_SLASH,SIDE_X+SIDE_W-17,py+16,17,COL_TEXT_MUTED);
                 }
             } else if (ch_is_thread(row->ch->type)) {
                 // Thread: indented under its parent with a branch connector.
@@ -6294,7 +6302,7 @@ static void call_identity_request(const char *id){
 }
 /* Lightweight Discord-style call surface. No extra framebuffers or textures
  * are allocated for the animation; avatars use the existing image cache. */
-typedef struct {char id[24],name[80],avatar[40];int self,joined,muted,deafened,speaking,streaming,waiting;} call_tile;
+typedef struct {char id[24],name[80],avatar[40];int self,joined,muted,deafened,speaking,streaming,waiting,local_muted;} call_tile;
 static void call_channel_info(const char *cid,char name[80],char uid[24],char av[40]){
     name[0]=uid[0]=av[0]=0;store_lock();channel *ch=store_find_channel(cid);
     if(ch){snprintf(name,80,"%s",ch->name);snprintf(uid,24,"%s",ch->recipient_id);snprintf(av,40,"%s",ch->avatar);}
@@ -6319,7 +6327,8 @@ static int call_tiles(const char *cid,call_tile *out,int max){
         if(!known){snprintf(t->name,sizeof t->name,"%s",TR("Participant","Participante"));call_identity_request(t->id);}
         t->deafened=t->self?voice_deafened():peers[i].deafened;
         t->muted=(t->self?(voice_audio_muted()||voice_audio_ptt_blocked()):peers[i].muted)||t->deafened;
-        t->speaking=!t->muted&&voice_peer_speaking(t->id);t->streaming=peers[i].streaming;
+        t->local_muted=!t->self&&voice_peer_is_muted(t->id);
+        t->speaking=!t->muted&&!t->local_muted&&voice_peer_speaking(t->id);t->streaming=peers[i].streaming;
     }
     if(!have_self&&me[0]&&count<max){
         call_tile *t=&out[count++];memset(t,0,sizeof *t);t->self=1;
@@ -6354,6 +6363,7 @@ static void call_avatar_tile(const call_tile *t,int x,int y,int r,int width,int 
         vita2d_draw_fill_circle(x+r-5,y+r-5,10,COL_RED);
         pi_draw(t->deafened?PI_HEADPHONES_SLASH:PI_MICROPHONE_SLASH,x+r-5,y+r-5,14,COL_WHITE);
     }
+    if(t->local_muted){vita2d_draw_fill_circle(x-r+5,y+r-5,12,bg);vita2d_draw_fill_circle(x-r+5,y+r-5,10,COL_RED);pi_draw(PI_SPEAKER_SLASH,x-r+5,y+r-5,14,COL_WHITE);}
     if(labels)call_center_text(x,y+r+7,FS_SMALL,COL_TEXT_BRIGHT,t->name,width);
     if(t->streaming){
         /* This is the remote user's advertised state, not a video subscription. */
@@ -6416,7 +6426,7 @@ static void draw_call_panel(void){
     ui_text_clip(SCREEN_W-170,65,FS_TINY,ping>=250?COL_RED:COL_TEXT_MUTED,quality,150);
     call_tile tiles[12];int n=call_tiles(voice_channel_id(),tiles,12);s_call_hit_n=n;
     if(s_call_sel>=n)s_call_sel=n?n-1:0;
-    memset(s_call_tiles,0,sizeof s_call_tiles);memset(s_call_gains,0,sizeof s_call_gains);
+    memset(s_call_tiles,0,sizeof s_call_tiles);memset(s_call_gains,0,sizeof s_call_gains);memset(s_call_mutes,0,sizeof s_call_mutes);
     /* Keep a 4-column geometry for directional navigation in group calls.
        One-to-four participants get larger avatars and more breathing room. */
     for(int i=0;i<n;i++){
@@ -6433,13 +6443,17 @@ static void draw_call_panel(void){
         call_avatar_tile(&tiles[i],left+w/2,top+(large?94:32),rr,w-8,1);
         if(s_call_hit[i][0]){
             int *g=s_call_gains[i];g[0]=left+12;g[1]=top+(large?232:94);g[2]=w-84;g[3]=8;
+            int muted=voice_peer_is_muted(tiles[i].id);
+            int *mr=s_call_mutes[i];mr[0]=left+w-38;mr[1]=top+5;mr[2]=32;mr[3]=32;
+            ui_rounded_rect(mr[0],mr[1],mr[2],mr[3],7,muted?COL_RED:COL_ELEVATED);
+            pi_draw(muted?PI_SPEAKER_SLASH:PI_SPEAKER_HIGH,mr[0]+16,mr[1]+16,20,COL_WHITE);
             int gain=voice_peer_volume(tiles[i].id);ui_rounded_rect(g[0],g[1],g[2],8,4,COL_ELEVATED);
-            if(gain)ui_rounded_rect(g[0],g[1],g[2]*gain/200,8,4,COL_BLURPLE);
-            char v[16];snprintf(v,sizeof v,"%d%%",gain);ui_text_clip(g[0]+g[2]+4,g[1]-5,FS_TINY,COL_TEXT_BRIGHT,v,64);
+            if(gain)ui_rounded_rect(g[0],g[1],g[2]*gain/200,8,4,muted?COL_RED:COL_BLURPLE);
+            char v[24];if(muted)snprintf(v,sizeof v,"%s",TR("Muted","Mudo"));else snprintf(v,sizeof v,"%d%%",gain);ui_text_clip(g[0]+g[2]+4,g[1]-5,FS_TINY,muted?COL_RED:COL_TEXT_BRIGHT,v,64);
         }
     }
     if(!n)call_center_text(SCREEN_W/2,196,FS_BODY,COL_TEXT_MUTED,TR("Waiting for voice states","Aguardando participantes"),SCREEN_W-48);
-    ui_text_clip(24,456,FS_TINY,COL_TEXT_MUTED,TR("D-pad: select | X: confirm | O: back | L/R: volume | START: controls","Direcional: selecionar | X: confirmar | O: voltar | L/R: volume | START: controles"),912);
+    ui_text_clip(24,456,FS_TINY,COL_TEXT_MUTED,TR("D-pad: select | X: mute user | O: back | L/R: volume | START: controls","Direcional: selecionar | X: silenciar usuário | O: voltar | L/R: volume | START: controles"),912);
     ui_rounded_rect(400,SCREEN_H-60,230,48,10,COL_ELEVATED);
     ui_text_bold_clip(412,SCREEN_H-46,FS_SMALL,COL_TEXT_BRIGHT,TR("Camera lab (local)","Câmera (teste local)"),206);
     ui_rounded_rect(20,SCREEN_H-60,156,48,10,voice_audio_muted()?COL_RED:COL_ELEVATED);

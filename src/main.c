@@ -576,6 +576,7 @@ static void bg_handoff(void){
     if(sceIoGetstat(BG4_DIR,&(SceIoStat){0})<0){browser_notify(TR("Background storage unavailable","Armazenamento indisponivel"));return;}
     int rc=sceSysmoduleLoadModule(SCE_SYSMODULE_BG_APP_UTIL);
     if(rc<0){console_logf("[bg-handoff] module rc=%d",rc);browser_notify(TR("Background module failed","Falha no modulo de segundo plano"));return;}
+    req.peer_count=voice_peer_audio_snapshot(req.peers,VOICE_PEER_AUDIO_MAX);
     voice_set_muted(1);voice_leave();gateway_stop();tokenstore_lock();nl_wipe(g_token,sizeof g_token);
     sceIoRemove(BG4_STOP);sceIoRemove(BG4_READY);sceIoRemove(BG4_MEDIA);sceIoRemove(BG4_FAILED);sceIoRemove(BG4_ACTIVE);
     req.issued=sceKernelGetSystemTimeWide();

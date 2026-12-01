@@ -63,6 +63,7 @@ int main(void){
  discord_user me={0};int rc=discord_get_me(token,ca,&me);
  console_logf("[bg4] identity HTTP=%d",rc);if(rc!=200||strcmp(me.id,req.account)){console_logf("[bg-real] identity mismatch or failure");goto end;}
  store_lock();store_set_me(me.username,me.global_name,me.id,me.avatar);store_unlock();
+ if(!voice_peer_audio_restore(req.peers,req.peer_count)){console_logf("[bg4] invalid peer audio preferences");goto end;}
  if(gateway_start(token,ca)!=0)goto end;
  gw=1;
  if(!wait_gateway((uint64_t)sceKernelGetSystemTimeWide()+30000000ULL)){console_logf("[bg-real] gateway timeout");goto end;}
