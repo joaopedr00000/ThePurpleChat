@@ -16,7 +16,7 @@ include("${VITASDK}/share/vita.cmake" REQUIRED)
 ## App identity ---------------------------------------------------------------
 set(VITA_APP_NAME  "Discord")
 set(VITA_TITLEID   "VDSC00001")
-set(VITA_VERSION   "01.43" CACHE STRING "Monotonic VPK APP_VER (NN.NN)")
+set(VITA_VERSION   "01.44" CACHE STRING "Monotonic VPK APP_VER (NN.NN)")
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_CXX_STANDARD 17)
@@ -252,11 +252,23 @@ endif()
 # Optional, explicitly enabled by the tester outside the app. Never auto-edit tai config.
 option(TPC_PARTY_LABS "Bundle experimental SceShell plugins" ON)
 if(TPC_PARTY_LABS)
+  # QuickMenuReborn user-library import stub; no direct PAF hooks.
+  set(TPC_QMR_STUB_DIR "${CMAKE_CURRENT_BINARY_DIR}/qmr_stubs")
+  add_custom_command(OUTPUT "${TPC_QMR_STUB_DIR}/libQuickMenuReborn_stub.a"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${TPC_QMR_STUB_DIR}"
+    COMMAND vita-libs-gen-2 "-yml=${CMAKE_SOURCE_DIR}/src/party_lab/qmr_imports.yml" "-output=${TPC_QMR_STUB_DIR}"
+    COMMAND make -s -C "${TPC_QMR_STUB_DIR}"
+    DEPENDS "${CMAKE_SOURCE_DIR}/src/party_lab/qmr_imports.yml" VERBATIM)
+  add_custom_target(tpc_qmr_stubs DEPENDS "${TPC_QMR_STUB_DIR}/libQuickMenuReborn_stub.a")
   foreach(lab IN ITEMS VitaPartyBridge VitaPartyQuickMenu)
     add_executable(${lab}_elf src/party_lab/${lab}.c)
     target_compile_options(${lab}_elf PRIVATE -Os -ffunction-sections -fdata-sections)
     target_link_options(${lab}_elf PRIVATE -nostartfiles -nodefaultlibs -Wl,-e,module_start -Wl,--undefined=module_stop -Wl,--gc-sections)
     target_link_libraries(${lab}_elf SceLibKernel_stub SceKernelThreadMgr_stub SceKernelModulemgr_stub SceProcessmgr_stub SceIofilemgr_stub SceSysmem_stub SceAudio_stub SceAudioIn_stub taihen_stub gcc)
+    if(lab STREQUAL "VitaPartyQuickMenu")
+      add_dependencies(${lab}_elf tpc_qmr_stubs)
+      target_link_libraries(${lab}_elf "${TPC_QMR_STUB_DIR}/libQuickMenuReborn_stub.a")
+    endif()
     add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/${lab}.suprx"
       COMMAND ${VITA_ELF_CREATE} -e "${CMAKE_SOURCE_DIR}/src/party_lab/${lab}.yml" $<TARGET_FILE:${lab}_elf> "${CMAKE_CURRENT_BINARY_DIR}/${lab}.velf"
       COMMAND ${VITA_MAKE_FSELF} -c "${CMAKE_CURRENT_BINARY_DIR}/${lab}.velf" "${CMAKE_CURRENT_BINARY_DIR}/${lab}.suprx"
@@ -291,6 +303,7 @@ vita_create_vpk(${PROJECT_NAME}.vpk ${VITA_TITLEID} ${PROJECT_NAME}.self
   FILE    assets/emoji_atlas.png           data/emoji_atlas.png
   FILE    third_party/licenses/Phosphor.txt data/licenses/Phosphor.txt
   FILE    third_party/licenses/NanoSVG.txt data/licenses/NanoSVG.txt
+  FILE    third_party/licenses/QuickMenuReborn.txt data/licenses/QuickMenuReborn.txt
 )
 
 if(TARGET tpc_bg_service_self)

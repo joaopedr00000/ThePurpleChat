@@ -1,52 +1,59 @@
 /* SPDX-License-Identifier: MIT -- CangacoDev BR.
- * Lab: intercept one known PAF label API; no offsets or system file edits.
- * The opt-in visual change does not change the original Party audio callback. */
+ * QuickMenuReborn client. No direct PAF hooks or firmware offsets.
+ * ABI from Ibrahim778/QuickMenuReborn (MIT); only documented functions.
+ * This button tests the resident Bridge, not a live Discord call. */
 #include "common.h"
 #define LOG PARTY_DIR "/quickmenu.log"
-#define ENABLE PARTY_DIR "/menu-label-test.enable"
-static SceUID hook=-1;
-static tai_hook_ref_t original;
-static unsigned seen;
-static unsigned called;
-static int replace_label;
-typedef const uint16_t *(*label_fn)(void *,const void *);
-static const uint16_t *find16(const uint16_t *s,const uint16_t *needle) {
-    if(!s||!needle)return NULL;
-    for(unsigned i=0;i<192&&s[i];i++){
-        unsigned j=0;
-        while(needle[j]&&i+j<192&&s[i+j]&&s[i+j]==needle[j])j++;
-        if(!needle[j])return s+i;
-    }
-    return NULL;
+#define EARLY "ur0:tai/TPC-quickmenu-boot.log"
+#define TONE PARTY_DIR "/tone.request"
+#define SEP "tpc_voice_lab_separator"
+#define BTN "tpc_voice_lab_tone"
+typedef void (*QmrEvent)(const char *,SceInt32,SceInt32,void *);
+typedef void (*QmrLoad)(const char *);
+extern void *QuickMenuRebornRegisterWidget(const char *,const char *,int);
+extern int QuickMenuRebornUnregisterWidget(const char *);
+extern int QuickMenuRebornSeparator(const char *,float);
+extern int QuickMenuRebornRemoveSeparator(const char *);
+extern int QuickMenuRebornSetWidgetSize(const char *,float,float,float,float);
+extern int QuickMenuRebornSetWidgetColor(const char *,float,float,float,float);
+extern int QuickMenuRebornSetWidgetLabel(const char *,const char *);
+extern int QuickMenuRebornAssignOnLoadHandler(QmrLoad,const char *);
+extern int QuickMenuRebornRegisterEventHanlder(const char *,SceInt32,QmrEvent,void *);
+static int separator,button;
+static void on_load(const char *id){
+    QuickMenuRebornSetWidgetLabel(id,"Discord - Audio test");
+    party_log(LOG,"[menu] QMR widget opened\n");
 }
-static int contains(const uint16_t *s,const void *needle){return find16(s,(const uint16_t*)needle)!=NULL;}
-static const uint16_t *label_hook(void *plugin,const void *param){
-    const uint16_t *text=TAI_CONTINUE(const uint16_t *,original,plugin,param);
-    if(__atomic_exchange_n(&called,1,__ATOMIC_ACQ_REL)==0)
-        party_log(LOG,"[menu] SceShell PAF label import invoked\n");
-    if(!text||!contains(text,u"Party")||!contains(text,u"Prior"))return text;
-    int pt=contains(text,u"Priorizar")&&(contains(text,u"bate-papo")||contains(text,u"bate papo"));
-    int en=contains(text,u"Prioritize")&&contains(text,u"Chat Audio");
-    if(!pt&&!en)return text;
-    /* No logging of unrelated resources, no allocations, no widget offsets. */
-    if(__atomic_exchange_n(&seen,1,__ATOMIC_ACQ_REL)==0)
-        party_log(LOG,pt?"[menu] matched Portuguese Party priority label\n":"[menu] matched English Party priority label\n");
-    if(!replace_label)return text;
-    return (const uint16_t*)(pt?u"Priorizar \u00e1udio de bate-papo do Discord (teste)":u"Prioritize Discord Chat Audio (test)");
+static void on_press(const char *id,SceInt32 hash,SceInt32 event,void *user){
+    (void)hash;(void)event;(void)user;
+    sceIoMkdir("ux0:data/discord",0777);sceIoMkdir(PARTY_DIR,0777);
+    SceUID fd=sceIoOpen(TONE,SCE_O_WRONLY|SCE_O_CREAT|SCE_O_TRUNC,0666);
+    int rc=fd<0?fd:sceIoClose(fd);
+    char line[128];
+    sceClibSnprintf(line,sizeof line,"[menu] explicit tone request rc=%08x\n",(unsigned)rc);
+    party_log(LOG,line);
+    QuickMenuRebornSetWidgetLabel(id,rc>=0?"Discord - Test requested":"Discord - Request failed");
+}
+static void cleanup(void){
+    if(button){QuickMenuRebornUnregisterWidget(BTN);button=0;}
+    if(separator){QuickMenuRebornRemoveSeparator(SEP);separator=0;}
 }
 int module_start(SceSize argc,const void *args){
     (void)argc;(void)args;
-    const char *early="ur0:tai/TPC-quickmenu-boot.log";
-    if(party_boot(early,LOG,"quickmenu")<0)return SCE_KERNEL_START_FAILED;
-    replace_label=party_exists(ENABLE);
-    /* taiHEN cannot hook exports of shared libraries. Hook only the
-       SceShell import of the known ScePafToplevel label lookup. */
-    hook=taiHookFunctionImport(&original,"SceShell",0x4D9A9DD0,0x19CEFDA7,label_hook);
-    char line[160];sceClibSnprintf(line,sizeof line,"[menu] SceShell label import hook=%08x visual_test=%d (native audio callback unchanged)\n",(unsigned)hook,replace_label);party_write(early,line);party_log(LOG,line);
-    return hook<0?SCE_KERNEL_START_FAILED:SCE_KERNEL_START_SUCCESS;
+    if(party_boot(EARLY,LOG,"quickmenu-qmr")<0)return SCE_KERNEL_START_FAILED;
+    int rc=QuickMenuRebornSeparator(SEP,20.0f);
+    if(rc<0)goto fail;
+    separator=1;
+    if(!QuickMenuRebornRegisterWidget(BTN,NULL,0))goto fail;
+    button=1;
+    if(QuickMenuRebornSetWidgetSize(BTN,520,75,0,0)<0||
+       QuickMenuRebornSetWidgetColor(BTN,1,1,1,1)<0||
+       QuickMenuRebornAssignOnLoadHandler(on_load,BTN)<0||
+       QuickMenuRebornRegisterEventHanlder(BTN,0x10000008,on_press,NULL)<0)goto fail;
+    party_write(EARLY,"[menu] QMR widget registered; waiting for menu open\n");
+    return SCE_KERNEL_START_SUCCESS;
+fail:
+    cleanup();party_write(EARLY,"[menu] QMR widget registration failed\n");
+    return SCE_KERNEL_START_FAILED;
 }
-int module_stop(SceSize argc,const void *args){
-    (void)argc;(void)args;
-    if(hook>=0){if(taiHookRelease(hook,original)<0)return SCE_KERNEL_STOP_FAIL;hook=-1;}
-    return SCE_KERNEL_STOP_SUCCESS;
-}
+int module_stop(SceSize argc,const void *args){(void)argc;(void)args;cleanup();return SCE_KERNEL_STOP_SUCCESS;}

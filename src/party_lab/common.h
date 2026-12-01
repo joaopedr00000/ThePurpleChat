@@ -37,7 +37,7 @@ static inline void party_log(const char *path,const char *msg) {
 static inline int party_boot(const char *early,const char *normal,const char *name) {
     char line[224];
     /* First observable action, before taiGetModuleInfo and ux0 access. */
-    sceClibSnprintf(line,sizeof line,"[%s] module_start entered (01.43)\n",name);
+    sceClibSnprintf(line,sizeof line,"[%s] module_start entered (01.44)\n",name);
     party_write(early,line);
     int rc=party_shell_info();
     int a=sceIoMkdir("ux0:data/discord",0777);
