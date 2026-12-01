@@ -37,6 +37,7 @@ void voice_on_state(const char *channel_id,const char *session_id,const char *us
 // voice_active() is true from join until disconnect; voice_connected() once the
 // session description arrives.
 int         voice_active(void);
+int voice_session_running(void);
 int         voice_connected(void);
 const char *voice_guild_id(void);
 const char *voice_channel_id(void);  // channel we're joining/in ("" if none)

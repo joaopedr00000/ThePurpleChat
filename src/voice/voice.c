@@ -161,6 +161,7 @@ static int64_t now_ms(void)
 }
 
 int         voice_active(void)     { return s_active; }
+int voice_session_running(void){return s_active&&s_run;}
 int         voice_connected(void)  { return s_connected; }
 int voice_media_ready(void){return s_media_ready&&s_connected;}
 int voice_deafened(void){return voice_audio_deafened();}

@@ -39,6 +39,6 @@ static inline int bg4_write(const char *path,const void *data,int size){
 }
 static inline int bg4_exists(const char *path){SceIoStat s;return sceIoGetstat(path,&s)>=0;}
 static inline int bg4_stopping(void){return bg4_exists(BG4_STOP);}
-static inline int bg4_live(void){uint64_t t=0,now=sceKernelGetSystemTimeWide();return bg4_read(BG4_ACTIVE,&t,sizeof t)&&now>=t&&now-t<15000000ULL;}
+static inline int bg4_live(void){for(int i=0;i<3;i++){uint64_t t=0;if(bg4_read(BG4_ACTIVE,&t,sizeof t)){uint64_t now=sceKernelGetSystemTimeWide();return now>=t&&now-t<15000000ULL;}if(!bg4_exists(BG4_ACTIVE))break;sceKernelDelayThread(10000);}return 0;}
 static inline int bg4_pending(void){bg4_request r={0};uint64_t now=sceKernelGetSystemTimeWide();return bg4_read(BG4_REQUEST,&r,sizeof r)&&r.magic==BG4_MAGIC&&now>=r.issued&&now-r.issued<30000000ULL;}
 #endif

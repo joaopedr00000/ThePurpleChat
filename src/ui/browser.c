@@ -2636,9 +2636,9 @@ void browser_input(unsigned pressed, unsigned held, int ly)
     if(audio_player_visible()){char cid[24];if(voice_incoming(cid)||voice_active())audio_player_close();else{audio_player_input(pressed);return;}}
     char incoming[24];if(voice_incoming(incoming)){if(pressed&SCE_CTRL_CROSS){if(voice_accept(incoming,s_token,s_cacert)==0){s_call_panel=true;s_call_controls=false;s_call_hang_armed=0;s_pad_options=false;}else set_toast(TR("Use voice experimental build","Use a versão experimental de voz"));}else if(pressed&SCE_CTRL_CIRCLE)voice_incoming_update(incoming,0);return;}
     if(voice_active()&&g_settings.push_to_talk)pressed&=~SCE_CTRL_SELECT;
-    if(s_call_panel&&!voice_active()){s_call_panel=false;s_call_hang_armed=0;}
+    if(s_call_panel&&!voice_active()){s_call_panel=false;s_call_hang_armed=0;bg_handoff_armed=0;}
     if(s_call_panel){
-        if(pressed&SCE_CTRL_CIRCLE){s_call_hang_armed=0;s_call_panel=false;s_call_controls=false;return;}
+        if(pressed&SCE_CTRL_CIRCLE){s_call_hang_armed=0;bg_handoff_armed=0;s_call_panel=false;s_call_controls=false;return;}
         if(pressed&SCE_CTRL_START){s_call_controls=true;s_call_control=0;s_call_hang_armed=0;return;}
         if(pressed&SCE_CTRL_SQUARE){call_control_activate(0);return;}
         if(pressed&SCE_CTRL_TRIANGLE){call_control_activate(1);return;}

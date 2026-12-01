@@ -69,9 +69,8 @@ int main(void){
  if(voice_join(req.guild,req.channel,token,ca)!=0){console_logf("[bg4] voice join refused");goto end;}joined=1;
  mbedtls_platform_zeroize(token,sizeof token);
  int was_ready=0;uint64_t last=0,join_deadline=(uint64_t)sceKernelGetSystemTimeWide()+35000000ULL;
- while((uint64_t)sceKernelGetSystemTimeWide()<deadline&&!bg4_stopping()&&voice_active()&&!gateway_auth_failed()){
+ while((uint64_t)sceKernelGetSystemTimeWide()<deadline&&!bg4_stopping()&&voice_session_running()&&!gateway_auth_failed()){
   uint64_t now=sceKernelGetSystemTimeWide();int ready=voice_media_ready();
-  if(!voice_connected()&&!voice_active())break;
   if(!ever_ready&&now>=join_deadline){console_logf("[bg-real] media handshake timeout");break;}
   if(ready&&!was_ready){
    console_logf("[bg-real] media ready mic_requested=%d",req.mic);
@@ -81,7 +80,8 @@ int main(void){
     if(req.mic)voice_set_muted(0);
     ever_ready=1;bg4_write(BG4_MEDIA,&mark,1);
    }
-  }else if(!ready&&was_ready){voice_set_muted(1);console_logf("[bg-real] media disconnected; staying muted");}
+  }else if(!ready&&was_ready){sceIoRemove(BG4_MEDIA);voice_set_muted(1);console_logf("[bg-real] media disconnected; staying muted");}
+  if(ready&&!was_ready&&ever_ready&&!bg4_exists(BG4_MEDIA))bg4_write(BG4_MEDIA,&mark,1);
   was_ready=ready;
   if(now-last>=1000000ULL){
    last=now;
@@ -91,11 +91,12 @@ int main(void){
  }
 end:
  if(!ever_ready){unsigned char fail=1;bg4_write(BG4_FAILED,&fail,1);}
- __atomic_store_n(&monitor_run,0,__ATOMIC_RELEASE);
- if(monitor>=0){SceUInt timeout=2000000;if(sceKernelWaitThreadEnd(monitor,NULL,&timeout)>=0)sceKernelDeleteThread(monitor);}
  if(joined){voice_set_muted(1);voice_leave();sceKernelDelayThread(500000);}
  if(gw)gateway_stop();
  if(net)net_finish();
+ __atomic_store_n(&monitor_run,0,__ATOMIC_RELEASE);
+ if(monitor>=0){SceUInt timeout=2000000;if(sceKernelWaitThreadEnd(monitor,NULL,&timeout)>=0)sceKernelDeleteThread(monitor);}
+
  tokenstore_lock();mbedtls_platform_zeroize(token,sizeof token);
  sceIoRemove(BG4_ACTIVE);sceIoRemove(BG4_REQUEST);sceIoRemove(BG4_READY);sceIoRemove(BG4_MEDIA);
  console_logf("[bg4] END elapsed_ms=%u",(unsigned)((sceKernelGetSystemTimeWide()-start)/1000ULL));

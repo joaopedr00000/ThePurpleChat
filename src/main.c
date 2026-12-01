@@ -620,6 +620,8 @@ int main(void)
     }
     #ifdef TPC_INTEGRATED_BG
     bg_screen();
+    /* A dead or suspended service must not regain microphone access after UI restart. */
+    if(bg4_exists(BG4_ACTIVE)){unsigned char one=1;bg4_write(BG4_STOP,&one,1);}
     #endif
     console_init(g_font);
     console_logf("[app] CPU MHz=%d GPU MHz=%d",scePowerGetArmClockFrequency(),scePowerGetGpuClockFrequency());
