@@ -42,7 +42,7 @@ jobs:
         run: |
           voice=ON
           unsafe=ON
-          bg=ON
+          bg=OFF
           docker run --rm -e VD_NOTICE_PUBLIC_KEY -v "$PWD:/workspace" -w /workspace vitasdk/vitasdk:2026.08 bash -ec '
             # Upstream VitaSDK PR #298 fixes BASE_PREL/GOT relocation handling.
             # Pin source rather than ignoring unsupported relocations.
@@ -96,7 +96,7 @@ jobs:
           python3 scripts/verify_modern_assets.py build/discord.vpk
           expected_ver=$(sed -n 's/^VITA_VERSION:STRING=//p' build/CMakeCache.txt)
           [[ "$expected_ver" =~ ^[0-9]{2}\.[0-9]{2}$ ]]
-          python3 scripts/verify_bg4_package.py build/discord.vpk "$expected_ver"
+          python3 scripts/verify_foreground_package.py build/discord.vpk "$expected_ver"
           cp build/discord.vpk ThePurpleChat.vpk
           sha256sum ThePurpleChat.vpk > ThePurpleChat.sha256
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

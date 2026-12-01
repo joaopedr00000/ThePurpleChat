@@ -1,0 +1,5 @@
+# 01.36 — standard VPK recovery
+
+The 01.35 integrated VPK returns 0x80101104 on physical hardware even after its secondary SFO was tightened. Ordinary foreground 01.33 installed successfully. This change deliberately does not retry the native background pair. `ThePurpleChat.vpk` is once again a standard `gd` app, same title ID `VDSC00001`, with foreground voice and the 01.34 video corrections. The only user-facing artifact is `ThePurpleChat` (VPK, SHA256, SBOM). The existing experimental code remains available behind an explicit build option. Do not delete data or modify the system app database. A future optional SceShell service requires a separate architecture and real-device validation; no plugin is automatically installed in this revision.
+
+References: https://github.com/flutter-vita/flutter-vita/blob/master/docs/glossary.md (background-app promoter failure); https://github.com/GrapheneCt/BGFTP (native background pair); https://github.com/Breezyslasher/vita-shell-companion (different shell-hosted architecture; not a ready-made voice implementation).
