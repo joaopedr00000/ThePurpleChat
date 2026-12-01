@@ -29,7 +29,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: [voice-experimental]
+        variant: [voice-experimental, background-integrated]
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
       - name: Prepare notification audio
@@ -43,7 +43,9 @@ jobs:
         run: |
           voice=OFF
           unsafe=ON
-          if [ "$VARIANT" = voice-experimental ]; then voice=ON; fi
+          bg=OFF
+          if [ "$VARIANT" = voice-experimental ] || [ "$VARIANT" = background-integrated ]; then voice=ON; fi
+          if [ "$VARIANT" = background-integrated ]; then bg=ON; fi
           if [ "$VARIANT" = restricted-experimental ]; then unsafe=OFF; fi
           docker run --rm -e VD_NOTICE_PUBLIC_KEY -v "$PWD:/workspace" -w /workspace vitasdk/vitasdk:2026.08 bash -ec '
             # Upstream VitaSDK PR #298 fixes BASE_PREL/GOT relocation handling.
@@ -86,16 +88,20 @@ jobs:
             cmake --build /tmp/vita-toolchain/build --target vita-elf-create -j2
             converter=/tmp/vita-toolchain/build/src/vita-elf-create
             test -x "$converter"
-            cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE="$VITASDK/share/vita.toolchain.cmake" -DVITA_ELF_CREATE="$converter" -DVOICE_JOIN_ENABLE="$1" -DVOICE_DAVE_ENABLE="$1" -DVD_UNSAFE_VPK="$2" -DVD_NOTICE_PUBLIC_KEY="$VD_NOTICE_PUBLIC_KEY"
+            cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE="$VITASDK/share/vita.toolchain.cmake" -DVITA_ELF_CREATE="$converter" -DVOICE_JOIN_ENABLE="$1" -DVOICE_DAVE_ENABLE="$1" -DVD_UNSAFE_VPK="$2" -DTPC_INTEGRATED_BG="$3" -DVD_NOTICE_PUBLIC_KEY="$VD_NOTICE_PUBLIC_KEY"
             cmake --build build --target discord -j2
             arm-vita-eabi-readelf -r build/discord > build/relocations.txt
-            cmake --build build --target tpc_bg_service_self tpc_bg_param -j2
+            if [ "$3" = ON ]; then cmake --build build --target tpc_bg_service_self tpc_bg_param -j2; fi
             cmake --build build -j2
             python3 scripts/generate_sbom.py build/sbom.cdx.json
-          ' bash "$voice" "$unsafe"
+          ' bash "$voice" "$unsafe" "$bg"
           test -s build/discord.vpk
           python3 scripts/verify_modern_assets.py build/discord.vpk
-          python3 scripts/verify_bg4_package.py build/discord.vpk
+          if [ "$bg" = ON ]; then
+            python3 scripts/verify_bg4_package.py build/discord.vpk
+          else
+            python3 scripts/verify_foreground_package.py build/discord.vpk
+          fi
           cp build/discord.vpk "Discord-${VARIANT}.vpk"
           sha256sum "Discord-${VARIANT}.vpk" > "Discord-${VARIANT}.sha256"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
