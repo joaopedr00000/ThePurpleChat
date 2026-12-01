@@ -26,7 +26,7 @@ static int monitor_worker(SceSize args,void *arg){
  }
  return 0;
 }
-#define BG4_MAX_US 300000000ULL
+#define BG4_MAX_US 900000000ULL
 static int wait_gateway(uint64_t deadline){
  while((uint64_t)sceKernelGetSystemTimeWide()<deadline&&!bg4_stopping()&&!gateway_auth_failed()){
   if(!strcmp(gateway_status(),"Connected"))return 1;

@@ -50,6 +50,8 @@ static char s_guild[24], s_chan[24], s_token[128], s_cacert[256];
 // Server assignment from the main gateway (VOICE_SERVER_UPDATE + STATE_UPDATE).
 static volatile int s_have_server,s_have_state,s_media_ready;
 static unsigned s_key_revision=1;
+static unsigned s_call_started_ms;
+static unsigned s_call_clock_set;
 static int s_ring_private;
 static int s_mute_before_deaf=1;
 static char s_vtoken[256], s_endpoint[128], s_session[64], s_user[24];
@@ -160,7 +162,8 @@ static int64_t now_ms(void)
     return (int64_t)(t.tick / 1000);
 }
 
-int         voice_active(void)     { return s_active; }
+int         voice_active(void)     { return s_active&&s_run; }
+unsigned voice_elapsed_seconds(void){if(!voice_active()||!__atomic_load_n(&s_call_clock_set,__ATOMIC_ACQUIRE))return 0;return ((unsigned)now_ms()-__atomic_load_n(&s_call_started_ms,__ATOMIC_RELAXED))/1000u;}
 int voice_session_running(void){return s_active&&s_run;}
 int         voice_connected(void)  { return s_connected; }
 int voice_media_ready(void){return s_media_ready&&s_connected;}
@@ -514,14 +517,23 @@ retry:
     int hb=0, seq_ack=-1, awaiting_ack=0; int64_t last_hb=now_ms(), heartbeat_t=0;
     int audio_started = 0; unsigned char audio_key[32] = {0};
 
-    int64_t handshake_start=now_ms();
+    int64_t handshake_start=now_ms(),media_wait_start=0;
+    int close_code=0;
     while (s_run) {
         if(!net_is_connected()){recover=1;s_status="Wi-Fi lost";break;}
         if(!s_connected&&now_ms()-handshake_start>30000){console_logf("[voice] transport handshake timeout");s_status="Voice handshake timeout";break;}
-        if(s_connected&&!s_media_ready&&now_ms()-handshake_start>45000){console_logf("[voice] encryption timeout elapsed_ms=%u",(unsigned)(now_ms()-handshake_start));s_status="Voice encryption timeout";break;}
+        /* Only continuous loss of authenticated media can time out. A normal
+         * MLS transition late in a call must not reuse the initial deadline. */
+        if(s_connected&&!s_media_ready){
+            if(!media_wait_start)media_wait_start=now_ms();
+            if(now_ms()-media_wait_start>45000){console_logf("[voice] encryption timeout continuous_ms=%u",(unsigned)(now_ms()-media_wait_start));s_status="Voice encryption timeout";break;}
+        }else if(s_media_ready&&s_connected){
+            media_wait_start=0;
+            if(!__atomic_load_n(&s_call_clock_set,__ATOMIC_ACQUIRE)){__atomic_store_n(&s_call_started_ms,(unsigned)now_ms(),__ATOMIC_RELAXED);__atomic_store_n(&s_call_clock_set,1,__ATOMIC_RELEASE);}
+        }
         int is_bin = 0;
         int n = vws_read(ws, &buf, &cap, 500, &is_bin);
-        if (n < 0) { if(!net_is_connected())recover=1; if (s_run) console_logf("[voice] ws closed code=%d pre_connect=%d media_ready=%d",ws_last_close_code(ws),!s_connected,s_media_ready); break; }
+        if (n < 0) { close_code=ws_last_close_code(ws); if(!net_is_connected()||close_code==0||close_code==1006||close_code==4015)recover=1; if(s_run)console_logf("[voice] ws closed code=%d pre_connect=%d media_ready=%d",close_code,!s_connected,s_media_ready); break; }
         if (n > 0 && is_bin) {  // binary frame (DAVE only)
             if(n>=3)seq_ack=((unsigned char)buf[0]<<8)|(unsigned char)buf[1];
 #if VOICE_DAVE_ENABLE
@@ -560,7 +572,7 @@ retry:
                     console_dbgf("[voice] READY ssrc=%u %s:%d", s_ssrc, ip ? ip : "?", port);
                     if (ip && udp_discover(ip, port, s_ssrc) == 0)
                         send_select_protocol(ws, choose_mode(modes));
-                    else { console_logf("[voice] discovery failed"); json_decref(root); break; }
+                    else { console_logf("[voice] discovery failed"); s_status="UDP discovery failed"; recover=1; json_decref(root); break; }
                 } else if (op == 4) {  // Session Description
                     const char *mode = json_string_value(json_object_get(d, "mode"));
                     json_t *key = json_object_get(d, "secret_key");
@@ -652,13 +664,14 @@ done:
     if (s_udp >= 0) { close(s_udp); s_udp = -1; }
     s_connected=0;s_media_ready=0;__atomic_store_n(&s_ping_ms,-1,__ATOMIC_RELAXED);
     store_lock();ringback_stop_locked();store_unlock();
-    if(s_run&&s_active&&had_call&&(recover||!net_is_connected())&&retries<3){
-        retries++;s_status="Reconnecting (muted)";voice_audio_set_muted(1);voice_audio_set_deafened(0);s_mute_before_deaf=1;
+    if(s_run&&s_active&&(recover||!net_is_connected())&&retries<3){
+        retries++;console_logf("[voice] reconnect attempt=%d",retries);s_status="Reconnecting (muted)";voice_audio_set_muted(1);voice_audio_set_deafened(0);s_mute_before_deaf=1;
         int64_t deadline=now_ms()+60000;while(s_run&&now_ms()<deadline&&(!net_is_connected()||strcmp(gateway_status(),"Connected")))sceKernelDelayThread(250000);
         if(s_run&&net_is_connected()&&!strcmp(gateway_status(),"Connected")){s_have_server=s_have_state=s_have_secret=s_media_ready=0;s_ring_private=0;gateway_voice_update(s_guild,s_chan);goto retry;}
     }
     if(had_call)sounds_play(SOUND_LEAVE);
     if(s_active&&s_run){
+        console_logf("[voice] final disconnect transport_seen=%d retries=%d",had_call,retries);
         if(!strcmp(s_status,"Connecting")||!strcmp(s_status,"Transport ready")||!strcmp(s_status,"Starting audio"))s_status="Disconnected";
         gateway_voice_update(s_guild, "");s_run=0;
     }
@@ -714,6 +727,7 @@ static int voice_join_impl(const char *guild_id,const char *channel_id,const cha
     s_have_server=s_have_state=s_media_ready=0;s_have_secret=0;s_connected=0;s_ring_private=ring;
     voice_audio_set_muted(1);voice_audio_set_deafened(0);s_mute_before_deaf=1;
     __atomic_store_n(&s_ping_ms,-1,__ATOMIC_RELAXED);store_lock();memset(s_peer_gain,0,sizeof s_peer_gain);store_unlock();
+    __atomic_store_n(&s_call_clock_set,0,__ATOMIC_RELEASE);
     s_active = 1; s_run = 1; s_status = "Requesting";
     sounds_ring(0);
     store_lock();ringback_stop_locked();s_outgoing_wait=!!ring;

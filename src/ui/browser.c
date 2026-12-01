@@ -506,10 +506,23 @@ static int   s_row_count;
 static int   s_selectable[MAX_CHANNELS + 64];  // row indices that are channels
 static int   s_sel_count;
 
+static voice_peer sidebar_voice_peers[12];
+static int sidebar_voice_n;
+static char sidebar_voice_id[24];
+static void sidebar_voice_snapshot(void){
+    sidebar_voice_n=0;sidebar_voice_id[0]=0;
+    if(!voice_active())return;
+    snprintf(sidebar_voice_id,sizeof sidebar_voice_id,"%s",voice_channel_id());
+    if(!sidebar_voice_id[0])return;
+    sidebar_voice_n=voice_peers(sidebar_voice_id,sidebar_voice_peers,12);
+}
+static int sidebar_voice_row(int r,bool home){return !home&&!s_rows[r].is_cat&&s_rows[r].ch->type==CH_VOICE&&sidebar_voice_id[0]&&!strcmp(s_rows[r].ch->id,sidebar_voice_id);}
+static void call_identity_request(const char *id);
+static void call_avatar_url(const char *id,const char *av,char url[256]);
 // must match the row heights drawn in draw_sidebar
 static int sidebar_rowh(int r, bool home)
 {
-    return s_rows[r].is_cat ? 34 : (home ? 60 : 48);
+    return s_rows[r].is_cat ? 34 : (home ? 60 : (48+(sidebar_voice_row(r,home)?sidebar_voice_n*32:0)));
 }
 static int sidebar_row_y(int upto, bool home)
 {
@@ -3607,6 +3620,7 @@ static void draw_sidebar(guild *g, bool home)
 
     int top=LIST_TOP(home);
     int bot=sidebar_bottom();
+    sidebar_voice_snapshot();
     int total = sidebar_total_h(home);
     s_side_max = total > (bot - top) ? total - (bot - top) : 0;
     if (s_side_scroll > s_side_max) s_side_scroll = s_side_max;
@@ -3633,8 +3647,9 @@ static void draw_sidebar(guild *g, bool home)
             bool sel = (s_chan_sel < s_sel_count && s_selectable[s_chan_sel] == r);
             bool unread = row->ch->unread;
             int  mentions = row->ch->mentions;
-            if (sel) {ui_rounded_rect(SIDE_X+7,y+2,SIDE_W-14,rowh-4,12,COL_SELECTED);ui_rounded_rect(SIDE_X+7,y+7,3,rowh-14,2,COL_BLURPLE);}
-            int text_y = y + (rowh - FS_CHANNEL) / 2 - 2;
+            int active_voice=sidebar_voice_row(r,home),baseh=active_voice?48:rowh;
+            if (sel) {ui_rounded_rect(SIDE_X+7,y+2,SIDE_W-14,baseh-4,12,COL_SELECTED);ui_rounded_rect(SIDE_X+7,y+7,3,baseh-14,2,COL_BLURPLE);}
+            int text_y = y + (baseh - FS_CHANNEL) / 2 - 2;
             // unread pill on the far left
             if (unread && !sel)
                 ui_rounded_rect(SIDE_X + 2, y + rowh / 2 - 5, 4, 8, 2, COL_WHITE);
@@ -3656,6 +3671,25 @@ static void draw_sidebar(guild *g, bool home)
                 if (sel) ui_rounded_rect(SIDE_X + 2, y + 7, 3, rowh - 14, 1, COL_BLURPLE);
                 if (unread) ui_text_bold_clip(SIDE_X + 59, text_y, FS_CHANNEL, col, row->ch->name, SIDE_W - 88);
                 else        ui_text_clip(SIDE_X + 59, text_y, FS_CHANNEL, col, row->ch->name, SIDE_W - 88);
+            } else if(active_voice){
+                unsigned c=voice_media_ready()?COL_GREEN:COL_TEXT_MUTED;
+                pi_draw(PI_SPEAKER_HIGH,SIDE_X+24,y+24,23,c);
+                unsigned sec=voice_elapsed_seconds();char dur[20];
+                if(!voice_media_ready())snprintf(dur,sizeof dur,"--:--");else snprintf(dur,sizeof dur,"%02u:%02u",sec/60,sec%60);
+                int dw=ui_text_w(FS_TINY,dur);ui_text(SIDE_X+SIDE_W-12-dw,y+14,FS_TINY,c,dur);
+                ui_text_clip(SIDE_X+40,text_y,FS_CHANNEL,col,row->ch->name,SIDE_W-58-dw);
+                for(int i=0;i<sidebar_voice_n;i++){
+                    int py=y+48+i*32;if(py+32<=top||py>=bot)continue;
+                    voice_peer *p=&sidebar_voice_peers[i];char name[80]={0},av[40]={0},url[256];
+                    store_lock();int known=store_user_identity(p->id,name,av);store_unlock();
+                    if(!known){snprintf(name,sizeof name,"%s",TR("Participant","Participante"));call_identity_request(p->id);}
+                    call_avatar_url(p->id,av,url);
+                    int speaking=!p->muted&&voice_peer_speaking(p->id);
+                    if(speaking)ui_rounded_rect(SIDE_X+43,py+1,30,30,15,COL_GREEN);
+                    draw_avatar(SIDE_X+58,py+16,13,url,name,COL_BLURPLE);
+                    ui_text_clip(SIDE_X+79,py+6,FS_SMALL,speaking?COL_GREEN:COL_TEXT_MUTED,name,SIDE_W-108);
+                    if(p->muted)pi_draw(p->deafened?PI_HEADPHONES_SLASH:PI_MICROPHONE_SLASH,SIDE_X+SIDE_W-17,py+16,17,COL_TEXT_MUTED);
+                }
             } else if (ch_is_thread(row->ch->type)) {
                 // Thread: indented under its parent with a branch connector.
                 int tx = SIDE_X + 34;
@@ -3680,7 +3714,7 @@ static void draw_sidebar(guild *g, bool home)
                 }
             }
             // Server mentions stay on the right; private counters sit on avatars.
-            if (!home && mentions > 0) {
+            if (!home && !active_voice && mentions > 0) {
                 char mb[8]; snprintf(mb, sizeof(mb), "%d", mentions > 99 ? 99 : mentions);
                 int bw = ui_text_bold_w(FS_TINY, mb) + 12;
                 ui_rounded_rect(SIDE_X + SIDE_W - bw - 10, y + 2, bw, 16, 8, COL_RED);
@@ -5470,6 +5504,7 @@ static void draw_settings(void){
         setting_button(SA_DIAG_CLEAR,cx,322,cw,48,TR("Clear local logs","Limpar registros locais"),COL_RED,COL_WHITE);
         int ds=console_request_status();ui_text_clip(cx,385,FS_SMALL,COL_TEXT_MUTED,ds==1?TR("Working...","Processando..."):ds==2?TR("Completed","Concluído"):ds<0?TR("Operation failed","Falha na operação"):TR("No pending operation","Nenhuma operação pendente"),cw);
         ui_text_clip(cx,417,FS_TINY,COL_TEXT_MUTED,"ux0:data/discord/logs/diagnostics.txt",cw);
+        ui_text_clip(cx,437,FS_TINY,COL_TEXT_MUTED,"Build " APP_VERSION " / " APP_REVISION,cw);
         ui_text_wrapped(cx,447,FS_SMALL,COL_TEXT_MUTED,TR("Review the report before sharing. Nothing is sent automatically.","Revise o relatório antes de compartilhar. Nada é enviado automaticamente."),cw,FS_SMALL+4);return;
     }
     if(s_settings_page==7){ui_text_wrapped(cx,92,FS_BODY,COL_TEXT,TR("Sign out of the current account?","Sair da conta atual?"),cw,FS_BODY+6);setting_button(SA_LOGOUT,cx,170,cw,56,TR("Log out","Sair da conta"),COL_RED,COL_WHITE);return;}

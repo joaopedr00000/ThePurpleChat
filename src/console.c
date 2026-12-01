@@ -41,6 +41,8 @@ static unsigned dropped;
 static vita2d_pgf *font;
 static SceUID fd=-1;
 static unsigned bytes;
+static unsigned long long session_id;
+static char session_header[192];
 static int try_lock(void){return !__atomic_exchange_n(&gate,1,__ATOMIC_ACQUIRE);}
 static void unlock(void){__atomic_store_n(&gate,0,__ATOMIC_RELEASE);}
 static void drop(void){__atomic_fetch_add(&dropped,1,__ATOMIC_RELAXED);}
@@ -51,9 +53,9 @@ static void close_log(void){
     if(fd>=0){sceIoSyncByFd(fd,0);sceIoClose(fd);fd=-1;}
 }
 static int safe_file(const char *path){
-    char b[sizeof MAGIC-1];SceUID f=sceIoOpen(path,SCE_O_RDONLY,0);
-    if(f<0)return 0;int n=sceIoRead(f,b,sizeof b);sceIoClose(f);
-    return n==(int)sizeof b&&!memcmp(b,MAGIC,sizeof b);
+    char b[192];unsigned len=(unsigned)strlen(session_header);SceUID f=sceIoOpen(path,SCE_O_RDONLY,0);
+    if(f<0)return 0;int n=sceIoRead(f,b,len);sceIoClose(f);
+    return n==(int)len&&!memcmp(b,session_header,len);
 }
 static int new_log(int rotate){
     close_log();
@@ -64,9 +66,8 @@ static int new_log(int rotate){
     }
     fd=sceIoOpen(LOG_PATH,SCE_O_WRONLY|SCE_O_CREAT|SCE_O_TRUNC,0666);
     if(fd<0)return 0;
-    static const char header[]=MAGIC "release=" APP_RELEASE " revision=" APP_REVISION " app_ver=" APP_VERSION "\n";
-    bytes=sizeof header-1;
-    if(!write_all(fd,header,bytes)){close_log();return 0;}
+    bytes=(unsigned)strlen(session_header);
+    if(!write_all(fd,session_header,bytes)){close_log();return 0;}
     return 1;
 }
 static int append_line(const char *p){
@@ -96,10 +97,14 @@ static int export_report(void){
     int ok=copy_safe(out,PREV_PATH)&&safe_file(LOG_PATH)&&copy_safe(out,LOG_PATH)&&sceIoSyncByFd(out,0)>=0;
     if(sceIoClose(out)<0)ok=0;
     if(ok){sceIoRemove(EXPORT_PATH);ok=sceIoRename(EXPORT_TMP,EXPORT_PATH)>=0;}
+    else sceIoRemove(EXPORT_PATH);
     if(!ok)sceIoRemove(EXPORT_TMP);return ok;
 }
 static int worker(SceSize argc,void *arg){
     (void)argc;(void)arg;
+    session_id=(unsigned long long)sceKernelGetSystemTimeWide();
+    snprintf(session_header,sizeof session_header,MAGIC "release=" APP_RELEASE " revision=" APP_REVISION " app_ver=" APP_VERSION "\nsession=%016llx\n",session_id);
+    sceIoRemove(EXPORT_PATH);sceIoRemove(EXPORT_TMP);
     int opened=new_log(1);
     __atomic_store_n(&ready,opened?1:-1,__ATOMIC_RELEASE);
     unsigned tick=0;
