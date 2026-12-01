@@ -32,7 +32,9 @@
 #include "voice/voice_audio.h"
 #ifdef TPC_INTEGRATED_BG
 #include "bg_lab4/protocol.h"
+#ifndef TPC_SHELL_VOICE_UI
 #include <psp2/bgapputil.h>
+#endif
 #endif
 #include "ui/imagecache.h"
 #include "auth/remoteauth.h"
@@ -575,12 +577,24 @@ static void bg_handoff(void){
     if(!bg4_id(req.guild,1)||!bg4_id(req.channel,0)||!bg4_id(req.account,0)||bg4_live()||bg4_pending()){browser_notify(TR("Background unavailable","Segundo plano indisponivel"));return;}
     sceIoMkdir(BG4_DIR,0777);
     if(sceIoGetstat(BG4_DIR,&(SceIoStat){0})<0){browser_notify(TR("Background storage unavailable","Armazenamento indisponivel"));return;}
+    #ifdef TPC_SHELL_VOICE_UI
+    if(!bg4_exists("ur0:tai/VitaPartyVoice.suprx")||!bg4_exists(BG4_DIR "/shell-loader-ready")){browser_notify(TR("Install VitaParty and reboot first","Instale VitaParty e reinicie primeiro"));return;}
+    int rc=0;
+    #else
     int rc=sceSysmoduleLoadModule(SCE_SYSMODULE_BG_APP_UTIL);
     if(rc<0){console_logf("[bg-handoff] module rc=%d",rc);browser_notify(TR("Background module failed","Falha no modulo de segundo plano"));return;}
+    #endif
     req.peer_count=voice_peer_audio_snapshot(req.peers,VOICE_PEER_AUDIO_MAX);
     voice_set_muted(1);voice_leave();gateway_stop();tokenstore_lock();nl_wipe(g_token,sizeof g_token);
     sceIoRemove(BG4_STOP);sceIoRemove(BG4_READY);sceIoRemove(BG4_MEDIA);sceIoRemove(BG4_FAILED);sceIoRemove(BG4_ACTIVE);
     req.issued=sceKernelGetSystemTimeWide();
+    #ifdef TPC_SHELL_VOICE_UI
+    /* Request contains IDs and mic choice only, never tokens or media keys. */
+    rc=bg4_write(BG4_REQUEST,&req,sizeof req)?0:-1;
+    console_logf("[shell-voice] handoff request=%d",rc);
+    if(rc<0)sceIoRemove(BG4_REQUEST);
+    console_pump();
+    #else
     if(bg4_write(BG4_REQUEST,&req,sizeof req)){
         rc=sceBgAppUtilStartBgApp(0);
         if((unsigned)rc==0x80106502u)rc=sceBgAppUtilStartBgApp(1);
@@ -590,6 +604,7 @@ static void bg_handoff(void){
         uint64_t until=sceKernelGetSystemTimeWide()+5000000ULL;
         while(sceKernelGetSystemTimeWide()<until&&!bg4_exists(BG4_READY)&&!bg4_exists(BG4_FAILED))sceKernelDelayThread(100000);
     }else sceIoRemove(BG4_REQUEST);
+    #endif
     /* Don't restart the UI gateway while the service may be starting. */
     vita2d_fini();sceKernelExitProcess(0);
 }

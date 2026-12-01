@@ -22,13 +22,17 @@ static int monitor_worker(SceSize args,void *arg){
   console_pump();
   uint64_t now=(uint64_t)sceKernelGetSystemTimeWide();
   if(bg4_stopping())voice_audio_set_muted(1);
+  #ifndef TPC_SHELL_VOICE
   else if(voice_active()&&now>=power_next){int pr=sceKernelPowerTick(SCE_KERNEL_POWER_TICK_DISABLE_AUTO_SUSPEND);if(pr<0&&power_next==0)console_logf("[bg4] power tick rc=%d",pr);power_next=now+10000000ULL;}
+  #else
+  (void)power_next;
+  #endif
   bg4_write(BG4_ACTIVE,&now,sizeof now);
   sceKernelDelayThread(500000);
  }
  return 0;
 }
-#define BG4_MAX_US 900000000ULL
+#define BG4_MAX_US 3600000000ULL
 static int wait_gateway(uint64_t deadline){
  while((uint64_t)sceKernelGetSystemTimeWide()<deadline&&!bg4_stopping()&&!gateway_auth_failed()){
   if(!strcmp(gateway_status(),"Connected"))return 1;
@@ -103,5 +107,10 @@ end:
  tokenstore_lock();mbedtls_platform_zeroize(token,sizeof token);
  sceIoRemove(BG4_ACTIVE);sceIoRemove(BG4_REQUEST);sceIoRemove(BG4_READY);sceIoRemove(BG4_MEDIA);
  console_logf("[bg4] END elapsed_ms=%u",(unsigned)((sceKernelGetSystemTimeWide()-start)/1000ULL));
- console_pump();sceKernelDelayThread(2500000);console_pump();return sceAppMgrDestroyAppByAppId(-2);
+ console_pump();
+#ifdef TPC_SHELL_VOICE
+ return 0; /* NEVER destroy SceShell */
+#else
+ sceKernelDelayThread(2500000);console_pump();return sceAppMgrDestroyAppByAppId(-2);
+#endif
 }

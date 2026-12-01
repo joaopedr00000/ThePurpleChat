@@ -1839,6 +1839,9 @@ void gateway_stop(void)
         sceKernelDeleteThread(s_thread);
         s_thread = -1;
     }
+#ifdef TPC_SHELL_VOICE
+    {volatile char *p=s_token;for(unsigned j=0;j<sizeof s_token;j++)p[j]=0;}
+#endif
 }
 
 bool gateway_auth_failed(void) { return s_auth_failed; }

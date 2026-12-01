@@ -374,7 +374,11 @@ static int tx_worker(SceSize sz,void *p){
     unsigned sent=0,errors=0,clips=0,captured=0,send_fail=0,key_wait=0;unsigned last_log=audio_ms();
     while(s_run){
         if(s_mic<0||!s_enc){sceKernelDelayThread(20000);continue;}
-        if(voice_audio_muted()||voice_audio_ptt_blocked()){
+        if(voice_audio_muted()||voice_audio_ptt_blocked()
+#ifdef TPC_SHELL_VOICE
+           ||sceAudioInGetStatus(SCE_AUDIO_IN_GETSTATUS_MUTE)!=0
+#endif
+        ){
 #if VD_HAVE_AEC
             aec_discard();if(!was_muted&&aec)speex_echo_state_reset(aec);
 #endif

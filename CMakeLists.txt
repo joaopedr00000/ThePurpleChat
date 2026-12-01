@@ -16,7 +16,7 @@ include("${VITASDK}/share/vita.cmake" REQUIRED)
 ## App identity ---------------------------------------------------------------
 set(VITA_APP_NAME  "Discord")
 set(VITA_TITLEID   "VDSC00001")
-set(VITA_VERSION   "01.47" CACHE STRING "Monotonic VPK APP_VER (NN.NN)")
+set(VITA_VERSION   "01.48" CACHE STRING "Monotonic VPK APP_VER (NN.NN)")
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_CXX_STANDARD 17)
@@ -250,6 +250,29 @@ if(TPC_INTEGRATED_BG AND VOICE_JOIN_ENABLE AND VOICE_DAVE_ENABLE AND VD_UNSAFE_V
   set(VITA_MKSFOEX_FLAGS "-d ATTRIBUTE=16814080 -d ATTRIBUTE_MINOR=17 -d ATTRIBUTE2=0 -d PARENTAL_LEVEL=1 -s PSP2_DISP_VER=03.600 -d PSP2_SYSTEM_VER=56623104 -s CONTENT_ID=HB0001-VDSC00001_00-0000000000000000 -s CATEGORY=gdc -s PUBTOOLINFO=has_bg=1")
   set(TPC_BG_VPK_FILES FILE "${CMAKE_CURRENT_BINARY_DIR}/eboot2.bin" eboot2.bin FILE "${CMAKE_CURRENT_BINARY_DIR}/param2.sfo" sce_sys/param2.sfo)
 endif()
+# Voice-only module, loaded on explicit handoff, never in tai config.
+option(TPC_SHELL_VOICE "Experimental on-demand SceShell voice service" ON)
+if(TPC_SHELL_VOICE AND VOICE_JOIN_ENABLE AND VOICE_DAVE_ENABLE AND VD_UNSAFE_VPK AND NOT TPC_INTEGRATED_BG)
+  target_compile_definitions(${PROJECT_NAME} PRIVATE TPC_INTEGRATED_BG=1 TPC_SHELL_VOICE_UI=1)
+  get_target_property(SHELL_SOURCES ${PROJECT_NAME} SOURCES)
+  list(REMOVE_ITEM SHELL_SOURCES src/main.c src/party_lab/installer.c)
+  add_executable(VitaPartyVoice_elf src/party_lab/voice_module.c src/bg_lab4/service.c ${SHELL_SOURCES})
+  get_target_property(SHELL_INCLUDES ${PROJECT_NAME} INCLUDE_DIRECTORIES)
+  get_target_property(SHELL_LIBS ${PROJECT_NAME} LINK_LIBRARIES)
+  get_target_property(SHELL_DEFS ${PROJECT_NAME} COMPILE_DEFINITIONS)
+  list(REMOVE_ITEM SHELL_DEFS TPC_INTEGRATED_BG=1 TPC_SHELL_VOICE_UI=1)
+  target_include_directories(VitaPartyVoice_elf PRIVATE ${SHELL_INCLUDES})
+  target_link_libraries(VitaPartyVoice_elf ${SHELL_LIBS} taihen_stub SceSysmem_stub)
+  target_compile_definitions(VitaPartyVoice_elf PRIVATE ${SHELL_DEFS} TPC_BG_LAB4=1 TPC_SHELL_VOICE=1 TPC_LAB_VERSION="${VITA_VERSION}" VD_UNSAFE_VPK=1)
+  target_compile_options(VitaPartyVoice_elf PRIVATE -g0 -ffunction-sections -fdata-sections)
+  target_link_options(VitaPartyVoice_elf PRIVATE "-Wl,--defsym=__sce_headroom=0x4000" -Wl,-e,module_start -Wl,--undefined=module_stop -Wl,--gc-sections)
+  add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/VitaPartyVoice.suprx"
+    COMMAND ${VITA_ELF_CREATE} -e "${CMAKE_SOURCE_DIR}/src/party_lab/VitaPartyVoice.yml" $<TARGET_FILE:VitaPartyVoice_elf> "${CMAKE_CURRENT_BINARY_DIR}/VitaPartyVoice.velf"
+    COMMAND ${VITA_MAKE_FSELF} -c "${CMAKE_CURRENT_BINARY_DIR}/VitaPartyVoice.velf" "${CMAKE_CURRENT_BINARY_DIR}/VitaPartyVoice.suprx"
+    DEPENDS VitaPartyVoice_elf "${CMAKE_SOURCE_DIR}/src/party_lab/VitaPartyVoice.yml" VERBATIM)
+  add_custom_target(VitaPartyVoice_self ALL DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/VitaPartyVoice.suprx")
+  list(APPEND TPC_PARTY_FILES FILE "${CMAKE_CURRENT_BINARY_DIR}/VitaPartyVoice.suprx" "data/plugins/VitaPartyVoice.suprx")
+endif()
 # Optional, explicitly enabled by the tester outside the app. Never auto-edit tai config.
 option(TPC_PARTY_LABS "Bundle experimental SceShell plugins" ON)
 if(TPC_PARTY_LABS)
@@ -318,4 +341,7 @@ endif()
 
 if(TPC_PARTY_LABS)
   add_dependencies(${PROJECT_NAME}.vpk-vpk VitaPartyBridge_self VitaPartyQuickMenu_self)
+endif()
+if(TARGET VitaPartyVoice_self)
+  add_dependencies(${PROJECT_NAME}.vpk-vpk VitaPartyVoice_self)
 endif()

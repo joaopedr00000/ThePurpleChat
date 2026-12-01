@@ -95,6 +95,8 @@ jobs:
               arm-vita-eabi-nm --defined-only "build/${lab}_elf" | grep -E " [Tt] module_stop$"
             done
             cmake --build build --target VitaPartyBridge_self VitaPartyQuickMenu_self -j2
+            cmake --build build --target VitaPartyVoice_self -j2
+            arm-vita-eabi-nm --defined-only build/VitaPartyVoice_elf | grep -E " [Tt] module_start$"
             cmake --build build --target discord -j2
             arm-vita-eabi-readelf -r build/discord > build/relocations.txt
             if [ "$3" = ON ]; then cmake --build build --target tpc_bg_service_self tpc_bg_param -j2; fi

@@ -225,6 +225,9 @@ void console_init(vita2d_pgf *f){
         __atomic_store_n(&status,-1,__ATOMIC_RELEASE);
     }
     __atomic_store_n(&initialized,1,__ATOMIC_RELEASE);
+    #ifdef TPC_SHELL_VOICE
+    return; /* monitor pumps logs, no permanent log thread in SceShell */
+    #endif
     SceUID t=sceKernelCreateThread("tpc_log_writer",worker,0x60,0x10000,0,0,NULL);
     if(t<0){__atomic_store_n(&worker_error,t,__ATOMIC_RELEASE);return;}
     int rc=sceKernelStartThread(t,0,NULL);

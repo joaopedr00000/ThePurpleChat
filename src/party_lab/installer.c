@@ -17,13 +17,14 @@
 #include <string.h>
 #define MARK "ux0:data/discord/settings/party-installer-seen-" APP_VERSION
 #define CAP 65536
-#define PLUGIN_CAP 131072
+#define PLUGIN_CAP (16*1024*1024)
 #define CFG_UR "ur0:tai/config.txt"
 #define CFG_UX "ux0:tai/config.txt"
 #define BRIDGE_SRC "app0:data/plugins/VitaPartyBridge.suprx"
 #define MENU_SRC "app0:data/plugins/VitaPartyQuickMenu.suprx"
 #define QMR_SRC "app0:data/plugins/QuickMenuReborn.suprx"
 #define RCO_SRC "app0:data/plugins/qmr_plugin.rco"
+#define CORE_SRC "app0:data/plugins/VitaPartyVoice.suprx"
 #define QMR_DIR_UR "ur0:QuickMenuReborn"
 #define QMR_DIR_UX "ux0:QuickMenuReborn"
 static int stat_path(const char *p){SceIoStat st;int r=sceIoGetstat(p,&st);return r>=0?1:(uint32_t)r==0x80010002u?0:-1;}
@@ -117,6 +118,7 @@ static int install(void){
     rc=install_dependency(RCO_SRC,QMR_DIR_UR "/qmr_plugin.rco",7728,0);if(rc<0){rc-=600;goto done;}
     rc=install_module(BRIDGE_SRC,TPC_BRIDGE_LINE);if(rc<0){rc-=200;goto done;}
     rc=install_module(MENU_SRC,client);if(rc<0){rc-=300;goto done;}
+    rc=install_module(CORE_SRC,"ur0:tai/VitaPartyVoice.suprx");if(rc<0){rc-=700;goto done;}
     if(!verify(cfg,old,n)){rc=-103;goto done;}
     rc=replace_file(cfg,newcfg,nn,CAP);if(rc<0){rc-=400;goto done;}
     console_logf("[party-install] cfg=%s qmr=%s client=%s",cfg,qmr,client);
@@ -149,14 +151,14 @@ void party_installer_screen(int force){
         ui_rounded_rect(50,34,860,476,16,COL_ELEVATED);
         ui_text_bold(80,60,28,COL_TEXT_BRIGHT,"VitaParty Bridge / CangacoDev BR");
         if(!finished){
-            ui_text_wrapped(80,112,20,COL_TEXT,TR("Optional experimental plugin. Tests native voice audio in the background and a QuickMenuReborn button. Real Discord calls, timer and audio priority are NOT available yet.","Plugin experimental opcional. Testa audio nativo em segundo plano e um botao via QuickMenuReborn. Chamadas reais, contador e prioridade de audio AINDA nao estao disponiveis."),800,27);
+            ui_text_wrapped(80,112,20,COL_TEXT,TR("Optional experimental plugin. Tests native voice audio in the background and a QuickMenuReborn button. Real voice handoff is experimental; may fail due to memory. Timer and audio priority not available.","Plugin experimental opcional. Testa audio nativo em segundo plano e um botao via QuickMenuReborn. Transferencia real experimental; pode falhar por memoria. Contador e prioridade de audio indisponiveis."),800,27);
             ui_text_wrapped(80,230,19,COL_TEXT_MUTED,TR("Installs the bundled Bridge, QuickMenuReborn and menu client, backs up tai config, and updates *main. Reboot manually after installing. No separate downloads or changes without confirmation.","Instala Bridge, QuickMenuReborn e cliente do menu inclusos, faz backup do config tai e atualiza *main. Reinicie manualmente. Sem downloads separados ou alteracoes sem confirmacao."),800,26);
             ui_rounded_rect(80,440,382,64,8,COL_BLURPLE);ui_text_bold(100,458,22,COL_WHITE,TR("X  Install / update","X  Instalar / atualizar"));
             ui_rounded_rect(498,440,382,64,8,COL_SIDEBAR);ui_text(518,458,22,COL_TEXT_BRIGHT,TR("O  Not now","O  Agora nao"));
         }else{
             char detail[128];snprintf(detail,sizeof detail,TR("Installer result: %d","Resultado da instalacao: %d"),result);
             ui_text_bold(80,120,24,result>=0?COL_GREEN:COL_RED,detail);
-            const char *msg=result==1?TR("Bridge and QuickMenu client installed. Reboot the Vita.","Bridge e cliente do menu instalados. Reinicie o Vita."):result==-515||result==-615?TR("Existing QuickMenuReborn differs from bundled V2.5. Preserved; check the installation before retrying.","QuickMenuReborn existente difere da V2.5 inclusa. Preservado; confira a instalacao antes de tentar novamente."):result==-106?TR("Conflicting menu client in the other storage. Preserved; check diagnostic log.","Cliente do menu em outro armazenamento. Preservado; confira o diagnostico."):result==-100?TR("Config missing, unreadable or ambiguous. No changes. Check which tai config is active.","Config ausente, ilegivel ou ambiguo. Sem alteracoes. Verifique qual config tai esta ativo."):TR("Installation stopped. Check diagnostic log and .tpc-" APP_VERSION ".bak / .tpc-old files. Do not reboot until config.txt is present.","Instalacao interrompida. Confira log e arquivos .tpc-" APP_VERSION ".bak / .tpc-old. Nao reinicie ate confirmar que config.txt existe.");
+            const char *msg=result==1?TR("Bridge, voice core and QuickMenu installed. Reboot the Vita.","Bridge, motor de voz e cliente do menu instalados. Reinicie o Vita."):result==-515||result==-615?TR("Existing QuickMenuReborn differs from bundled V2.5. Preserved; check the installation before retrying.","QuickMenuReborn existente difere da V2.5 inclusa. Preservado; confira a instalacao antes de tentar novamente."):result==-106?TR("Conflicting menu client in the other storage. Preserved; check diagnostic log.","Cliente do menu em outro armazenamento. Preservado; confira o diagnostico."):result==-100?TR("Config missing, unreadable or ambiguous. No changes. Check which tai config is active.","Config ausente, ilegivel ou ambiguo. Sem alteracoes. Verifique qual config tai esta ativo."):TR("Installation stopped. Check diagnostic log and .tpc-" APP_VERSION ".bak / .tpc-old files. Do not reboot until config.txt is present.","Instalacao interrompida. Confira log e arquivos .tpc-" APP_VERSION ".bak / .tpc-old. Nao reinicie ate confirmar que config.txt existe.");
             ui_text_wrapped(80,180,21,COL_TEXT,msg,800,30);
             ui_rounded_rect(498,440,382,64,8,COL_SIDEBAR);ui_text(518,458,22,COL_TEXT_BRIGHT,TR("O  Continue","O  Continuar"));
         }

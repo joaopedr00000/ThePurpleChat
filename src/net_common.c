@@ -19,7 +19,9 @@
 #define NET_MEMPOOL_SIZE (6 * 1024 * 1024)
 #endif
 
+#ifndef TPC_SHELL_VOICE
 static char s_net_mempool[NET_MEMPOOL_SIZE];
+#endif
 static int  s_net_up;
 
 // Serializes all blocking network operations across threads (see header).
@@ -32,6 +34,12 @@ int net_init(void)
     if (s_net_mutex < 0)
         s_net_mutex = sceKernelCreateMutex("net_serialize", 0, 0, NULL);
 
+    #ifdef TPC_SHELL_VOICE
+    /* Borrow SceShell network stack, never initialise/terminate global services. */
+    int state=0;
+    if(s_net_mutex<0||sceNetCtlInetGetState(&state)<0)return -1;
+    s_net_up=1;return 0;
+    #else
     int ret = sceSysmoduleLoadModule(SCE_SYSMODULE_NET);
     if (ret < 0) return ret;
 
@@ -49,6 +57,7 @@ int net_init(void)
 
     s_net_up = 1;
     return 0;
+    #endif
 }
 
 int net_wait_for_connection(int timeout_ms)
@@ -73,9 +82,13 @@ int net_is_connected(void)
 void net_finish(void)
 {
     if (!s_net_up) return;
+    #ifndef TPC_SHELL_VOICE
     sceNetCtlTerm();
     sceNetTerm();
     sceSysmoduleUnloadModule(SCE_SYSMODULE_NET);
+    #else
+    if(s_net_mutex>=0){sceKernelDeleteMutex(s_net_mutex);s_net_mutex=-1;}
+    #endif
     s_net_up = 0;
 }
 
