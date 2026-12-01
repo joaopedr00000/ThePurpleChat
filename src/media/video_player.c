@@ -25,6 +25,7 @@
 #include <psp2/kernel/threadmgr.h>
 #include <psp2/kernel/processmgr.h>
 #include <psp2/display.h>
+#include <psp2/gxm.h>
 #include <psp2/touch.h>
 
 #define VID_MAX_BYTES (32 * 1024 * 1024)
@@ -191,7 +192,8 @@ static int tapped(void)
     return sceTouchPeek(SCE_TOUCH_PORT_FRONT, &td, 1) >= 0 && td.reportNum > 0;
 }
 
-static int video_play_internal(const char *url,const char *cacert_path,int can_download,int low_color)
+static int compare_timestamp(const void *a,const void *b){long long x=*(const long long*)a,y=*(const long long*)b;return (x>y)-(x<y);}
+static int video_play_internal(const char *url,const char *cacert_path,int can_download)
 {
     int result=-3;float zoom=1.0f;
     console_logf("[vid] playback started");
@@ -255,19 +257,19 @@ static int video_play_internal(const char *url,const char *cacert_path,int can_d
         console_logf("[vid] createDecoder fail"); goto cleanup;
     }
     dec_ok = 1;
-    int bpp=low_color?2:4;
+    const int bpp=4;
     ob = phys_alloc(aW*aH*bpp,&ob_id);
-    if (!ob) { console_logf("[vid] outBuf alloc fail");if(low_color)result=-6;goto cleanup; }
+    if (!ob) { console_logf("[vid] outBuf alloc fail");goto cleanup; }
 
     // Scratch AU buffer: largest sample + SPS/PPS + start codes.
     unsigned maxs = 0;
     for (int i = 0; i < mv.num_samples; i++) if (mv.samples[i].size > maxs) maxs = mv.samples[i].size;
     size_t au_cap=(size_t)maxs*5+mv.sps_len+mv.pps_len+64;
     unsigned char *au = au_cap<=64u*1024*1024?malloc(au_cap):NULL;
-    vita2d_texture *tex=low_color?vita2d_create_empty_texture_format(aW,aH,SCE_GXM_TEXTURE_FORMAT_U5U6U5_RGB):vita2d_create_empty_texture(aW,aH);
+    vita2d_texture *tex=vita2d_create_empty_texture(aW,aH);
     int dma_ok=1,dma_frames=0,uploads=0;
-    if (!au || !tex) { console_logf("[vid] scratch/tex alloc fail"); free(au); if (tex) vita2d_free_texture(tex); if(low_color)result=-6;goto cleanup; }
-    if(vita2d_texture_get_stride(tex)<(unsigned)aW*bpp){vita2d_free_texture(tex);free(au);result=low_color?-6:-3;goto cleanup;}
+    if (!au || !tex) { console_logf("[vid] scratch/tex alloc fail"); free(au); if (tex) vita2d_free_texture(tex); goto cleanup; }
+    if(vita2d_texture_get_stride(tex)<(unsigned)aW*bpp){vita2d_free_texture(tex);free(au);result=-3;goto cleanup;}
     vita2d_texture_set_filters(tex,SCE_GXM_TEXTURE_FILTER_LINEAR,SCE_GXM_TEXTURE_FILTER_LINEAR);
     console_logf("[vid] screen=960x544 target_hz=60 output_bpp=%d source=%dx%d",bpp*8,W,H);
 
@@ -288,7 +290,24 @@ static int video_play_internal(const char *url,const char *cacert_path,int can_d
     long long *pts=calloc((size_t)mv.num_samples+1,sizeof *pts);
     if(!pts){vita2d_free_texture(tex);free(au);goto cleanup;}
     unsigned long long ticks=0;for(int j=0;j<mv.num_samples;j++){ticks+=mv.samples[j].duration;pts[j+1]=mv.timescale&&ticks?ticks*1000ULL/mv.timescale:pts[j]+40;if(pts[j+1]<=pts[j])pts[j+1]=pts[j]+1;}
+    long long *display_pts=calloc((size_t)mv.num_samples,sizeof *display_pts);
+    if(!display_pts){free(pts);vita2d_free_texture(tex);free(au);goto cleanup;}
+    long long dts=0;int offsets=0;
+    for(int j=0;j<mv.num_samples;j++){
+        long long ticks=dts+mv.samples[j].composition_offset;
+        display_pts[j]=mv.timescale?ticks*1000000LL/mv.timescale:pts[j]*1000;
+        if(mv.samples[j].composition_offset)offsets++;
+        dts+=mv.samples[j].duration;
+    }
+    if(offsets){
+        qsort(display_pts,mv.num_samples,sizeof *display_pts,compare_timestamp);
+        long long first=display_pts[0];for(int j=0;j<mv.num_samples;j++)display_pts[j]-=first;
+    }else for(int j=0;j<mv.num_samples;j++)display_pts[j]=pts[j]*1000;
+    console_logf("[vid] composition offsets=%d/%d",offsets,mv.num_samples);
     long long duration=pts[mv.num_samples],position=0,anchor=sceKernelGetProcessTimeWide()/1000ULL;
+    int output_index=0,new_picture=0,vbase=-1,last_vcount=-1;
+    long long vbase_pts=0,picture_us=0;
+    unsigned gaps[8]={0};int missed_vblank=0;
     int closed=0,paused=0,i=0,seek_target=-1,have_frame=0,was_touch=tapped();
     SceCtrlData pad={0};sceCtrlPeekBufferPositive(0,&pad,1);unsigned prev=pad.buttons;
     /* Start the audio clock only when the first decoded picture is ready. */
@@ -324,7 +343,7 @@ static int video_play_internal(const char *url,const char *cacert_path,int can_d
             else toggle=1;
         }was_touch=touching;
         if(zoom<1)zoom=1;if(zoom>3)zoom=3;
-        if(toggle){if(i>=mv.num_samples)want=0;paused=!paused;anchor=sceKernelGetProcessTimeWide()/1000ULL-position;__atomic_store_n(&actx.paused,paused||!clock_started,__ATOMIC_RELEASE);}
+        if(toggle){if(i>=mv.num_samples)want=0;paused=!paused;anchor=sceKernelGetProcessTimeWide()/1000ULL-position;vbase=-1;last_vcount=-1;__atomic_store_n(&actx.paused,paused||!clock_started,__ATOMIC_RELEASE);}
         if(want!=-1){
             if(want<0)want=0;if(want>=duration)want=duration>0?duration-1:0;
             int lo=0,hi=mv.num_samples;while(lo+1<hi){int mid=lo+(hi-lo)/2;if(pts[mid]<=want)lo=mid;else hi=mid;}
@@ -332,14 +351,17 @@ static int video_play_internal(const char *url,const char *cacert_path,int can_d
             __atomic_store_n(&actx.paused,1,__ATOMIC_RELEASE);
             sceAvcdecDeleteDecoder(&dec);dec_ok=0;dec.frameBuf.pBuf=fb;dec.frameBuf.size=di.frameMemSize;
             if(sceAvcdecCreateDecoder(SCE_VIDEODEC_TYPE_HW_AVCDEC,&dec,&q)<0){result=-3;break;}
-            dec_ok=1;i=key;position=pts[lo];last_slot=-1;
+            dec_ok=1;i=key;output_index=key;position=pts[lo];last_slot=-1;vbase=-1;last_vcount=-1;
             long long af=position*actx.rate/1000;if(af>aframes)af=aframes;__atomic_store_n(&actx.seek_frame,(int)af,__ATOMIC_RELEASE);
         }
         long long now=sceKernelGetProcessTimeWide()/1000ULL;
         if(i>=mv.num_samples&&!paused&&now-anchor>=duration){paused=1;position=duration;redraw=1;__atomic_store_n(&actx.paused,1,__ATOMIC_RELEASE);}
-        if(i<mv.num_samples&&(seek_target>=0||(!paused&&(!clock_started||now-anchor>=pts[i])))){
+        int oi=output_index<mv.num_samples?output_index:mv.num_samples-1;
+        long long next_us=display_pts[oi];
+        /* Decode up to 12 ms early; present only at the target display slot. */
+        if(i<mv.num_samples&&(seek_target>=0||(!paused&&(!clock_started||now-anchor+12>=next_us/1000)))){
         unsigned long long t0=sceKernelGetProcessTimeWide();
-        if(clock_started&&seek_target<0&&now-anchor>pts[i]&&(unsigned long long)(now-anchor-pts[i])>max_late)max_late=now-anchor-pts[i];
+        if(clock_started&&seek_target<0&&now-anchor>next_us/1000&&(unsigned long long)(now-anchor-next_us/1000)>max_late)max_late=now-anchor-next_us/1000;
         mp4_sample *s = &mv.samples[i];
         if (s->offset > (unsigned)n || s->size > (unsigned)n-s->offset){i++;continue;}
         // Build an Annex-B access unit (SPS/PPS before each keyframe).
@@ -365,7 +387,7 @@ static int video_play_internal(const char *url,const char *cacert_path,int can_d
         adu.pts.upper = adu.pts.lower = 0xFFFFFFFF;
         adu.dts.upper = adu.dts.lower = 0xFFFFFFFF;
         SceAvcdecFrame fr; memset(&fr, 0, sizeof(fr));
-        fr.pixelType=low_color?SCE_AVCDEC_PIXELFORMAT_RGBA565:SCE_AVCDEC_PIXELFORMAT_RGBA8888;
+        fr.pixelType=SCE_AVCDEC_PIXELFORMAT_RGBA8888;
         fr.framePitch  = aW; fr.frameWidth = aW; fr.frameHeight = aH;  // aligned; pitch==width
         fr.opt.rgba.alpha = 0xFF;  // opaque (0 -> transparent -> invisible)
         fr.pPicture[0] = ob;
@@ -377,31 +399,30 @@ static int video_play_internal(const char *url,const char *cacert_path,int can_d
 
         int dr = sceAvcdecDecode(&dec, &adu, &arr);
         unsigned long long dt=sceKernelGetProcessTimeWide()-t0;decode_us+=dt;if(dt>max_decode_us)max_decode_us=dt;decoded++;if(dr<0)errors++;
-        if(low_color&&dr<0&&!have_frame){console_logf("[vid] RGB565 rejected rc=0x%08X; retry RGBA8888",(unsigned)dr);result=-6;break;}
         if (i < 4) console_dbgf("[vid] frame%d dr=0x%08X out=%d au=%d",
                                 i, (unsigned)dr, (int)arr.numOfOutput, p);
         /* If we are more than one picture late, decode references but do not
          * upload/present obsolete output. Catch up without losing AVC references. */
         long long after=sceKernelGetProcessTimeWide()/1000ULL;
-        int overdue=clock_started&&seek_target<0&&i+1<mv.num_samples&&after-anchor>=pts[i+1]+(pts[i+1]-pts[i]);
-        long long slot=pts[i]*60/1000;
+        int overdue=clock_started&&seek_target<0&&oi+1<mv.num_samples&&after-anchor>=display_pts[oi+1]/1000+17;
+        long long slot=(next_us*60+500000)/1000000;
         if(dr>=0&&arr.numOfOutput>0){
+            output_index++;
             if(cap_high_rate&&seek_target<0&&have_frame&&slot==last_slot){cap_skips++;}
             else if(overdue&&have_frame){skipped++;}
-            else if(seek_target<0||i>=seek_target||!have_frame){
+            else if(seek_target<0||oi>=seek_target||!have_frame){
                 unsigned long long up=sceKernelGetProcessTimeWide();
                 vita2d_wait_rendering_done();
                 unsigned long long cp=sceKernelGetProcessTimeWide();wait_us+=cp-up;
                 dma_frames+=upload_frame(tex,ob,aW,aH,aW,bpp,&dma_ok);uploads++;last_slot=slot;
                 upload_us+=sceKernelGetProcessTimeWide()-cp;
-                have_frame=1;redraw=1;
-                if(!clock_started&&seek_target<0){clock_started=1;anchor=sceKernelGetProcessTimeWide()/1000ULL-pts[i];__atomic_store_n(&actx.paused,paused,__ATOMIC_RELEASE);}
+                have_frame=1;redraw=1;new_picture=1;picture_us=next_us;
             }
         }
         i++;
-        if(seek_target>=0&&i<=seek_target){if((i&7)==0){vita2d_start_drawing();vita2d_clear_screen();if(have_frame){float sc=960.0f/W;if(440.0f/H<sc)sc=440.0f/H;vita2d_draw_texture_part_scale(tex,(960-W*sc)/2,(440-H*sc)/2,0,0,W,H,sc,sc);}ui_text(32,482,FS_BODY,COL_WHITE,TR("Seeking...","Avançando vídeo..."));vita2d_end_drawing();vita2d_swap_buffers();}continue;}
-        if(seek_target>=0){seek_target=-1;clock_started=have_frame;anchor=sceKernelGetProcessTimeWide()/1000ULL-position;__atomic_store_n(&actx.paused,paused||!clock_started,__ATOMIC_RELEASE);redraw=1;}
-        else position=pts[i];
+        if(seek_target>=0&&output_index<=seek_target&&i<mv.num_samples){if((i&7)==0){vita2d_start_drawing();vita2d_clear_screen();if(have_frame){float sc=960.0f/W;if(440.0f/H<sc)sc=440.0f/H;vita2d_draw_texture_part_scale(tex,(960-W*sc)/2,(440-H*sc)/2,0,0,W,H,sc,sc);}ui_text(32,482,FS_BODY,COL_WHITE,TR("Seeking...","Avançando vídeo..."));vita2d_end_drawing();vita2d_swap_buffers();}continue;}
+        if(seek_target>=0){seek_target=-1;clock_started=0;vbase=-1;anchor=sceKernelGetProcessTimeWide()/1000ULL-position;redraw=1;}
+        else if(new_picture)position=picture_us/1000;
         if(overdue&&!redraw)continue;
         }
         now=sceKernelGetProcessTimeWide()/1000ULL;
@@ -433,12 +454,33 @@ static int video_play_internal(const char *url,const char *cacert_path,int can_d
         ui_text_clip(530,502,FS_BODY,COL_WHITE,TR("Restart","Reiniciar"),155);
         ui_text_clip(716,502,FS_BODY,COL_WHITE,TR("Close","Fechar"),200);
         }
-        vita2d_end_drawing();vita2d_swap_buffers();
-        draw_us+=sceKernelGetProcessTimeWide()-draw_start;presented++;
+        vita2d_end_drawing();
+        draw_us+=sceKernelGetProcessTimeWide()-draw_start;
+        if(new_picture){
+            /* Render before deadline, queue for the preceding VBlank. The
+             * display callback latches on the next refresh. */
+            vita2d_wait_rendering_done();
+            int vc=sceDisplayGetVcount();
+            if(vbase<0){vbase=vc+1;vbase_pts=picture_us;}
+            int target=vbase+(int)(((picture_us-vbase_pts)*60+500000)/1000000);
+            if(target>vc+1&&target-vc<=8){
+                while(sceDisplayGetVcount()<target-1)sceDisplayWaitVblankStart();
+            }
+            int submitted=sceDisplayGetVcount();
+            if(submitted>target-1)missed_vblank++;
+            vita2d_swap_buffers();sceGxmDisplayQueueFinish();
+            int shown=sceDisplayGetVcount();
+            if(last_vcount>=0){int gap=shown-last_vcount;if(gap<0)gap=0;if(gap>7)gap=7;gaps[gap]++;}
+            last_vcount=shown;
+            if(!clock_started){clock_started=1;anchor=sceKernelGetProcessTimeWide()/1000ULL-picture_us/1000;__atomic_store_n(&actx.paused,paused,__ATOMIC_RELEASE);}
+            new_picture=0;
+        }else vita2d_swap_buffers();
+        presented++;
     }
     console_logf("[vid] summary dec=%d present=%d skip=%d err=%d dma=%d avg_copy_us=%llu avg_wait_us=%llu late_ms=%llu",decoded,presented,skipped,errors,dma_frames,uploads?upload_us/uploads:0,uploads?wait_us/uploads:0,max_late);
     console_logf("[vid] native=960x544 max_present_hz=60 bpp=%d cap_skip=%d",bpp*8,cap_skips);
-    free(pts);
+    console_logf("[vid] display gaps 0=%u 1=%u 2=%u 3=%u 4=%u 5=%u 6=%u 7plus=%u missed=%d outputs=%d inputs=%d",gaps[0],gaps[1],gaps[2],gaps[3],gaps[4],gaps[5],gaps[6],gaps[7],missed_vblank,output_index,i);
+    free(display_pts);free(pts);
     // Stop audio (signal + wake any blocked Output by waiting it out).
     __atomic_store_n(&astop,1,__ATOMIC_RELEASE);
     if (athread >= 0) { sceKernelWaitThreadEnd(athread, NULL, NULL); sceKernelDeleteThread(athread); athread = -1; }
@@ -463,8 +505,7 @@ cleanup:
 }
 int video_play_attachment(const char *url,const char *ca,int can_download){
     imagecache_pause(true);
-    int rc=video_play_internal(url,ca,can_download,1);
-    if(rc==-6){console_logf("[vid] retry standard RGBA DMA path");rc=video_play_internal(url,ca,can_download,0);}
+    int rc=video_play_internal(url,ca,can_download);
     imagecache_pause(false);
     return rc;
 }

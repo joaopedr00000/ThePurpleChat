@@ -3,7 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-static unsigned be32(const unsigned char *p) { return (p[0]<<24)|(p[1]<<16)|(p[2]<<8)|p[3]; }
+static unsigned be32(const unsigned char *p) { return ((unsigned)p[0]<<24)|((unsigned)p[1]<<16)|((unsigned)p[2]<<8)|p[3]; }
 static unsigned be16(const unsigned char *p) { return (p[0]<<8)|p[1]; }
 static unsigned long long be64(const unsigned char *p)
 { return ((unsigned long long)be32(p) << 32) | be32(p + 4); }
@@ -75,6 +75,19 @@ static int build_samples(const unsigned char *stbl, int stbl_len, mp4_sample **o
             int cnt = (int)be32(stts + eo); unsigned dur = be32(stts + eo + 4);
             for (int j = 0; j < cnt && si < nsamp; j++) S[si++].duration = dur;
         }
+    }
+    int cttsl=0;const unsigned char *ctts=find_box(stbl,stbl_len,"ctts",&cttsl);
+    if(ctts){
+        if(cttsl<8||ctts[0]>1){free(S);return 0;}
+        unsigned ne=be32(ctts+4),si=0;
+        if(ne>(unsigned)(cttsl-8)/8){free(S);return 0;}
+        for(unsigned e=0;e<ne;e++){
+            unsigned cnt=be32(ctts+8+e*8),raw=be32(ctts+12+e*8);
+            long long off=ctts[0]&&raw>=0x80000000u?(long long)raw-0x100000000LL:(long long)raw;
+            if(cnt>(unsigned)nsamp-si){free(S);return 0;}
+            for(unsigned j=0;j<cnt;j++)S[si++].composition_offset=off;
+        }
+        if(si!=(unsigned)nsamp){free(S);return 0;}
     }
     if (stss && stssl >= 8) {
         int ne = (int)be32(stss + 4);

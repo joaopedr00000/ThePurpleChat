@@ -9,6 +9,7 @@ typedef struct {
     unsigned size;  // bytes
     int      keyframe;  // 1 if a sync sample (IDR)
     unsigned duration;  // in media timescale ticks
+    long long composition_offset; // CTTS, signed for version 1
 } mp4_sample;
 
 typedef struct {
