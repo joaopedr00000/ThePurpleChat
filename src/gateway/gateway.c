@@ -1242,6 +1242,82 @@ static void parse_thread(json_t *d, int add)
     store_unlock();
 }
 
+#ifndef TPC_BG_LAB4
+/* Caller holds store lock. Only authoritative DM/group DM channel objects. */
+static channel *upsert_private_channel(json_t *d,int include_last){
+    const char *id=json_string_value(json_object_get(d,"id"));
+    int type=(int)json_integer_value(json_object_get(d,"type"));
+    channel *old=store_find_channel(id);
+    if(!json_is_integer(json_object_get(d,"type"))&&old)type=old->type;
+    if(!id||!*id||(type!=CH_DM&&type!=CH_GROUP_DM))return NULL;
+    json_t *recips=json_object_get(d,"recipients"),*rids=json_object_get(d,"recipient_ids");
+    const char *rid=NULL,*base=NULL,*av=NULL,*name=json_string_value(json_object_get(d,"name"));
+    char nm[80],avatar[40],group[80];int count=0;size_t i;json_t *u;
+    if(json_is_array(recips))json_array_foreach(recips,i,u){
+        cache_user_json(u,NULL);const char *uid=json_string_value(json_object_get(u,"id"));
+        if(!uid||!strcmp(uid,store_me_id()))continue;
+        count++;if(!rid){rid=uid;base=user_display(u);av=json_string_value(json_object_get(u,"avatar"));if(json_is_null(json_object_get(u,"avatar")))av="";}
+    }
+    if(!rid&&json_is_array(rids))json_array_foreach(rids,i,u){
+        const char *uid=json_string_value(u);if(!uid||!strcmp(uid,store_me_id()))continue;
+        count++;if(!rid){rid=uid;if(store_user_identity(rid,nm,avatar)){base=nm;av=avatar;}}
+    }
+    if(type==CH_GROUP_DM){
+        av=json_string_value(json_object_get(d,"icon"));if(json_is_null(json_object_get(d,"icon")))av="";
+        if(!name||!*name){if(base&&*base){snprintf(group,sizeof group,"%.*s +%d",60,base,count>1?count-1:0);name=group;}else if(!old||json_is_null(json_object_get(d,"name")))name="Group DM";}
+    }else {name=base;}
+    store_add_dm(id,name,type,av,rid,include_last?json_string_value(json_object_get(d,"last_message_id")):NULL);
+    return store_find_channel(id);
+}
+#define DM_RECOVERY_MAX 16
+typedef struct {char cid[24],mid[24],incoming[24],author[80],preview[192];} dm_recovery;
+static dm_recovery dm_queue[DM_RECOVERY_MAX];
+static SceUID dm_thread=-1;
+static unsigned dm_run;
+static int dm_count;
+/* Unknown non-guild MESSAGE_CREATE: confirm channel type via REST outside gateway and store locks. */
+static void queue_dm_recovery(const char *cid,const char *mid,int incoming,json_t *d){
+    if(!cid||!mid||!*cid||!*mid||strlen(cid)>=24||strlen(mid)>=24)return;
+    int slot=-1;for(int i=0;i<dm_count;i++)if(!strcmp(dm_queue[i].cid,cid)){slot=i;break;}
+    if(slot<0){if(dm_count>=DM_RECOVERY_MAX)return;slot=dm_count++;memset(&dm_queue[slot],0,sizeof dm_queue[slot]);snprintf(dm_queue[slot].cid,24,"%s",cid);}
+    dm_recovery *q=&dm_queue[slot];if(snowflake_gt(mid,q->mid))snprintf(q->mid,24,"%s",mid);
+    if(incoming&&snowflake_gt(mid,q->incoming)){snprintf(q->incoming,24,"%s",mid);const char *name=user_display(json_object_get(d,"author"));const char *body=json_string_value(json_object_get(d,"content"));snprintf(q->author,sizeof q->author,"%s",name?name:"");snprintf(q->preview,sizeof q->preview,"%s",body&&*body?body:"[Attachment / message]");}
+}
+static int dm_recover_worker(SceSize args,void *arg){
+    (void)args;(void)arg;
+    while(__atomic_load_n(&dm_run,__ATOMIC_ACQUIRE)){
+        dm_recovery q={0};store_lock();
+        if(dm_count){q=dm_queue[0];memmove(dm_queue,dm_queue+1,(size_t)(--dm_count)*sizeof dm_queue[0]);}
+        store_unlock();
+        if(!q.cid[0]){sceKernelDelayThread(250000);continue;}
+        json_t *d=discord_get_private_channel(q.cid,s_token,s_cacert);
+        if(d&&__atomic_load_n(&dm_run,__ATOMIC_ACQUIRE)){
+            store_lock();channel *ch=upsert_private_channel(d,0);
+            if(ch&&ch->type!=CH_DM&&ch->type!=CH_GROUP_DM)ch=NULL;
+            if(ch){
+                if(q.incoming[0]&&strcmp(q.cid,store_open_channel())&&snowflake_gt(q.incoming,ch->last_read_id)){
+                    int was_unread=ch->unread;store_bump_unread(q.cid,q.incoming,false);
+                    if(ch->unread&&!was_unread){store_seed_dm_unread(ch,1,false);store_notice_set(q.cid,q.incoming,q.author,q.preview);sounds_play(SOUND_MESSAGE);}
+                }
+                const char *last=json_string_value(json_object_get(d,"last_message_id"));
+                if(snowflake_gt(q.mid,ch->last_message_id))snprintf(ch->last_message_id,sizeof ch->last_message_id,"%s",q.mid);
+                if(snowflake_gt(last,ch->last_message_id))snprintf(ch->last_message_id,sizeof ch->last_message_id,"%s",last);
+                store_touch();
+            }store_unlock();
+        }
+        if(d)json_decref(d);
+        for(int i=0;i<8&&__atomic_load_n(&dm_run,__ATOMIC_ACQUIRE);i++)sceKernelDelayThread(250000);
+    }return 0;
+}
+static void parse_private_channel(json_t *d,int remove){
+    const char *id=json_string_value(json_object_get(d,"id"));if(!id)return;
+    store_lock();
+    if(remove){store_remove_dm(id);for(int i=0;i<dm_count;i++)if(!strcmp(dm_queue[i].cid,id)){memmove(dm_queue+i,dm_queue+i+1,(size_t)(--dm_count-i)*sizeof dm_queue[0]);break;}}
+    else upsert_private_channel(d,1);
+    store_unlock();
+}
+#endif
+
 static void parse_message_create(json_t *d)
 {
     const char *cid = json_string_value(json_object_get(d, "channel_id"));
@@ -1254,6 +1330,11 @@ static void parse_message_create(json_t *d)
     const char *me_id=store_me_id();
     int type=(int)json_integer_value(json_object_get(d,"type"));
     channel *notify_ch=store_find_channel(cid);
+#ifndef TPC_BG_LAB4
+    if(!notify_ch&&!json_is_string(json_object_get(d,"guild_id"))&&sender&&me_id&&*me_id){
+        queue_dm_recovery(cid,mid,strcmp(sender,me_id)!=0&&!store_is_blocked(sender),d);
+    }
+#endif
     int notify=sender&&me_id&&*me_id&&strcmp(sender,me_id)&&!store_is_blocked(sender)&&(type==0||type==19);
     // DM/group DM or explicit mention; avoid playing a sound for all guild traffic.
     if(notify){
@@ -1639,6 +1720,12 @@ static int run_connection(bool resuming)
                         s_made_progress = true;
                     } else if (t && strcmp(t, "READY_SUPPLEMENTAL") == 0) {
                         parse_ready_supplemental(d);  // friend/member presences live here
+                    #ifndef TPC_BG_LAB4
+                    } else if (t && (!strcmp(t,"CHANNEL_CREATE")||!strcmp(t,"CHANNEL_UPDATE"))) {
+                        parse_private_channel(d,0);
+                    } else if (t && !strcmp(t,"CHANNEL_DELETE")) {
+                        parse_private_channel(d,1);
+                    #endif
                     } else if (t && strcmp(t, "MESSAGE_CREATE") == 0) {
                         parse_message_create(d);
                     } else if (t && strcmp(t, "MESSAGE_ACK") == 0) {
@@ -1844,6 +1931,11 @@ int gateway_start(const char *token, const char *cacert_path)
       NULL);
     if (s_thread < 0) { s_run = false; return -1; }
     if (sceKernelStartThread(s_thread, 0, NULL) < 0) { sceKernelDeleteThread(s_thread); s_thread = -1; s_run = false; return -1; }
+#ifndef TPC_BG_LAB4
+    __atomic_store_n(&dm_run,1,__ATOMIC_RELEASE);
+    dm_thread=sceKernelCreateThread("dm_recover",dm_recover_worker,0x60,0x20000,0,SCE_KERNEL_CPU_MASK_USER_1,NULL);
+    if(dm_thread<0||sceKernelStartThread(dm_thread,0,NULL)<0){if(dm_thread>=0)sceKernelDeleteThread(dm_thread);dm_thread=-1;__atomic_store_n(&dm_run,0,__ATOMIC_RELEASE);}
+#endif
     return 0;
 }
 
@@ -1851,11 +1943,18 @@ void gateway_stop(void)
 {
     if (!s_run) return;
     s_run = false;
+#ifndef TPC_BG_LAB4
+    __atomic_store_n(&dm_run,0,__ATOMIC_RELEASE);
+#endif
     if (s_thread >= 0) {
         sceKernelWaitThreadEnd(s_thread, NULL, NULL);
         sceKernelDeleteThread(s_thread);
         s_thread = -1;
     }
+ #ifndef TPC_BG_LAB4
+    if(dm_thread>=0){sceKernelWaitThreadEnd(dm_thread,NULL,NULL);sceKernelDeleteThread(dm_thread);dm_thread=-1;}
+    store_lock();dm_count=0;memset(dm_queue,0,sizeof dm_queue);store_unlock();
+ #endif
 #ifdef TPC_SHELL_VOICE
     {volatile char *p=s_token;for(unsigned j=0;j<sizeof s_token;j++)p[j]=0;}
 #endif

@@ -118,8 +118,8 @@ static double parse_retry_after(const char *body, int len)
 
 // Authenticated REST call. Returns HTTP status (-1 on transport failure); on
 // success *resp gets a malloc'd body (caller frees). Waits out 429 retry_after.
-static long rest_call(const char *method, const char *url, const char *body,
-                      const char *token, const char *cacert_path, char **resp)
+static long rest_call_impl(const char *method, const char *url, const char *body,
+                      const char *token, const char *cacert_path, char **resp, int retries, int cap)
 {
     if (resp) *resp = NULL;
     char sprops[1200];
@@ -144,10 +144,10 @@ static long rest_call(const char *method, const char *url, const char *body,
         net_lock();
         int r = https_request(method, url, cacert_path, hdrs,
                               (const unsigned char *)body, body ? (int)strlen(body) : 0,
-                              &out, &outlen, &code, 6 * 1024 * 1024);
+                              &out, &outlen, &code, cap);
         net_unlock();
         if (r != 0) { free(out); console_logf("[api] transport error"); return -1; }
-        if (code == 429 && attempt < 3) {
+        if (code == 429 && attempt < retries) {
             double wait = parse_retry_after((const char *)out, outlen);
             free(out);
             if (wait < 0.0)  wait = 1.0;  // no/garbled body: gentle default
@@ -160,6 +160,20 @@ static long rest_call(const char *method, const char *url, const char *body,
         if (resp) *resp = (char *)out; else free(out);
         return code;
     }
+}
+
+static long rest_call(const char *method,const char *url,const char *body,const char *token,const char *ca,char **resp){
+    return rest_call_impl(method,url,body,token,ca,resp,3,6*1024*1024);
+}
+json_t *discord_get_private_channel(const char *id,const char *token,const char *ca){
+    if(!id||!*id||strlen(id)>=24||strspn(id,"0123456789")!=strlen(id))return NULL;
+    char url[96];snprintf(url,sizeof url,DISCORD_API_BASE "/channels/%s",id);
+    char *resp=NULL;long rc=rest_call_impl("GET",url,NULL,token,ca,&resp,0,256*1024);
+    json_t *j=rc==200&&resp?json_loads(resp,0,NULL):NULL;free(resp);
+    const char *got=json_string_value(json_object_get(j,"id"));
+    int type=(int)json_integer_value(json_object_get(j,"type"));
+    if(!got||strcmp(got,id)||(type!=CH_DM&&type!=CH_GROUP_DM)){if(j)json_decref(j);return NULL;}
+    return j;
 }
 
 // Percent-encode `s` (RFC 3986 unreserved preserved) into `out`; for URL path

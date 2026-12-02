@@ -10,6 +10,8 @@
 #define DISCORD_API_BASE "https://discord.com/api/v10"
 
 const char *discord_user_agent(void);
+/* Owned JSON object on success; caller decrefs. One-shot, private types only. */
+json_t *discord_get_private_channel(const char *id,const char *token,const char *ca);
 
 // Both write NUL-terminated into out and return the length, or -1.
 int discord_superprops_json(char *out, size_t cap);

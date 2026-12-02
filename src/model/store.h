@@ -16,7 +16,7 @@
 #else
 #define MAX_GUILDS      100
 #define MAX_CHANNELS    500  // per guild
-#define MAX_DMS         100
+#define MAX_DMS         256
 #define MAX_MESSAGES    300  // kept for the open channel (scroll-back)
 #define MAX_MEMBERS     200  // member-list rows for the open guild
 #define MAX_FRIENDS     512  // friends list (relationship type 1)
@@ -178,6 +178,7 @@ void     store_add_dm(const char *id, const char *name, int type,
                       const char *avatar, const char *recipient_id,
                       const char *last_message_id);
 channel *store_dms(int *count_out);
+void store_remove_dm(const char *id);
 
 void store_set_open_channel(const char *channel_id);
 const char *store_open_channel(void);

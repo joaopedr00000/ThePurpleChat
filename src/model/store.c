@@ -168,21 +168,53 @@ const char *store_guild_order_id(int i)
 
 void store_clear_dms(void) { S->dm_count = 0; memset(S->dm_unread,0,sizeof S->dm_unread);memset(S->dm_unread_partial,0,sizeof S->dm_unread_partial); }
 
+static bool store_id_newer(const char *a,const char *b);
+static void clear_dm_slot(int i){
+    S->dm_unread[i]=0;S->dm_unread_partial[i]=false;
+    memset(&S->dms[i],0,sizeof S->dms[i]);
+}
 void store_add_dm(const char *id, const char *name, int type,
                   const char *avatar, const char *recipient_id,
                   const char *last_message_id)
 {
-    if (S->dm_count >= MAX_DMS) return;
-    S->dm_unread[S->dm_count]=0;S->dm_unread_partial[S->dm_count]=false;
-    channel *c = &S->dms[S->dm_count++];
-    memset(c, 0, sizeof(*c));
-    snprintf(c->id, sizeof(c->id), "%s", id ? id : "");
-    snprintf(c->name, sizeof(c->name), "%s", name ? name : "Direct Message");
-    c->type = type;
-    snprintf(c->avatar, sizeof(c->avatar), "%s", avatar ? avatar : "");
-    snprintf(c->recipient_id, sizeof(c->recipient_id), "%s", recipient_id ? recipient_id : "");
-    if (last_message_id)
-        snprintf(c->last_message_id, sizeof(c->last_message_id), "%s", last_message_id);
+    if(!id||!*id||strlen(id)>=sizeof S->dms[0].id||(type!=CH_DM&&type!=CH_GROUP_DM))return;
+    int slot=-1;
+    for(int i=0;i<S->dm_count;i++)if(!strcmp(S->dms[i].id,id)){slot=i;break;}
+    if(slot<0){
+        if(S->dm_count<MAX_DMS)slot=S->dm_count++;
+        else {
+            /* Keep open/unread conversations; recycle only the oldest read one. */
+            for(int i=0;i<S->dm_count;i++){
+                channel *d=&S->dms[i];
+                if(d->unread||!strcmp(d->id,S->open_channel))continue;
+                const char *age=d->last_message_id[0]?d->last_message_id:d->id;
+                if(slot<0||store_id_newer(S->dms[slot].last_message_id[0]?S->dms[slot].last_message_id:S->dms[slot].id,age))slot=i;
+            }
+            if(slot<0)return;
+            const char *old=S->dms[slot].last_message_id[0]?S->dms[slot].last_message_id:S->dms[slot].id;
+            if(!store_id_newer(last_message_id&&*last_message_id?last_message_id:id,old))return;
+        }
+        clear_dm_slot(slot);
+        snprintf(S->dms[slot].id,sizeof S->dms[slot].id,"%s",id);
+        snprintf(S->dms[slot].name,sizeof S->dms[slot].name,"%s",type==CH_GROUP_DM?"Group DM":"Direct Message");
+    }
+    channel *c=&S->dms[slot];
+    c->type=type;
+    if(name&&*name)snprintf(c->name,sizeof c->name,"%s",name);
+    if(avatar)snprintf(c->avatar,sizeof c->avatar,"%s",avatar);
+    if(recipient_id&&*recipient_id)snprintf(c->recipient_id,sizeof c->recipient_id,"%s",recipient_id);
+    if(store_id_newer(last_message_id,c->last_message_id))snprintf(c->last_message_id,sizeof c->last_message_id,"%s",last_message_id);
+    store_touch();
+}
+void store_remove_dm(const char *id){
+    if(!id||!*id)return;
+    for(int i=0;i<S->dm_count;i++)if(!strcmp(S->dms[i].id,id)){
+        size_t n=(size_t)(S->dm_count-i-1);
+        memmove(&S->dms[i],&S->dms[i+1],n*sizeof S->dms[0]);
+        memmove(&S->dm_unread[i],&S->dm_unread[i+1],n*sizeof S->dm_unread[0]);
+        memmove(&S->dm_unread_partial[i],&S->dm_unread_partial[i+1],n*sizeof S->dm_unread_partial[0]);
+        clear_dm_slot(--S->dm_count);store_touch();return;
+    }
 }
 
 channel *store_dms(int *count_out)
@@ -744,7 +776,9 @@ void store_bump_unread(const char *id, const char *last_message_id, bool mention
     if (!c) return;
     int i=dm_slot(c);
     if(i>=0){
-        if(!store_id_newer(last_message_id,c->last_message_id)||!store_id_newer(last_message_id,c->last_read_id))return;
+        if(!store_id_newer(last_message_id,c->last_read_id))return;
+        if(!store_id_newer(last_message_id,c->last_message_id)&&
+           (c->unread||!last_message_id||strcmp(last_message_id,c->last_message_id)))return;
         if(c->unread&&!S->dm_unread[i]){S->dm_unread[i]=1;S->dm_unread_partial[i]=true;}
         if(S->dm_unread[i]<100)S->dm_unread[i]++;
     }
