@@ -176,6 +176,29 @@ json_t *discord_get_private_channel(const char *id,const char *token,const char 
     return j;
 }
 
+json_t *discord_list_private_channels(const char *token,const char *ca){
+    char *resp=NULL;long rc=rest_call_impl("GET",DISCORD_API_BASE "/users/@me/channels",NULL,token,ca,&resp,0,2*1024*1024);
+    json_t *j=rc==200&&resp?json_loads(resp,0,NULL):NULL;free(resp);
+    if(!json_is_array(j)){if(j)json_decref(j);return NULL;}return j;
+}
+int discord_count_dm_unread(const char *cid,const char *read,const char *latest,const char *me,const char *token,const char *ca,bool *partial){
+    if(!cid||!read||!latest||!me||!*cid||!*read||!*latest||!*me||strlen(cid)>=24||strlen(read)>=24||strspn(cid,"0123456789")!=strlen(cid)||strspn(read,"0123456789")!=strlen(read))return -1;
+    char url[160];snprintf(url,sizeof url,DISCORD_API_BASE "/channels/%s/messages?limit=100&after=%s",cid,read);
+    char *resp=NULL;long rc=rest_call_impl("GET",url,NULL,token,ca,&resp,0,4*1024*1024);
+    json_t *j=rc==200&&resp?json_loads(resp,0,NULL):NULL;free(resp);
+    if(!json_is_array(j)){if(j)json_decref(j);return -1;}
+    int n=0,seen=0;size_t i;json_t *v;json_array_foreach(j,i,v){
+        const char *id=json_string_value(json_object_get(v,"id"));
+        const char *author=json_string_value(json_object_get(json_object_get(v,"author"),"id"));
+        if(!id||!author)continue;
+        if(!strcmp(id,latest))seen=1;
+        if(strlen(id)>strlen(latest)||(strlen(id)==strlen(latest)&&strcmp(id,latest)>0)){json_decref(j);return -1;}
+        if(strcmp(author,me))n++;
+    }
+    *partial=json_array_size(j)>=100||!seen;json_decref(j);
+    return n;
+}
+
 // Percent-encode `s` (RFC 3986 unreserved preserved) into `out`; for URL path
 // segments such as a reaction emoji.
 static void url_encode(const char *s, char *out, size_t cap)

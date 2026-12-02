@@ -16,6 +16,7 @@ typedef struct {
     int     dm_count;
     unsigned short dm_unread[MAX_DMS]; // bounded; no extra per-guild allocations
     bool dm_unread_partial[MAX_DMS];
+    char dm_counted[MAX_DMS][24];
     bool    ready;
     store_notice notice;
 
@@ -166,11 +167,11 @@ const char *store_guild_order_id(int i)
     return (i >= 0 && i < S->guild_order_n) ? S->guild_order[i] : NULL;
 }
 
-void store_clear_dms(void) { S->dm_count = 0; memset(S->dm_unread,0,sizeof S->dm_unread);memset(S->dm_unread_partial,0,sizeof S->dm_unread_partial); }
+void store_clear_dms(void) { S->dm_count = 0; memset(S->dm_unread,0,sizeof S->dm_unread);memset(S->dm_unread_partial,0,sizeof S->dm_unread_partial);memset(S->dm_counted,0,sizeof S->dm_counted); }
 
 static bool store_id_newer(const char *a,const char *b);
 static void clear_dm_slot(int i){
-    S->dm_unread[i]=0;S->dm_unread_partial[i]=false;
+    S->dm_unread[i]=0;S->dm_unread_partial[i]=false;S->dm_counted[i][0]=0;
     memset(&S->dms[i],0,sizeof S->dms[i]);
 }
 void store_add_dm(const char *id, const char *name, int type,
@@ -213,6 +214,7 @@ void store_remove_dm(const char *id){
         memmove(&S->dms[i],&S->dms[i+1],n*sizeof S->dms[0]);
         memmove(&S->dm_unread[i],&S->dm_unread[i+1],n*sizeof S->dm_unread[0]);
         memmove(&S->dm_unread_partial[i],&S->dm_unread_partial[i+1],n*sizeof S->dm_unread_partial[0]);
+        memmove(&S->dm_counted[i],&S->dm_counted[i+1],n*sizeof S->dm_counted[0]);
         clear_dm_slot(--S->dm_count);store_touch();return;
     }
 }
@@ -723,11 +725,12 @@ static int dm_slot(const channel *c){
 void store_seed_dm_unread(channel *c,int count,bool exact){
     int i=dm_slot(c);if(i<0)return;
     if(count<0)count=0;
-    if(!c->unread&&count==0){S->dm_unread[i]=0;S->dm_unread_partial[i]=false;return;}
+    if(!c->unread&&count==0){S->dm_unread[i]=0;S->dm_unread_partial[i]=false;snprintf(S->dm_counted[i],24,"%s",c->last_read_id);return;}
     if(!count)count=1;
     S->dm_unread[i]=(unsigned short)(count>100?100:count);
     S->dm_unread_partial[i]=!exact||count>99;
     c->unread=true;
+    snprintf(S->dm_counted[i],24,"%s",c->last_message_id);
 }
 int store_dm_badge(const channel *c,bool *partial){
     if(partial)*partial=false;
@@ -735,6 +738,11 @@ int store_dm_badge(const channel *c,bool *partial){
     int n=S->dm_unread[i];
     if(partial)*partial=S->dm_unread_partial[i]||!n;
     return n?n:1;
+}
+int store_total_dm_badge(bool *partial){
+    int total=0;if(partial)*partial=false;
+    for(int i=0;i<S->dm_count;i++){bool p=false;int n=store_dm_badge(&S->dms[i],&p);total+=n;if(partial&&p)*partial=true;}
+    return total>100?100:total;
 }
 int store_friend_badge(const char *uid,bool *partial){
     if(partial)*partial=false;
@@ -776,15 +784,14 @@ void store_bump_unread(const char *id, const char *last_message_id, bool mention
     if (!c) return;
     int i=dm_slot(c);
     if(i>=0){
-        if(!store_id_newer(last_message_id,c->last_read_id))return;
-        if(!store_id_newer(last_message_id,c->last_message_id)&&
-           (c->unread||!last_message_id||strcmp(last_message_id,c->last_message_id)))return;
+        if(!store_id_newer(last_message_id,c->last_read_id)||!store_id_newer(last_message_id,S->dm_counted[i]))return;
+        snprintf(S->dm_counted[i],24,"%s",last_message_id);
         if(c->unread&&!S->dm_unread[i]){S->dm_unread[i]=1;S->dm_unread_partial[i]=true;}
         if(S->dm_unread[i]<100)S->dm_unread[i]++;
     }
     c->unread = true;
     if (mention&&c->mentions<9999) c->mentions++;
-    if (last_message_id)
+    if (store_id_newer(last_message_id,c->last_message_id))
         snprintf(c->last_message_id, sizeof(c->last_message_id), "%s", last_message_id);
     store_touch();
 }

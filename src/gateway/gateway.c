@@ -849,10 +849,11 @@ static void parse_ready_js(int d)
     }
 
     int rs = jt_get(d, "read_state");
+    if(rs<0)rs=jt_get(d,"read_states");
     if (jt_is_obj(rs)) rs = jt_get(rs, "entries");
     int rn = jt_len(rs);
     JT_FOREACH(rs, e) {
-        char cid[24]; jt_gets(e, "id", cid, sizeof cid);
+        char cid[24]; jt_gets(e, "id", cid, sizeof cid);if(!cid[0])jt_gets(e,"channel_id",cid,sizeof cid);
         channel *c = store_find_channel(cid);
         if (!c) continue;
         char lr[24]; jt_gets(e, "last_message_id", lr, sizeof lr);
@@ -861,6 +862,7 @@ static void parse_ready_js(int d)
         c->unread = snowflake_gt(c->last_message_id, lr[0] ? lr : NULL) || c->mentions > 0;
         int uc=jt_get(e,"unread_count");
         long long count=jt_int(uc);bool exact=jt_is_prim(uc)&&count>0;
+        if(exact)c->unread=true;
         store_seed_dm_unread(c,exact?(count>100?100:(int)count):c->mentions,exact);
     }
 
@@ -1131,11 +1133,13 @@ static void parse_ready(json_t *d)
     // Unread state: read_state lists the last message the user has read per
     // channel; a channel is unread if its last_message_id is newer.
     json_t *rs = json_object_get(d, "read_state");
+    if(!rs)rs=json_object_get(d,"read_states");
     if (json_is_object(rs)) rs = json_object_get(rs, "entries");
     size_t rn = json_is_array(rs) ? json_array_size(rs) : 0;
     for (size_t i = 0; i < rn; i++) {
         json_t *e = json_array_get(rs, i);
-        channel *c = store_find_channel(json_string_value(json_object_get(e, "id")));
+        const char *cid=json_string_value(json_object_get(e,"id"));if(!cid)cid=json_string_value(json_object_get(e,"channel_id"));
+        channel *c = store_find_channel(cid);
         if (!c) continue;
         const char *lr = json_string_value(json_object_get(e, "last_message_id"));
         if (lr) snprintf(c->last_read_id, sizeof(c->last_read_id), "%s", lr);
@@ -1143,6 +1147,7 @@ static void parse_ready(json_t *d)
         c->unread = snowflake_gt(c->last_message_id, lr) || c->mentions > 0;
         json_t *uc=json_object_get(e,"unread_count");
         json_int_t count=json_integer_value(uc);bool exact=json_is_integer(uc)&&count>0;
+        if(exact)c->unread=true;
         store_seed_dm_unread(c,exact?(count>100?100:(int)count):c->mentions,exact);
     }
 
@@ -1283,13 +1288,41 @@ static void queue_dm_recovery(const char *cid,const char *mid,int incoming,json_
     dm_recovery *q=&dm_queue[slot];if(snowflake_gt(mid,q->mid))snprintf(q->mid,24,"%s",mid);
     if(incoming&&snowflake_gt(mid,q->incoming)){snprintf(q->incoming,24,"%s",mid);const char *name=user_display(json_object_get(d,"author"));const char *body=json_string_value(json_object_get(d,"content"));snprintf(q->author,sizeof q->author,"%s",name?name:"");snprintf(q->preview,sizeof q->preview,"%s",body&&*body?body:"[Attachment / message]");}
 }
+/* Periodic REST reconciliation, following the VitaFlux model. */
+static void dm_sync_list(void){
+    json_t *arr=discord_list_private_channels(s_token,s_cacert);
+    if(!arr)return;
+    if(__atomic_load_n(&dm_run,__ATOMIC_ACQUIRE)){
+        store_lock();size_t i;json_t *v;json_array_foreach(arr,i,v)upsert_private_channel(v,1);store_unlock();
+    }
+    json_decref(arr);
+}
+static void dm_reconcile_one(void){
+    static unsigned cursor;char cid[24]="",read[24]="",latest[24]="",me[24]="";
+    store_lock();int n=0;channel *d=store_dms(&n);
+    for(int j=0;j<n;j++){unsigned k=cursor++%(unsigned)n;channel *ch=&d[k];
+        if(!ch->last_read_id[0]||!snowflake_gt(ch->last_message_id,ch->last_read_id)||!strcmp(ch->id,store_open_channel()))continue;
+        snprintf(cid,24,"%s",ch->id);snprintf(read,24,"%s",ch->last_read_id);snprintf(latest,24,"%s",ch->last_message_id);snprintf(me,24,"%s",store_me_id());break;
+    }store_unlock();
+    if(!cid[0])return;
+    bool partial=false;int count=discord_count_dm_unread(cid,read,latest,me,s_token,s_cacert,&partial);
+    if(count<0||!__atomic_load_n(&dm_run,__ATOMIC_ACQUIRE))return;
+    store_lock();channel *ch=store_find_channel(cid);
+    if(ch&&!strcmp(ch->last_read_id,read)&&!strcmp(ch->last_message_id,latest)&&strcmp(cid,store_open_channel())){
+        bool p=false;int prev=store_dm_badge(ch,&p);
+        if(!partial||count>prev){ch->unread=count>0;store_seed_dm_unread(ch,count,!partial);store_touch();}
+    }store_unlock();
+}
 static int dm_recover_worker(SceSize args,void *arg){
-    (void)args;(void)arg;
+    (void)args;(void)arg;int64_t next_list=0,next_count=0;
     while(__atomic_load_n(&dm_run,__ATOMIC_ACQUIRE)){
         dm_recovery q={0};store_lock();
         if(dm_count){q=dm_queue[0];memmove(dm_queue,dm_queue+1,(size_t)(--dm_count)*sizeof dm_queue[0]);}
         store_unlock();
-        if(!q.cid[0]){sceKernelDelayThread(250000);continue;}
+        if(!q.cid[0]){int64_t now=now_ms();if(store_ready()&&s_status&&!strcmp(s_status,"Connected")){
+            if(now>=next_list){next_list=now+60000;dm_sync_list();}
+            else if(now>=next_count){next_count=now+15000;dm_reconcile_one();}
+        }sceKernelDelayThread(250000);continue;}
         json_t *d=discord_get_private_channel(q.cid,s_token,s_cacert);
         if(d&&__atomic_load_n(&dm_run,__ATOMIC_ACQUIRE)){
             store_lock();channel *ch=upsert_private_channel(d,0);

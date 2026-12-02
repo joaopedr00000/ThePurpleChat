@@ -712,8 +712,9 @@ static int fetch_worker(SceSize args,void *argp){
         if(current){
             s_fetch_http=http;store_set_msg_loading(false);store_touch();
             int mc=0;message *ms=store_messages(&mc);
-            if(!ack[0]&&mc>0)snprintf(ack,sizeof ack,"%s",ms[mc-1].id);
-            if(http==200)store_mark_read(cid);
+            if(mc>0&&!around[0])snprintf(ack,sizeof ack,"%s",ms[mc-1].id);
+            if(http==200&&ack[0]&&!around[0])store_ack_read(cid,ack);
+            if(around[0])ack[0]=0;
         }
         bool pending=s_fetch_pending;
         store_unlock();
@@ -3687,6 +3688,7 @@ static void nav_symbol(int cx,int cy,int kind,unsigned col,unsigned bg){
     (void)bg;pi_draw(kind==0?PI_CHAT_CIRCLE:kind==1?PI_USERS:PI_USER,cx,cy,30,col);
 }
 
+static void draw_unread_badge(int cx,int cy,int n,bool partial,unsigned bg);
 static void draw_rail(guild *gs, int gcount)
 {
     ui_rect(0, 0, RAIL_W, SCREEN_H, COL_GUILDBAR);
@@ -3699,6 +3701,8 @@ static void draw_rail(guild *gs, int gcount)
                     home_sel ? COL_BLURPLE : COL_ELEVATED);
     /* Home icon rendered as a chat bubble. */
     nav_symbol(RAIL_W/2,hy,0,COL_WHITE,home_sel?COL_BLURPLE:COL_ELEVATED);
+    bool dm_partial=false;store_lock();int dm_total=store_total_dm_badge(&dm_partial);store_unlock();
+    draw_unread_badge(RAIL_W-15,hy+19,dm_total,dm_partial,COL_GUILDBAR);
     ui_rect(14, hy + 32, RAIL_W - 28, 2, COL_CHAT);  // divider
 
     rail_compute_order(gs,gcount);
@@ -3859,10 +3863,10 @@ static void draw_sidebar(guild *g, bool home)
                              row->ch->recipient_id, row->ch->avatar);
                 draw_avatar(SIDE_X + 30, y + rowh / 2, 20, durl, row->ch->name, COL_BLURPLE);
                 bool partial=false;store_lock();int count=store_dm_badge(row->ch,&partial);store_unlock();
-                draw_unread_badge(SIDE_X+45,y+rowh/2-15,count,partial,sel?COL_SELECTED:COL_SIDEBAR);
+                draw_unread_badge(SIDE_X+SIDE_W-25,y+rowh/2,count,partial,sel?COL_SELECTED:COL_SIDEBAR);
                 if (sel) ui_rounded_rect(SIDE_X + 2, y + 7, 3, rowh - 14, 1, COL_BLURPLE);
-                if (unread) ui_text_bold_clip(SIDE_X + 59, text_y, FS_CHANNEL, col, row->ch->name, SIDE_W - 88);
-                else        ui_text_clip(SIDE_X + 59, text_y, FS_CHANNEL, col, row->ch->name, SIDE_W - 88);
+                if (unread) ui_text_bold_clip(SIDE_X + 59, text_y, FS_CHANNEL, col, row->ch->name, SIDE_W - 105);
+                else        ui_text_clip(SIDE_X + 59, text_y, FS_CHANNEL, col, row->ch->name, SIDE_W - 105);
             } else if(active_voice){
                 unsigned c=voice_media_ready()?COL_GREEN:COL_TEXT_MUTED;
                 pi_draw(PI_SPEAKER_HIGH,SIDE_X+24,y+24,23,c);

@@ -12,6 +12,8 @@
 const char *discord_user_agent(void);
 /* Owned JSON object on success; caller decrefs. One-shot, private types only. */
 json_t *discord_get_private_channel(const char *id,const char *token,const char *ca);
+json_t *discord_list_private_channels(const char *token,const char *ca);
+int discord_count_dm_unread(const char *cid,const char *read,const char *latest,const char *me,const char *token,const char *ca,bool *partial);
 
 // Both write NUL-terminated into out and return the length, or -1.
 int discord_superprops_json(char *out, size_t cap);

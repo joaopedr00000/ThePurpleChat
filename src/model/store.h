@@ -293,6 +293,7 @@ void store_ack_read(const char *id,const char *mid);
 void store_seed_dm_unread(channel *c,int count,bool exact);
 int store_dm_badge(const channel *c,bool *partial);
 int store_friend_badge(const char *uid,bool *partial);
+int store_total_dm_badge(bool *partial);
 void store_bump_unread(const char *id, const char *last_message_id, bool mention);
 
 #endif  // CORDLESS_MODEL_STORE_H
