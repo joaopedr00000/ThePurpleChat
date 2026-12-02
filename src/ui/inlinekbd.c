@@ -1,5 +1,6 @@
 #include "model/settings.h"
 #include "ui/inlinekbd.h"
+#include "util/clipboard.h"
 #include "ui/ui.h"
 #include "ui/theme.h"
 #include "console.h"
@@ -27,6 +28,7 @@ static char       s_text8[(IME_MAXLEN + 1) * 4];
 static bool s_open;
 static bool s_secret,s_format;
 static int s_format_sel,s_format_y=-1;
+static int s_caret_units,s_paste_ticks,s_paste_status;
 static const char *const format_mark[]={"**","*","__","~~","`","||"};
 static const char *const format_label[]={"B","I","U","S","Code","Spoiler"};
 static int s_limit=IME_MAXLEN;
@@ -134,10 +136,12 @@ static void ime_handler(void *arg, const SceImeEventData *e)
     switch (e->id) {
     case SCE_IME_EVENT_UPDATE_TEXT:
         utf16_to_utf8(s_text16, (uint8_t *)s_text8);  // whole buffer -> UTF-8 view
-        s_caret_byte = u16_prefix_bytes(s_text16, (int)e->param.text.caretIndex);
+        s_caret_units=(int)e->param.text.caretIndex;
+        s_caret_byte = u16_prefix_bytes(s_text16, s_caret_units);
         break;
     case SCE_IME_EVENT_UPDATE_CARET:  // arrow keys move the caret
-        s_caret_byte = u16_prefix_bytes(s_text16, (int)e->param.caretIndex);
+        s_caret_units=(int)e->param.caretIndex;
+        s_caret_byte = u16_prefix_bytes(s_text16, s_caret_units);
         break;
     case SCE_IME_EVENT_CHANGE_SIZE:  // keyboard panel geometry
         s_kbd_top = (int)e->param.rect.y;
@@ -171,6 +175,8 @@ static bool open_mode(const char *initial_utf8,bool system,bool secret,int limit
     if (s_initial[0]) utf16_to_utf8(s_initial, (uint8_t *)s_text8);  // seed the UTF-8 view with the draft
     else s_text8[0] = 0;
     s_caret_byte = (int)strlen(s_text8);  // caret starts at the end of the draft
+    s_caret_units=0;while(s_caret_units<s_limit&&s_text16[s_caret_units])s_caret_units++;
+    s_paste_ticks=s_paste_status=0;
 
     SceImeParam p;
     sceImeParamInit(&p);  // sets sdkVersion
@@ -298,8 +304,24 @@ int inlinekbd_pump(void)
     return 0;
 }
 void inlinekbd_enable_formatting(void){if(s_open&&!s_secret)s_format=true;}
+static void apply_paste(void){
+    if(!s_format||s_secret||!s_inline_live||s_dialog||s_close_result)return;
+    int n=0;while(n<s_limit&&s_text16[n])n++;
+    int at=s_caret_units<0?0:s_caret_units>n?n:s_caret_units,new_at=at;
+    SceWChar16 text[IME_MAXLEN+1];memcpy(text,s_text16,(size_t)(n+1)*sizeof *text);
+    int added=clipboard_insert_local(text,n,at,s_limit,&new_at);
+    s_paste_ticks=150;s_paste_status=added;
+    if(added<=0)return;
+    int rc=sceImeSetText(text,n+added);
+    if(rc<0){s_paste_status=-1;console_logf("[ime] paste set text failed 0x%08x",(unsigned)rc);return;}
+    memcpy(s_text16,text,(size_t)(n+added+1)*sizeof *text);utf16_to_utf8(s_text16,(uint8_t*)s_text8);
+    SceImeCaret caret={0};caret.index=new_at;
+    int cr=sceImeSetCaret(&caret);s_caret_units=new_at;s_caret_byte=u16_prefix_bytes(s_text16,new_at);
+    if(cr<0)console_logf("[ime] paste caret failed 0x%08x",(unsigned)cr);
+}
 static void apply_format(int fmt){
-    if(!s_format||!s_inline_live||s_dialog||s_close_result||fmt<0||fmt>=6)return;
+    if(!s_format||!s_inline_live||s_dialog||s_close_result||fmt<0||fmt>=7)return;
+    if(fmt==6){apply_paste();return;}
     int n=0;while(n<s_limit&&s_text16[n])n++;
     int mark=(int)strlen(format_mark[fmt]);if(n+2*mark>s_limit)return;
     SceWChar16 text[IME_MAXLEN+1];for(int i=0;i<mark;i++)text[i]=(unsigned char)format_mark[fmt][i];
@@ -308,17 +330,17 @@ static void apply_format(int fmt){
     int rc=sceImeSetText(text,n+2*mark);
     if(rc<0){console_logf("[ime] format set text failed 0x%08x",(unsigned)rc);return;}
     memcpy(s_text16,text,(n+2*mark+1)*sizeof *text);utf16_to_utf8(s_text16,(uint8_t*)s_text8);
-    SceImeCaret caret={0};caret.index=n+mark;int cr=sceImeSetCaret(&caret);s_caret_byte=u16_prefix_bytes(s_text16,(int)caret.index);
+    SceImeCaret caret={0};caret.index=n+mark;int cr=sceImeSetCaret(&caret);s_caret_units=(int)caret.index;s_caret_byte=u16_prefix_bytes(s_text16,s_caret_units);
     if(cr<0)console_logf("[ime] format caret failed 0x%08x",(unsigned)cr);
 }
 int inlinekbd_format_input(unsigned pressed,unsigned held){
     if(!s_format||!s_inline_live||s_dialog||s_close_result||!(pressed&SCE_CTRL_START))return 0;
-    if(held&SCE_CTRL_LTRIGGER){s_format_sel=(s_format_sel+1)%6;return 1;}
+    if(held&SCE_CTRL_LTRIGGER){s_format_sel=(s_format_sel+1)%7;return 1;}
     if(held&SCE_CTRL_RTRIGGER){apply_format(s_format_sel);return 1;}
     return 0;
 }
 void inlinekbd_format_touch(int x,int y){
-    if(!s_format||s_close_result||s_format_y<0||y<s_format_y||y>=s_format_y+25||x<40||x>=40+6*92)return;
+    if(!s_format||s_close_result||s_format_y<0||y<s_format_y||y>=s_format_y+25||x<40||x>=40+7*92)return;
     s_format_sel=(x-40)/92;apply_format(s_format_sel);
 }
 const char *inlinekbd_text(void){return s_text8;}
@@ -444,7 +466,11 @@ void inlinekbd_draw(const char *header)
     if(s_format&&s_inline_live&&!s_dialog){
         s_format_y=by+bh-54;content_bottom=s_format_y-3;
         for(int i=0;i<6;i++){int x=40+i*92;ui_rounded_rect(x,s_format_y,86,25,5,i==s_format_sel?COL_BLURPLE:COL_ELEVATED);ui_text_clip(x+9,s_format_y+4,FS_SMALL,COL_TEXT_BRIGHT,format_label[i],68);}
-        ui_text_clip(600,s_format_y+5,FS_TINY,COL_TEXT_MUTED,TR("L+START: select | R+START: apply","L+START: escolher | R+START: aplicar"),290);
+        int px=40+6*92;
+        ui_rounded_rect(px,s_format_y,86,25,5,s_format_sel==6?COL_BLURPLE:COL_ELEVATED);
+        ui_text_clip(px+9,s_format_y+4,FS_SMALL,clipboard_has_local()?COL_TEXT_BRIGHT:COL_TEXT_MUTED,TR("Paste","Colar"),68);
+        ui_text_clip(686,s_format_y+5,FS_TINY,COL_TEXT_MUTED,"L+START / R+START",222);
+        if(s_paste_ticks>0){s_paste_ticks--;const char *msg=s_paste_status>0?TR("Pasted","Colado"):s_paste_status==0?TR("Nothing copied","Nada copiado"):s_paste_status==-2?TR("Text limit reached","Limite de texto"):TR("Paste failed","Falha ao colar");ui_text_clip(590,by+bh-22,FS_TINY,COL_TEXT_MUTED,msg,302);}
     }else s_format_y=-1;
     ui_text(bx+pad,by+bh-22,FS_TINY,COL_TEXT_MUTED,TR("START: close   SELECT: confirm","START: fechar   SELECT: confirmar"));
     int maxlines = (content_bottom - (by + head_h)) / line_h;

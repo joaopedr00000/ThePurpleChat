@@ -29,6 +29,7 @@
 #include "ui/qr.h"
 #include "ui/ime.h"
 #include "ui/inlinekbd.h"
+#include "util/clipboard.h"
 #include "voice/voice.h"
 #include "voice/voice_audio.h"
 #ifdef TPC_INTEGRATED_BG
@@ -760,7 +761,7 @@ int main(void)
         for (int i = 0; i < gc && i < 5; i++)
             console_logf("[test]   %s (%d channels)", gs[i].name, gs[i].channel_count);
         store_unlock();
-        inlinekbd_close(); voice_leave(); gateway_stop();
+        clipboard_clear_local(); inlinekbd_close(); voice_leave(); gateway_stop();
     } else {
         console_logf("[test] no stored token; log in first");
     }
@@ -1000,7 +1001,7 @@ int main(void)
                 // Gateway 4004 (token invalidated): stop gateway, clear saved login, back to QR.
                 if (gateway_auth_failed()) {
                     console_logf("[app] gateway auth failed; clearing saved login");
-                    inlinekbd_close(); voice_leave(); gateway_stop();
+                    clipboard_clear_local(); inlinekbd_close(); voice_leave(); gateway_stop();
                     g_app_started = false;
                     imagecache_set_account(NULL);
                     store_lock(); store_clear_guilds(); store_unlock();
@@ -1014,7 +1015,7 @@ int main(void)
                 }
                 // Logout via the Settings -> Log Out button.
                 if (browser_wants_logout()) {
-                    inlinekbd_close(); voice_leave(); gateway_stop();
+                    clipboard_clear_local(); inlinekbd_close(); voice_leave(); gateway_stop();
                     g_app_started = false;
                     imagecache_set_account(NULL);
                     store_lock(); store_clear_guilds(); store_unlock();
@@ -1028,14 +1029,14 @@ int main(void)
                 {
                     char swtok[128];
                     if (browser_pending_switch(swtok, sizeof(swtok))) {
-                        inlinekbd_close(); voice_leave(); gateway_stop();
+                        clipboard_clear_local(); inlinekbd_close(); voice_leave(); gateway_stop();
                         g_app_started = false;
                         imagecache_set_account(NULL);
                         store_lock(); store_clear_guilds(); store_unlock();
                         snprintf(g_token, sizeof(g_token), "%s", swtok);
                         g_state = ST_VALIDATING;
                     } else if (browser_wants_add_account()) {
-                        inlinekbd_close(); voice_leave(); gateway_stop();
+                        clipboard_clear_local(); inlinekbd_close(); voice_leave(); gateway_stop();
                         g_app_started = false;
                         imagecache_set_account(NULL);
                         store_lock(); store_clear_guilds(); store_unlock();
