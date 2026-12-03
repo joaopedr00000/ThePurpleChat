@@ -5,12 +5,14 @@
 #include "common.h"
 #include "foreground.h"
 #include "handoff_auth.h"
+#include "vitaparty_presence.h"
 #include <psp2/kernel/sysmem.h>
 #define LOG PARTY_DIR "/quickmenu-" TPC_LAB_VERSION ".log"
 #define EARLY "ur0:tai/TPC-quickmenu-" TPC_LAB_VERSION ".log"
 #define TONE PARTY_DIR "/tone.request"
 #define SEP "tpc_voice_lab_separator"
 #define BTN "tpc_voice_lab_tone"
+#define PROBE_BTN "vitaparty_shared_ram_probe"
 typedef void (*QmrEvent)(const char *,SceInt32,SceInt32,void *);
 typedef void (*QmrLoad)(const char *);
 extern void *QuickMenuRebornRegisterWidget(const char *,const char *,int);
@@ -23,7 +25,8 @@ extern int QuickMenuRebornSetWidgetLabel(const char *,const char *);
 extern int QuickMenuRebornAssignOnLoadHandler(QmrLoad,const char *);
 extern int QuickMenuRebornRegisterEventHanlder(const char *,SceInt32,QmrEvent,void *);
 /* Keep an initialized writable segment in this otherwise BSS-only module. */
-static volatile int separator=-1,button=-1;
+static volatile int separator=-1,button=-1,probe_button=-1;
+static unsigned probe_owner;
 #define BG "ux0:data/discord/background"
 #define REQ BG "/request.bin"
 #define READY BG "/shell-loader-ready"
@@ -68,13 +71,47 @@ static int receive_offer(const tpc_auth_header *h,tpc_auth_payload *auth){
     sceKernelCloseMemBlock(block);if(!ok)tpc_auth_wipe(auth,sizeof *auth);
     return ok;
 }
+static int fluxer_presence(vp_presence *p){
+    SceUID f=sceIoOpen(VP_FLUX_PRESENCE,SCE_O_RDONLY,0);if(f<0)return 0;
+    int n=sceIoRead(f,p,sizeof *p);char extra;int e=sceIoRead(f,&extra,1);sceIoClose(f);
+    return n==sizeof *p&&e==0&&vp_presence_valid(p,sceKernelGetSystemTimeWide())?p->state:0;
+}
+static unsigned current_owner(void){vp_presence p;return vp_owner(tpc_fg_status(),fluxer_presence(&p));}
+static const char *owner_name(unsigned owner){return owner==VP_DISCORD?"Discord":owner==VP_FLUXER?"Fluxer":"baseline";}
+static void shared_sample(unsigned owner,int sec,int allocation){
+    SceKernelFreeMemorySizeInfo m;sceClibMemset(&m,0,sizeof m);m.size=sizeof m;
+    int rc=sceKernelGetFreeMemorySize(&m);vp_presence p;int flux=fluxer_presence(&p);char line[260];
+    sceClibSnprintf(line,sizeof line,"[shared] owner=%s elapsed=%ds shell_rc=%08x user=%d cdram=%d phycont=%d discord=%d fluxer=%d\n",owner_name(owner),sec,(unsigned)rc,m.size_user,m.size_cdram,m.size_phycont,tpc_fg_status(),flux);state_log(line);
+    if(flux){sceClibSnprintf(line,sizeof line,"[shared] Fluxer foreground rc=%08x user=%d cdram=%d phycont=%d\n",(unsigned)p.rc,p.user,p.cdram,p.phycont);state_log(line);}
+    if(allocation){
+        SceUID block=sceKernelAllocMemBlock("VPSharedProbe",SCE_KERNEL_MEMBLOCK_TYPE_USER_RW,64*1024,NULL);
+        int fr=block>=0?sceKernelFreeMemBlock(block):0;
+        sceClibSnprintf(line,sizeof line,"[shared] temporary 64KiB allocation rc=%08x free=%08x\n",(unsigned)block,(unsigned)fr);state_log(line);
+    }
+}
 static int load_voice(SceSize argc,void *args){
     (void)argc;(void)args;
     sceIoMkdir("ux0:data/discord",0777);sceIoMkdir(BG,0777);
     sceIoRemove(READY);sceIoRemove(REQ);sceIoRemove(ACTIVE);sceIoRemove(MEDIA);sceIoRemove(TPC_FG_FILE);sceIoRemove(TPC_FG_TRANSFER);
     party_write(READY,TPC_LAB_VERSION);
     state_log("[loader] ready for RAM-authorized voice handoff\n");
+    uint64_t probe_start=0;unsigned sample=0;
+    const unsigned times[]={0,5,15,30,60};
     while(__atomic_load_n(&loader_state,__ATOMIC_ACQUIRE)){
+        unsigned owner=__atomic_load_n(&probe_owner,__ATOMIC_ACQUIRE);
+        if(owner){
+            if(party_exists(ACTIVE)||fresh_request()){
+                state_log("[shared] probe cancelled for active/transfer session\n");
+                __atomic_store_n(&probe_owner,0,__ATOMIC_RELEASE);probe_start=0;sample=0;
+            }else {
+                uint64_t now=sceKernelGetSystemTimeWide();
+                if(!probe_start){probe_start=now;sample=0;}
+                if(sample<5&&now-probe_start>=(uint64_t)times[sample]*1000000ULL){
+                    shared_sample(owner,times[sample],sample==0||sample==4);
+                    if(++sample==5){state_log("[shared] diagnostic complete; no call transferred\n");__atomic_store_n(&probe_owner,0,__ATOMIC_RELEASE);probe_start=0;sample=0;}
+                }
+            }
+        }else {probe_start=0;sample=0;}
         tpc_auth_header h;
         if(read_offer(&h)){
             if(attempted)fail_request("[loader] voice module already attempted this boot; reboot required\n","B");
@@ -123,8 +160,8 @@ static int load_voice(SceSize argc,void *args){
     sceIoRemove(READY);return 0;
 }
 static void on_load(const char *id){
-    int fg=tpc_fg_status();
-    const char *label=party_exists(MEDIA)?"Discord - End voice call":party_exists(ACTIVE)||fresh_request()?"Discord - Stop connecting":fg==2?"Discord - Transfer call (close menu)":fg==1?"Discord - Connecting in app":party_exists(FAILED)?"Discord - Voice failed (log)":"Discord - No active call";
+    int fg=tpc_fg_status();vp_presence p;int flux=fluxer_presence(&p);
+    const char *label=party_exists(MEDIA)?"Discord - End voice call":party_exists(ACTIVE)||fresh_request()?"Discord - Stop connecting":fg&&flux?"VitaParty - Conflicting apps":flux?"Fluxer - RAM test only":fg==2?"Discord - Transfer call (close menu)":fg==1?"Discord - Connecting in app":party_exists(FAILED)?"Discord - Voice failed (log)":"Discord - No active call";
     QuickMenuRebornSetWidgetLabel(id,label);
 }
 static void on_press(const char *id,SceInt32 hash,SceInt32 event,void *user){
@@ -132,16 +169,30 @@ static void on_press(const char *id,SceInt32 hash,SceInt32 event,void *user){
     if(party_exists(ACTIVE)||fresh_request()){
         int rc=party_write(STOP,"1");
         QuickMenuRebornSetWidgetLabel(id,rc>=0?"Discord - Ending call":"Discord - Stop failed");
-    }else if(tpc_fg_status()==2){int ok=tpc_fg_transfer_request();state_log(ok?"[menu] foreground transfer requested\n":"[menu] transfer request failed\n");QuickMenuRebornSetWidgetLabel(id,ok?"Discord - Close menu to transfer":"Discord - Transfer request failed");}
+    }else if(tpc_fg_status()==2&&current_owner()==VP_DISCORD){int ok=tpc_fg_transfer_request();state_log(ok?"[menu] foreground transfer requested\n":"[menu] transfer request failed\n");QuickMenuRebornSetWidgetLabel(id,ok?"Discord - Close menu to transfer":"Discord - Transfer request failed");}
     else on_load(id);
 }
+static void probe_load(const char *id){
+    unsigned owner=current_owner();
+    const char *label=__atomic_load_n(&probe_owner,__ATOMIC_ACQUIRE)?"VitaParty - Measuring RAM":party_exists(ACTIVE)||fresh_request()?"VitaParty - Call busy":owner==VP_FLUXER?"VitaParty - Test Fluxer RAM":owner==VP_DISCORD?"VitaParty - Test Discord RAM":owner==VP_BASELINE?"VitaParty - Test baseline RAM":"VitaParty - Close other app";
+    QuickMenuRebornSetWidgetLabel(id,label);
+}
+static void probe_press(const char *id,SceInt32 hash,SceInt32 event,void *user){
+    (void)hash;(void)event;(void)user;
+    unsigned owner=current_owner(),expected=0;
+    if(owner&&__atomic_load_n(&loader_state,__ATOMIC_ACQUIRE)&&!party_exists(ACTIVE)&&!fresh_request()&&__atomic_compare_exchange_n(&probe_owner,&expected,owner,0,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE)){
+        state_log("[shared] explicitly requested RAM diagnostic\n");
+    }
+    probe_load(id);
+}
 static void cleanup(void){
+    if(probe_button){QuickMenuRebornUnregisterWidget(PROBE_BTN);probe_button=0;}
     if(button){QuickMenuRebornUnregisterWidget(BTN);button=0;}
     if(separator){QuickMenuRebornRemoveSeparator(SEP);separator=0;}
 }
 int module_start(SceSize argc,const void *args){
     (void)argc;(void)args;
-    separator=0;button=0;
+    separator=0;button=0;probe_button=0;
     if(party_boot(EARLY,LOG,"quickmenu-qmr")<0)return SCE_KERNEL_START_FAILED;
     /* V2.5 source declares int but does not return values on these paths.
        Do not mistake indeterminate registers for a failure. */
@@ -154,6 +205,10 @@ int module_start(SceSize argc,const void *args){
     QuickMenuRebornSetWidgetLabel(BTN,"Discord - No active call");
     QuickMenuRebornAssignOnLoadHandler(on_load,BTN);
     QuickMenuRebornRegisterEventHanlder(BTN,0x10000008,on_press,NULL);
+    if(QuickMenuRebornRegisterWidget(PROBE_BTN,NULL,0)){
+        probe_button=1;QuickMenuRebornSetWidgetSize(PROBE_BTN,520,75,0,0);QuickMenuRebornSetWidgetColor(PROBE_BTN,1,1,1,1);
+        QuickMenuRebornSetWidgetLabel(PROBE_BTN,"VitaParty - Test RAM");QuickMenuRebornAssignOnLoadHandler(probe_load,PROBE_BTN);QuickMenuRebornRegisterEventHanlder(PROBE_BTN,0x10000008,probe_press,NULL);
+    }
     __atomic_store_n(&loader_state,1,__ATOMIC_RELEASE);
     loader=sceKernelCreateThread("TPCVoiceLoader",load_voice,0x10000100,0x8000,0,0,NULL);
     if(loader<0||sceKernelStartThread(loader,0,NULL)<0){if(loader>=0)sceKernelDeleteThread(loader);loader=-1;__atomic_store_n(&loader_state,0,__ATOMIC_RELEASE);state_log("[loader] thread failed\n");}
