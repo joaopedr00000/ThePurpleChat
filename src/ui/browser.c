@@ -380,7 +380,8 @@ static char s_call_zoom[24],s_call_zoom_channel[24],s_call_tile_ids[12][24];
 static void call_zoom_toggle(int i){if(i<0||i>=12||!s_call_tile_ids[i][0])return;if(!strcmp(s_call_zoom,s_call_tile_ids[i]))s_call_zoom[0]=0;else snprintf(s_call_zoom,sizeof s_call_zoom,"%s",s_call_tile_ids[i]);}
 static bool s_call_controls,s_pad_options;
 static int s_call_control,s_pad_option_sel;
-static int s_call_control_rect[5][4],s_pad_option_rect[6][4];
+static int s_call_control_rect[5][4],s_pad_option_rect[7][4];
+static char s_last_rail_tap[24];static long long s_last_rail_at;
 #define CALL_COMPACT_H 176
 static int s_call_compact_rect[4],s_call_compact_buttons[4][4];
 static int s_call_tiles[12][4],s_call_gains[12][4],s_call_mutes[12][4];
@@ -2794,7 +2795,7 @@ static void menu_react(int idx)
 static bool pad_has_call_option(void){
     return voice_active()||(s_have_open&&(s_open_ch.type==CH_DM||s_open_ch.type==CH_GROUP_DM));
 }
-static int pad_options_count(void){return (pad_has_call_option()?5:4)+(s_have_open?1:0);}
+static int pad_options_count(void){return (pad_has_call_option()?5:4)+(s_have_open?2:0);}
 static int pad_option_action(int row){return row+(pad_has_call_option()?0:1);}
 static void pad_options_open(void){s_pad_options=true;s_pad_option_sel=0;}
 static void pad_options_activate(int row){
@@ -2810,6 +2811,7 @@ static void pad_options_activate(int row){
     else if(action==3)inbox_open(1);
     else if(action==4)s_channels_collapsed=!s_channels_collapsed;
     else if(action==5){s_attach_open=1;s_attach_sel=0;}
+    else if(action==6&&s_have_open){channel c=s_open_ch;open_channel(&c);set_toast(TR("Refreshing conversation","Atualizando conversa"));}
 }
 static int bg_handoff_armed,bg_handoff_requested;
 bool browser_wants_background_voice(void){int r=bg_handoff_requested;bg_handoff_requested=0;return !!r;}
@@ -3601,6 +3603,10 @@ void browser_touch(int x, int y, int dy, bool tap)
                     int cy = RAIL_G0 + slot * RAIL_PITCH - s_rail_scroll;
                     if (cy>=76&&cy<=SCREEN_H-112&&y > cy - 28 && y < cy + 28) {
                         int gi=rail_items[slot].gi;if(gi<0){int f=rail_items[slot].folder;folder_toggle(rail_folders[f].id);set_toast(rail_folders[f].name[0]?rail_folders[f].name:TR("Server folder","Pasta de servidores"));return;}
+                        char gid[24]="";store_lock();int gc=0;guild *gg=store_guilds(&gc);if(gi>=0&&gi<gc)snprintf(gid,24,"%s",gg[gi].id);store_unlock();
+                        long long tick=now_ms();
+                        if(gid[0]&&!strcmp(s_last_rail_tap,gid)&&tick>=s_last_rail_at&&tick-s_last_rail_at<=550){s_last_rail_tap[0]=0;open_serverinfo(gid);return;}
+                        snprintf(s_last_rail_tap,24,"%s",gid);s_last_rail_at=tick;
                         if (s_guild != gi) { s_guild = gi; s_chan_sel = 0;
                                              s_side_scroll = 0; s_pending_open = true; }
                         break;
@@ -5573,7 +5579,8 @@ done:
     mbedtls_platform_zeroize(confirm,sizeof confirm);s_vault_mode=tokenstore_protection();
 }
 static void settings_action(int id,int x,int tap){
-    if(id==SA_NAME)settings_edit_name();
+    if(id==70||id==71){g_settings.theme=id-70;theme_set(g_settings.theme);settings_save();}
+    else if(id==SA_NAME)settings_edit_name();
     else if(id==SA_AVATAR)settings_change_avatar();
     else if(id==SA_CAMERA_TEST){if(voice_active()||voice_mic_test_active())set_toast(TR("Leave call or stop test first","Saia da chamada ou pare o teste primeiro"));else if(tap)camera_preview_lab();}
     else if(id==SA_CAMERA_DEVICE){g_settings.camera_device^=1;settings_save();}
@@ -5780,6 +5787,14 @@ static void draw_settings(void){
         return;
     }
     if(s_settings_page==7){ui_text_wrapped(cx,92,FS_BODY,COL_TEXT,TR("Sign out of the current account?","Sair da conta atual?"),cw,FS_BODY+6);setting_button(SA_LOGOUT,cx,170,cw,56,TR("Log out","Sair da conta"),COL_RED,COL_WHITE);return;}
+    if(s_settings_page==3){
+        ui_text_bold_clip(cx,82,FS_BODY,COL_TEXT_BRIGHT,TR("Choose theme","Escolher tema"),cw);
+        int half=(cw-12)/2;
+        setting_button(70,cx,120,half,72,TR("Dark","Escuro"),!g_settings.theme?COL_BLURPLE:COL_ELEVATED,COL_TEXT_BRIGHT);
+        setting_button(71,cx+half+12,120,cw-half-12,72,TR("Light","Claro"),g_settings.theme?COL_BLURPLE:COL_ELEVATED,COL_TEXT_BRIGHT);
+        setting_button(SA_PREF+1,cx,214,cw,64,TR("Change accent color","Alterar cor de destaque"),COL_ELEVATED,COL_TEXT_BRIGHT);
+        ui_rounded_rect(cx+cw-90,230,64,32,6,COL_BLURPLE);return;
+    }
     const char *names[]={TR("Theme","Tema"),TR("Accent","Cor de destaque"),TR("UI scale","Escala da interface"),TR("Density","Densidade"),TR("Clock","Relógio"),TR("Open To","Abrir em"),TR("Low Battery","Economia de bateria"),TR("Language","Idioma"),TR("Mute message sounds","Silenciar sons de mensagens"),TR("Performance monitor","Monitor de desempenho")};
     const char *fs[]={TR("Small","Pequena"),TR("Medium","Média"),TR("Large","Grande")};
     const char *val[]={g_settings.theme?TR("Light","Claro"):TR("Dark","Escuro"),"",fs[g_settings.font_size%3],g_settings.density?TR("Compact","Compacto"):TR("Cozy","Confortável"),g_settings.clock_24h?TR("24-hour","24 horas"):TR("12-hour","12 horas"),g_settings.open_last?TR("Last channel","Último canal"):TR("Home","Início"),g_settings.low_battery?TR("On","Sim"):TR("Off","Não"),vd_lang_name(g_settings.language),g_settings.mute_message_sounds?TR("On","Sim"):TR("Off","Não"),g_settings.perf_overlay?TR("On","Sim"):TR("Off","Não")};
@@ -6765,15 +6780,15 @@ static void draw_pad_options(void){
     ui_text_bold(238,57,FS_TITLE,COL_TEXT_BRIGHT,TR("Options","Opções"));
     int n=pad_options_count();
     if(s_pad_option_sel>=n)s_pad_option_sel=n-1;
-    const char *labels[]={voice_active()?TR("Voice chat card","Cartão da chamada"):TR("Start voice chat","Iniciar chamada de voz"),TR("Settings","Configurações"),TR("Friends","Amigos"),TR("Notifications","Notificações"),TR("Show / hide channels","Mostrar / ocultar canais"),TR("Attach file","Anexar arquivo")};
-    const phosphor_icon icons[]={PI_PHONE,PI_GEAR,PI_USERS,PI_CHAT_CIRCLE,PI_LIST,PI_IMAGE};
+    const char *labels[]={voice_active()?TR("Voice chat card","Cartão da chamada"):TR("Start voice chat","Iniciar chamada de voz"),TR("Settings","Configurações"),TR("Friends","Amigos"),TR("Notifications","Notificações"),TR("Show / hide channels","Mostrar / ocultar canais"),TR("Attach file","Anexar arquivo"),TR("Refresh conversation","Atualizar conversa")};
+    const phosphor_icon icons[]={PI_PHONE,PI_GEAR,PI_USERS,PI_CHAT_CIRCLE,PI_LIST,PI_IMAGE,PI_CHAT_CIRCLE};
     memset(s_pad_option_rect,0,sizeof s_pad_option_rect);
     for(int i=0;i<n;i++){
-        int action=pad_option_action(i),y=110+i*56;
-        int *r=s_pad_option_rect[i];r[0]=234;r[1]=y;r[2]=492;r[3]=48;
+        int action=pad_option_action(i),y=100+i*49;
+        int *r=s_pad_option_rect[i];r[0]=234;r[1]=y;r[2]=492;r[3]=43;
         ui_rounded_rect(r[0],r[1],r[2],r[3],8,i==s_pad_option_sel?COL_SELECTED:COL_CHAT);
         if(i==s_pad_option_sel)focus_outline(r);
-        pi_draw(icons[action],260,y+24,24,COL_TEXT_BRIGHT);
+        pi_draw(icons[action],260,y+21,24,COL_TEXT_BRIGHT);
         ui_text_clip(286,y+13,FS_BODY,COL_TEXT_BRIGHT,labels[action],426);
     }
     ui_text_clip(238,461,FS_SMALL,COL_TEXT_MUTED,TR("X: confirm | O: back","X: confirmar | O: voltar"),480);

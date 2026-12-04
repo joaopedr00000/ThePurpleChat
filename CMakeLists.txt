@@ -112,7 +112,7 @@ execute_process(COMMAND git -c safe.directory=${CMAKE_SOURCE_DIR} rev-parse --sh
 if(NOT TPC_REVISION MATCHES "^[0-9a-f]+$")
   set(TPC_REVISION "unknown")
 endif()
-target_compile_definitions(${PROJECT_NAME} PRIVATE APP_TITLEID="${VITA_TITLEID}" APP_VERSION="${VITA_VERSION}" APP_RELEASE="1.0.1-beta.2" APP_REVISION="${TPC_REVISION}")
+target_compile_definitions(${PROJECT_NAME} PRIVATE APP_TITLEID="${VITA_TITLEID}" APP_VERSION="${VITA_VERSION}" APP_RELEASE="1.0.1-beta.3" APP_REVISION="${TPC_REVISION}")
 
 if(CORDLESS_AUTOEXIT)
   target_compile_definitions(${PROJECT_NAME} PRIVATE CORDLESS_AUTOEXIT=1)
@@ -333,6 +333,7 @@ vita_create_vpk(${PROJECT_NAME}.vpk ${VITA_TITLEID} ${PROJECT_NAME}.self
   FILE    third_party/licenses/Phosphor.txt data/licenses/Phosphor.txt
   FILE    third_party/licenses/NanoSVG.txt data/licenses/NanoSVG.txt
   FILE    third_party/licenses/QuickMenuReborn.txt data/licenses/QuickMenuReborn.txt
+  FILE third_party/licenses/VitaFlux-MIT.txt data/licenses/VitaFlux-MIT.txt
   FILE    third_party/minih264-LICENSE.txt data/licenses/minih264.txt
 )
 
