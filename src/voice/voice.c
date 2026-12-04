@@ -518,7 +518,7 @@ retry:
     // wait for the main gateway to deliver the voice server assignment
     int64_t start = now_ms();
     while(s_run&&(!__atomic_load_n(&s_have_server,__ATOMIC_ACQUIRE)||!__atomic_load_n(&s_have_state,__ATOMIC_ACQUIRE))){
-        if (now_ms() - start > 10000) { console_logf("[voice] assignment timeout: state=%d server=%d",s_have_state,s_have_server);s_status="Voice assignment timeout"; goto done; }
+        if (now_ms() - start > 10000) { console_logf("[voice] assignment timeout: state=%d server=%d",s_have_state,s_have_server);s_status="Voice assignment timeout";recover=had_call; goto done; }
         sceKernelDelayThread(30 * 1000);
     }
     if (!s_run) goto done;
@@ -535,7 +535,7 @@ retry:
     net_lock();
     ws_client *ws = ws_open(url, s_cacert, "https://discord.com", NULL);
     net_unlock();
-    if (!ws) { s_status = "Voice failed"; console_logf("[voice] ws connect failed"); goto done; }
+    if (!ws) { s_status = "Voice failed"; recover=had_call;console_logf("[voice] ws connect failed"); goto done; }
     s_vws = ws;
 
 #if VOICE_DAVE_ENABLE
@@ -557,7 +557,7 @@ retry:
     int close_code=0;
     while (s_run) {
         if(!net_is_connected()){recover=1;s_status="Wi-Fi lost";break;}
-        if(!s_connected&&now_ms()-handshake_start>30000){console_logf("[voice] transport handshake timeout");s_status="Voice handshake timeout";break;}
+        if(!s_connected&&now_ms()-handshake_start>30000){console_logf("[voice] transport handshake timeout");s_status="Voice handshake timeout";recover=had_call;break;}
         /* Only continuous loss of authenticated media can time out. A normal
          * MLS transition late in a call must not reuse the initial deadline. */
         if(s_connected&&!s_media_ready){
@@ -718,6 +718,7 @@ done:
     store_lock();ringback_stop_locked();store_unlock();
     if(s_run&&s_active&&(recover||!net_is_connected())&&retries<3){
         retries++;console_logf("[voice] reconnect attempt=%d",retries);s_status="Reconnecting (muted)";voice_audio_set_muted(1);s_mute_before_deaf=1;
+        int64_t backoff=now_ms()+(1000LL<<(retries-1));while(s_run&&now_ms()<backoff)sceKernelDelayThread(100000);
         int64_t deadline=now_ms()+60000;while(s_run&&now_ms()<deadline&&(!net_is_connected()||strcmp(gateway_status(),"Connected")))sceKernelDelayThread(250000);
         if(s_run&&net_is_connected()&&!strcmp(gateway_status(),"Connected")){s_have_server=s_have_state=s_have_secret=s_media_ready=0;s_ring_private=0;gateway_voice_update(s_guild,s_chan);goto retry;}
     }

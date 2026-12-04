@@ -22,6 +22,7 @@ typedef struct {
     int audio_prefs_version;
     int noise_reduction, push_to_talk, mic_sensitivity, perf_overlay;
     int echo_cancel;
+    int camera_mirror,camera_device;
 } app_settings;
 
 extern app_settings g_settings;

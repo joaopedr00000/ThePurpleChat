@@ -211,13 +211,14 @@ bool camera_capture(unsigned char **out, int *out_len)
 #define LAB_Y (LAB_W*LAB_H)
 #define LAB_U (LAB_Y/4)
 static unsigned char lab_clip(int v){return v<0?0:v>255?255:(unsigned char)v;}
-static void lab_convert(vita2d_texture *tex,const unsigned char *src){
+static void lab_convert(vita2d_texture *tex,const unsigned char *src,int mirror){
     unsigned char *dst=vita2d_texture_get_datap(tex);
     unsigned stride=vita2d_texture_get_stride(tex);
     for(int y=0;y<LAB_H;y++)for(int x=0;x<LAB_W;x++){
-        int c=(int)src[y*LAB_W+x]-16;
-        int u=(int)src[LAB_Y+(y/2)*(LAB_W/2)+x/2]-128;
-        int v=(int)src[LAB_Y+LAB_U+(y/2)*(LAB_W/2)+x/2]-128;
+        int sx=mirror?LAB_W-1-x:x;
+        int c=(int)src[y*LAB_W+sx]-16;
+        int u=(int)src[LAB_Y+(y/2)*(LAB_W/2)+sx/2]-128;
+        int v=(int)src[LAB_Y+LAB_U+(y/2)*(LAB_W/2)+sx/2]-128;
         if(c<0)c=0;
         unsigned char *p=dst+y*stride+x*4;
         p[0]=lab_clip((298*c+409*v+128)>>8);
@@ -235,7 +236,7 @@ void camera_preview_lab(void){
     H264E_persist_t *enc=NULL;H264E_scratch_t *scratch=NULL;
     if(tex&&H264E_sizeof(&cfg,&ep,&sp)==0&&ep>0&&sp>0&&ep<=4*1024*1024&&sp<=4*1024*1024){enc=malloc((size_t)ep);scratch=malloc((size_t)sp);if(!enc||!scratch||H264E_init(enc,&cfg)){free(enc);free(scratch);enc=NULL;scratch=NULL;}}
     console_logf("[video-lab] H264 available=%d persist=%d scratch=%d",enc!=NULL,ep,sp);
-    int dev=SCE_CAMERA_DEVICE_FRONT,opened=0,started=0,rc=tex?0:-1,frames=0,errors=0,have=0,change=1;
+    int dev=g_settings.camera_device?SCE_CAMERA_DEVICE_BACK:SCE_CAMERA_DEVICE_FRONT,opened=0,started=0,rc=tex?0:-1,frames=0,errors=0,have=0,change=1;
     if(!tex)console_logf("[video-lab] allocation failed rc=%d",(int)mem);
     SceCtrlData pad={0};sceCtrlPeekBufferPositive(0,&pad,1);unsigned prev=pad.buttons;
     int prev_touch=1;
@@ -266,7 +267,7 @@ void camera_preview_lab(void){
             last_read=now;SceCameraRead rd={0};rd.size=sizeof rd;rd.mode=1;
             rc=sceCameraRead(dev,&rd);
             if(rc>=0&&rd.frame!=last_frame){
-                vita2d_wait_rendering_done();lab_convert(tex,raw);last_frame=rd.frame;frames++;have=1;
+                vita2d_wait_rendering_done();lab_convert(tex,raw,g_settings.camera_mirror&&dev==SCE_CAMERA_DEVICE_FRONT);last_frame=rd.frame;frames++;have=1;
                 if(enc&&scratch){H264E_io_yuv_t yuv={{raw,(unsigned char*)raw+LAB_Y,(unsigned char*)raw+LAB_Y+LAB_U},{LAB_W,LAB_W/2,LAB_W/2}};
                     H264E_run_param_t run={0};run.encode_speed=H264E_SPEED_FASTEST;run.desired_frame_bytes=1800;run.qp_min=22;run.qp_max=48;run.frame_type=force_key?H264E_FRAME_TYPE_KEY:H264E_FRAME_TYPE_DEFAULT;
                     unsigned char *coded=NULL;int n=0;int er=H264E_encode(enc,scratch,&run,&yuv,&coded,&n);

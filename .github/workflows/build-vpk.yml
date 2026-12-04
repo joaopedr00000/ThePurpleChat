@@ -18,6 +18,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
       - run: sudo apt-get update -qq && sudo apt-get install -y libmbedtls-dev
       - run: bash tests/host_storage.sh
+      - run: cc -std=c11 -Wall -Wextra -Werror -Isrc/ui tests/fluxer_call_grid_test.c -o /tmp/tpc-call-grid && /tmp/tpc-call-grid
       - run: cc -std=c11 -Wall -Wextra -Werror -Isrc -Itests/clipboard_stubs tests/clipboard_test.c src/util/clipboard.c -o /tmp/tpc-clipboard && /tmp/tpc-clipboard
       - run: cc -std=c11 -Isrc -Itests/dm_stubs tests/dm_store_test.c src/model/store.c -o /tmp/tpc-dm-store && /tmp/tpc-dm-store
       - run: bash tests/host_vault.sh
