@@ -34,6 +34,7 @@ int  voice_join(const char *guild_id, const char *channel_id,
 void voice_leave(void);
 int voice_join_private(const char *channel_id,const char *token,const char *cacert_path);
 int voice_media_ready(void);
+int voice_e2ee_state(void); /* 0 inactive, 1 negotiating, 2 authenticated keys, 3 unavailable */
 void voice_set_muted(int muted);
 void voice_set_deafened(int deafened);
 int voice_deafened(void);

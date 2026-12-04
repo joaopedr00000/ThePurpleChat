@@ -1,0 +1,47 @@
+name: Publish Beta 3 verified candidate
+on:
+  push:
+    branches: ['security/beta3-candidate']
+    paths: ['.github/workflows/publish-beta3.yml']
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: publish-beta3
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TARGET: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Verify exact candidate before publication
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GH_REPO" = joaopedr00000/ThePurpleChat
+          test "$(git rev-parse HEAD)" = "$TARGET"
+          test "$(gh api "repos/$GH_REPO/git/ref/heads/security/beta3-candidate" --jq .object.sha)" = "$TARGET"
+          for ((i=0;i<130;i++)); do
+            builds=$(gh api "repos/$GH_REPO/actions/workflows/build-vpk.yml/runs?head_sha=$TARGET&event=push&per_page=10")
+            checks=$(gh api "repos/$GH_REPO/actions/workflows/security-analysis.yml/runs?head_sha=$TARGET&event=push&per_page=10")
+            b=$(jq -r '.workflow_runs[0].id // empty' <<<"$builds")
+            bc=$(jq -r '.workflow_runs[0].conclusion // empty' <<<"$builds")
+            sc=$(jq -r '.workflow_runs[0].conclusion // empty' <<<"$checks")
+            if [[ "$bc" = success && "$sc" = success && -n "$b" ]]; then break; fi
+            if [[ -n "$bc" && "$bc" != success ]] || [[ -n "$sc" && "$sc" != success ]]; then echo "Candidate checks failed"; exit 1; fi
+            sleep 20
+          done
+          test "$bc:$sc" = success:success
+          test "$(gh api "repos/$GH_REPO/git/ref/heads/security/beta3-candidate" --jq .object.sha)" = "$TARGET"
+          gh run download "$b" -n ThePurpleChat -D release-assets
+          cd release-assets
+          sha256sum -c ThePurpleChat.sha256
+          mv ThePurpleChat.vpk ThePurpleChat-1.0.1-beta.3.vpk
+          sha256sum ThePurpleChat-1.0.1-beta.3.vpk > ThePurpleChat-1.0.1-beta.3.sha256
+          cp build/sbom.cdx.json ThePurpleChat-1.0.1-beta.3.sbom.cdx.json
+          gh release create v1.0.1-beta.3 ThePurpleChat-1.0.1-beta.3.vpk ThePurpleChat-1.0.1-beta.3.sha256 ThePurpleChat-1.0.1-beta.3.sbom.cdx.json --target "$TARGET" --prerelease --title "ThePurpleChat — 1.0.1 Beta 3" --notes-file ../docs/releases/1.0.1-beta.3.md

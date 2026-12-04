@@ -387,6 +387,8 @@ static int s_call_compact_rect[4],s_call_compact_buttons[4][4];
 static int s_call_tiles[12][4],s_call_gains[12][4],s_call_mutes[12][4];
 static bool call_compact_touch(int x,int y,bool tap);
 static void draw_call_compact(int x,int w);
+static const char *call_e2ee_label(void);
+static unsigned call_e2ee_color(void);
 static void draw_pad_options(void);
 static void icon_reset(void);
 static bool call_compact_visible(void);
@@ -5752,7 +5754,7 @@ static void draw_settings(void){
         ui_text_clip(cx,290,FS_SMALL,COL_TEXT_MUTED,TR("TLS 1.2+ / certificate and hostname required","TLS 1.2+ / certificado e domínio obrigatórios"),cw);
         char status[128];snprintf(status,sizeof status,TR("Gateway: %s | Voice: %s","Gateway: %s | Voz: %s"),gateway_status(),voice_active()?voice_status():TR("Inactive","Inativa"));
         ui_text_clip(cx,322,FS_SMALL,COL_TEXT_MUTED,status,cw);
-        ui_text_clip(cx,354,FS_SMALL,COL_TEXT_MUTED,voice_media_ready()?TR("Voice media keys ready","Chaves de mídia de voz prontas"):TR("Voice media keys not ready","Chaves de mídia de voz não prontas"),cw);
+        ui_text_clip(cx,354,FS_SMALL,COL_TEXT_MUTED,call_e2ee_label(),cw);
 #if VD_UNSAFE_VPK
         ui_text_clip(cx,386,FS_SMALL,COL_TEXT_MUTED,TR("VPK: elevated permissions","VPK: permissões elevadas"),cw);
 #else
@@ -6668,6 +6670,8 @@ static bool call_compact_touch(int x,int y,bool tap){
     }
     return true;
 }
+static const char *call_e2ee_label(void){switch(voice_e2ee_state()){case 2:return TR("E2EE: keys established","E2EE: chaves estabelecidas");case 1:return TR("E2EE: negotiating / rekeying","E2EE: negociando / renovando");case 3:return TR("E2EE unavailable","E2EE indisponível");default:return TR("E2EE: no active call","E2EE: sem chamada ativa");}}
+static unsigned call_e2ee_color(void){int s=voice_e2ee_state();return s==2?COL_GREEN:s==3?COL_RED:COL_TEXT_MUTED;}
 static void draw_call_compact(int x,int w){
     if(w<160)return;
     int y=TOPBAR_H+1,cx=x+w/2;
@@ -6676,7 +6680,8 @@ static void draw_call_compact(int x,int w){
     const char *status=voice_outgoing_waiting()?TR("Calling...","Chamando..."):voice_media_ready()?TR("Voice connected","Chamada conectada"):voice_status();
     char status_clock[160];
     if(voice_clock_started()){unsigned sec=voice_elapsed_seconds();snprintf(status_clock,sizeof status_clock,"%s | %s%02u:%02u",status,voice_clock_global()?"":TR("Local ","Local "),sec/60,sec%60);status=status_clock;}
-    call_center_text(cx,y+5,FS_TINY,COL_TEXT_MUTED,status,w-12);
+    call_center_text(cx,y+3,FS_TINY,COL_TEXT_MUTED,status,w-12);
+    call_center_text(cx,y+19,FS_TINY,call_e2ee_color(),call_e2ee_label(),w-12);
     call_tile tiles[12];int n=call_tiles(voice_channel_id(),tiles,12);
     int shown=n>4?4:n,step=w/(shown?shown:1);if(step>100)step=100;
     for(int i=0;i<shown;i++){
@@ -6700,6 +6705,8 @@ static void draw_call_panel(void){
     char clock_status[160];
     if(voice_clock_started()){unsigned sec=voice_elapsed_seconds();if(sec>=3600)snprintf(clock_status,sizeof clock_status,"%s | %u:%02u:%02u",call_status,sec/3600,(sec/60)%60,sec%60);else snprintf(clock_status,sizeof clock_status,"%s | %02u:%02u",call_status,sec/60,sec%60);call_status=clock_status;}
     ui_text_clip(24,52,FS_BODY,COL_TEXT_MUTED,call_status,SCREEN_W-244);
+    pi_draw(PI_SHIELD,33,78,18,call_e2ee_color());
+    ui_text_clip(49,69,FS_TINY,call_e2ee_color(),call_e2ee_label(),SCREEN_W-240);
     if(voice_media_ready()){ui_rounded_rect(704,10,168,44,9,COL_ELEVATED);ui_text_clip(714,23,FS_SMALL,COL_TEXT_BRIGHT,TR("Lock screen","Bloquear tela"),148);}
     ui_rounded_rect(SCREEN_W-76,10,60,44,9,COL_ELEVATED);pi_draw(PI_CARET_LEFT,SCREEN_W-46,32,26,COL_TEXT_BRIGHT);
     int ping=voice_ping_ms();char quality[96];if(ping>=0)snprintf(quality,sizeof quality,"RTT %d ms",ping);else snprintf(quality,sizeof quality,"RTT --");

@@ -139,7 +139,7 @@ static uint64_t str_to_u64(const char *s)
 static struct { unsigned ssrc; char uid[24]; } s_ssrc_map[VOICE_SSRC_MAP_N];
 static unsigned dave_key_revision(void){return __atomic_load_n(&s_media_ready,__ATOMIC_ACQUIRE)?__atomic_load_n(&s_key_revision,__ATOMIC_ACQUIRE):0;}
 static void dave_media_pause(void){__atomic_store_n(&s_media_ready,0,__ATOMIC_RELEASE);__atomic_add_fetch(&s_key_revision,1,__ATOMIC_ACQ_REL);}
-static void dave_media_resume(void){__atomic_store_n(&s_media_ready,1,__ATOMIC_RELEASE);}
+static void dave_media_resume(void){if(s_dave&&dave_established(s_dave)&&s_dave_ver>=1&&s_dave_ver<=DAVE_PROTOCOL_VERSION){__atomic_store_n(&s_media_ready,1,__ATOMIC_RELEASE);console_logf("[dave] authenticated media keys established");}else dave_media_pause();}
 
 static void dave_note_speaker(json_t *d)
 {
@@ -201,10 +201,18 @@ static void voice_start_clock(void){
 }
 int voice_session_running(void){return s_active&&s_run;}
 int         voice_connected(void)  { return s_connected; }
-int voice_media_ready(void){return s_media_ready&&s_connected;}
+int voice_media_ready(void){return __atomic_load_n(&s_media_ready,__ATOMIC_ACQUIRE)&&s_connected&&voice_active();}
+int voice_e2ee_state(void){
+    if(!voice_active())return 0;
+#if VOICE_DAVE_ENABLE
+    return voice_media_ready()?2:1;
+#else
+    return 3;
+#endif
+}
 int voice_deafened(void){return voice_audio_deafened();}
 void voice_set_muted(int muted){
-    if(voice_deafened()&&!muted)return;
+    if(!muted&&(voice_deafened()||!voice_media_ready()))return;
     int changed=voice_audio_muted()!=!!muted;
     voice_audio_set_muted(muted);
     gateway_voice_set_flags(muted,voice_deafened());
@@ -694,6 +702,9 @@ retry:
         }
     }
 
+#if VOICE_DAVE_ENABLE
+    dave_media_pause();
+#endif
     voice_audio_stop();
     s_vws = NULL;
 #if VOICE_DAVE_ENABLE
@@ -706,6 +717,9 @@ retry:
     net_unlock();
 
 done:
+#if VOICE_DAVE_ENABLE
+    dave_media_pause();
+#endif
     voice_audio_stop();
     s_vws = NULL;
 #if VOICE_DAVE_ENABLE

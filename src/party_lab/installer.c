@@ -139,12 +139,10 @@ int party_installer_enabled(void){
 }
 void party_installer_screen(int force){
     if(!force)return; /* Public beta: never install or update on startup. */
-    if(!force&&stat_path(MARK)!=0)return;
     sceTouchSetSamplingState(SCE_TOUCH_PORT_FRONT,SCE_TOUCH_SAMPLING_STATE_START);
     /* This is a lab installer, not the completed voice feature. */
     int result=-999,finished=0,reboot_rc=0;unsigned prev=0;int touch_prev=0,armed=0;
-    /* Prior opt-in authorizes replacing only the bundled VitaParty files on new versions. */
-    if(!force&&stat_path(OPTIN)==1){result=install();finished=1;if(result>=0)mark_seen();}
+    /* Only a fresh explicit confirmation in Settings authorizes installation. */
     for(;;){
         SceCtrlData p={0};sceCtrlPeekBufferPositive(0,&p,1);
         unsigned press=p.buttons&~prev;prev=p.buttons;

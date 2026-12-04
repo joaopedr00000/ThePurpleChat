@@ -685,8 +685,8 @@ int main(void)
     }
     #ifdef TPC_INTEGRATED_BG
     tpc_fg_publish(0);sceIoRemove(TPC_FG_TRANSFER);sceIoMkdir(BG4_DIR,0777);
-    bg_screen();
-    /* A dead or suspended service must not regain microphone access after UI restart. */
+    if(party_installer_enabled())bg_screen();
+    /* Never prompt for plugin installation on startup. Stop an old service if present. */
     if(bg4_exists(BG4_ACTIVE)){unsigned char one=1;bg4_write(BG4_STOP,&one,1);}
     #endif
     console_init(g_font);
