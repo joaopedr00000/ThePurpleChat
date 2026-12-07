@@ -15,14 +15,14 @@
 #include <mbedtls/platform_util.h>
 #include <stdio.h>
 #ifdef TPC_NATIVE_LAB
-#include <psp2/audioout.h>
+#include "bg_lab4/native_notification.h"
 #endif
 #ifdef TPC_NATIVE_LAB
 #define BG_HEAP_KIB 7168u
-static unsigned probe_frames,probe_errors,probe_mode;
+static unsigned probe_frames,probe_errors,probe_mode,probe_peak,probe_replays;
 static void native_heartbeat(uint64_t now){
  SceAppMgrBudgetInfo b={0};b.size=sizeof b;int rc=sceAppMgrGetBudgetInfo(&b);
- char line[192];int n=snprintf(line,sizeof line,"time_us=%llu rc=%d total_kib=%u free_kib=%u offline=%u frames=%u errors=%u e2ee=%d decoded=%u\n",(unsigned long long)now,rc,b.total_user_rw_mem/1024,b.free_user_rw/1024,__atomic_load_n(&probe_mode,__ATOMIC_RELAXED),__atomic_load_n(&probe_frames,__ATOMIC_RELAXED),__atomic_load_n(&probe_errors,__ATOMIC_RELAXED),voice_e2ee_state(),voice_audio_received());
+ char line[256];int n=snprintf(line,sizeof line,"time_us=%llu rc=%d total_kib=%u free_kib=%u mode=%u frames=%u errors=%u peak=%u replays=%u e2ee=%d decoded=%u\n",(unsigned long long)now,rc,b.total_user_rw_mem/1024,b.free_user_rw/1024,__atomic_load_n(&probe_mode,__ATOMIC_RELAXED),__atomic_load_n(&probe_frames,__ATOMIC_RELAXED),__atomic_load_n(&probe_errors,__ATOMIC_RELAXED),__atomic_load_n(&probe_peak,__ATOMIC_RELAXED),__atomic_load_n(&probe_replays,__ATOMIC_RELAXED),voice_e2ee_state(),voice_audio_received());
  if(n>0&&n<(int)sizeof line){SceUID f=sceIoOpen(BG4_DIR "/heartbeat.txt",SCE_O_WRONLY|SCE_O_CREAT|SCE_O_APPEND,0600);if(f>=0){sceIoWrite(f,line,n);sceIoSyncByFd(f,0);sceIoClose(f);}}
 }
 #else
@@ -54,19 +54,40 @@ static int monitor_worker(SceSize args,void *arg){
 }
 #ifdef TPC_NATIVE_LAB
 #define BG4_MAX_US 300000000ULL
-static int16_t probe_pcm[960];
-static int offline_probe(uint64_t deadline){
- int port=sceAudioOutOpenPort(SCE_AUDIO_OUT_PORT_TYPE_VOICE,960,48000,SCE_AUDIO_OUT_MODE_MONO);
- console_logf("[native-probe] VOICE open=%08x",(unsigned)port);if(port<0)return 0;
- const unsigned char mark=1;bg4_write(BG4_READY,&mark,1);
- unsigned phase=0,frames=0,errors=0;uint64_t next=0;
+static int16_t probe_pcm[2][PROBE_GRAIN] __attribute__((aligned(64)));
+static int offline_probe(uint64_t deadline,unsigned mode){
+ int type=mode==BG4_MAIN_PROBE?SCE_AUDIO_OUT_PORT_TYPE_MAIN:mode==BG4_BGM_PROBE?SCE_AUDIO_OUT_PORT_TYPE_BGM:SCE_AUDIO_OUT_PORT_TYPE_VOICE;
+ SceUID fd=probe_open_sample();
+ console_logf("[native-probe] message.pcm open=%08x mode=%u",(unsigned)fd,mode);
+ if(fd<0)return 0;
+ int port=sceAudioOutOpenPort(type,PROBE_GRAIN,48000,SCE_AUDIO_OUT_MODE_MONO);
+ console_logf("[native-probe] route=%d open=%08x",type,(unsigned)port);
+ if(port<0){sceIoClose(fd);return 0;}
+ int vol=probe_set_volume(port);
+ int len=sceAudioOutGetConfig(port,SCE_AUDIO_OUT_CONFIG_TYPE_LEN),rate=sceAudioOutGetConfig(port,SCE_AUDIO_OUT_CONFIG_TYPE_FREQ),format=sceAudioOutGetConfig(port,SCE_AUDIO_OUT_CONFIG_TYPE_MODE);
+ console_logf("[native-probe] volume_rc=%08x len=%d rate=%d mode=%d adopt=%d",(unsigned)vol,len,rate,format,sceAudioOutGetAdopt(type));
+ unsigned frames=0,errors=0,peak=0,replays=0,bank=0;uint64_t next_log=0,next_play=0;int ready=0;
+ if(vol<0||len!=PROBE_GRAIN||rate!=48000||format!=SCE_AUDIO_OUT_MODE_MONO)goto done;
  while(!bg4_stopping()&&sceKernelGetSystemTimeWide()<deadline){
-  uint64_t now=sceKernelGetSystemTimeWide();int beep=frames%100<12;
-  for(int j=0;j<960;j++){int x=(int)phase;probe_pcm[j]=beep?(int16_t)(((x<24000?x:48000-x)-12000)/16):0;phase=(phase+440)%48000;}
-  int rc=sceAudioOutOutput(port,probe_pcm);if(rc<0){errors++;sceKernelDelayThread(20000);}
-  frames++;__atomic_store_n(&probe_frames,frames,__ATOMIC_RELAXED);__atomic_store_n(&probe_errors,errors,__ATOMIC_RELAXED);if(now>=next){SceAppMgrBudgetInfo b={0};b.size=sizeof b;int br=sceAppMgrGetBudgetInfo(&b);console_logf("[native-probe] frames=%u errors=%u budget_rc=%d free_kib=%u",frames,errors,br,b.free_user_rw/1024);next=now+5000000ULL;}
+  uint64_t now=sceKernelGetSystemTimeWide();
+  int16_t *pcm=probe_pcm[bank++&1];memset(pcm,0,PROBE_BYTES);
+  if(now>=next_play){
+   if(fd<0){fd=probe_open_sample();if(fd<0){errors++;break;}}
+   int n=probe_read_frame(fd,pcm,&peak);
+   if(n<0){errors++;break;}
+   if(n==0){sceIoClose(fd);fd=-1;replays++;next_play=now+1500000ULL;}
+  }
+  int rc=sceAudioOutOutput(port,pcm);
+  if(rc<0){errors++;console_logf("[native-probe] output failed rc=%08x",(unsigned)rc);break;}
+  frames++;
+  __atomic_store_n(&probe_frames,frames,__ATOMIC_RELAXED);__atomic_store_n(&probe_errors,errors,__ATOMIC_RELAXED);__atomic_store_n(&probe_peak,peak,__ATOMIC_RELAXED);__atomic_store_n(&probe_replays,replays,__ATOMIC_RELAXED);
+  /* Acknowledgement only after nonzero PCM was submitted. */
+  if(!ready&&peak){const unsigned char mark=1;ready=bg4_write(BG4_READY,&mark,1);}
+  if(now>=next_log){SceAppMgrBudgetInfo b={0};b.size=sizeof b;int br=sceAppMgrGetBudgetInfo(&b);console_logf("[native-probe] route=%d frames=%u errors=%u peak=%u replays=%u adopt=%d budget_rc=%d free_kib=%u",type,frames,errors,peak,replays,sceAudioOutGetAdopt(type),br,b.free_user_rw/1024);next_log=now+1000000ULL;}
  }
- sceAudioOutReleasePort(port);console_logf("[native-probe] END frames=%u errors=%u",frames,errors);return 1;
+done:
+ if(fd>=0)sceIoClose(fd);sceAudioOutOutput(port,NULL);sceAudioOutReleasePort(port);
+ console_logf("[native-probe] END route=%d frames=%u errors=%u peak=%u replays=%u",type,frames,errors,peak,replays);return ready&&errors==0;
 }
 #endif
 #ifndef BG4_MAX_US
@@ -85,11 +106,11 @@ int main(void){
  SceAppMgrBudgetInfo budget={0};budget.size=sizeof budget;int brc=sceAppMgrGetBudgetInfo(&budget);
  console_logf("[bg-real] START budget_rc=%d total_kib=%u free_kib=%u heap_kib=%u",brc,budget.total_user_rw_mem/1024,budget.free_user_rw/1024,BG_HEAP_KIB);
  if(!bg4_read(BG4_REQUEST,&req,sizeof req)){console_logf("[bg4] no request");goto end;}
- if(sceIoRemove(BG4_REQUEST)<0||req.magic!=BG4_MAGIC||req.mic>2||req.ptt>1||req.deaf>1||start<req.issued||start-req.issued>30000000ULL||(req.mic!=BG4_SIM_MODE&&(!bg4_id(req.guild,1)||!bg4_id(req.channel,0)||!bg4_id(req.account,0)))||bg4_stopping()){console_logf("[bg4] invalid or expired request");goto end;}
+ if(sceIoRemove(BG4_REQUEST)<0||req.magic!=BG4_MAGIC||(req.mic>2&&req.mic!=BG4_MAIN_PROBE&&req.mic!=BG4_BGM_PROBE)||req.ptt>1||req.deaf>1||start<req.issued||start-req.issued>30000000ULL||(req.mic<BG4_SIM_MODE&&(!bg4_id(req.guild,1)||!bg4_id(req.channel,0)||!bg4_id(req.account,0)))||bg4_stopping()){console_logf("[bg4] invalid or expired request");goto end;}
  if(!bg4_write(BG4_ACTIVE,&start,sizeof start))goto end;
  const unsigned char mark=1;
 #ifdef TPC_NATIVE_LAB
- sceIoRemove(BG4_DIR "/heartbeat.txt");__atomic_store_n(&probe_mode,req.mic==BG4_SIM_MODE,__ATOMIC_RELAXED);
+ sceIoRemove(BG4_DIR "/heartbeat.txt");__atomic_store_n(&probe_mode,req.mic,__ATOMIC_RELAXED);
  if(brc<0||budget.total_user_rw_mem>16u*1024*1024){console_logf("[native] budget not verified or exceeds 16 MiB; aborting");goto end;}
 #endif
  __atomic_store_n(&monitor_run,1,__ATOMIC_RELEASE);
@@ -97,7 +118,7 @@ int main(void){
  if(monitor<0)goto end;
  if(sceKernelStartThread(monitor,0,NULL)<0){sceKernelDeleteThread(monitor);monitor=-1;goto end;}
  #ifdef TPC_NATIVE_LAB
- if(req.mic==BG4_SIM_MODE){ever_ready=offline_probe(deadline);goto end;}
+ if(req.mic>=BG4_SIM_MODE){ever_ready=offline_probe(deadline,req.mic);goto end;}
  #else
  if(req.mic>1)goto end;
  #endif

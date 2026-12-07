@@ -16,7 +16,7 @@ include("${VITASDK}/share/vita.cmake" REQUIRED)
 ## App identity ---------------------------------------------------------------
 set(VITA_APP_NAME  "VitaParty Native Lab")
 set(VITA_TITLEID   "TPCBG0011")
-set(VITA_VERSION   "01.65" CACHE STRING "Monotonic VPK APP_VER (NN.NN)")
+set(VITA_VERSION   "01.66" CACHE STRING "Monotonic VPK APP_VER (NN.NN)")
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_CXX_STANDARD 17)
@@ -112,7 +112,7 @@ execute_process(COMMAND git -c safe.directory=${CMAKE_SOURCE_DIR} rev-parse --sh
 if(NOT TPC_REVISION MATCHES "^[0-9a-f]+$")
   set(TPC_REVISION "unknown")
 endif()
-target_compile_definitions(${PROJECT_NAME} PRIVATE APP_TITLEID="${VITA_TITLEID}" APP_VERSION="${VITA_VERSION}" APP_RELEASE="native-bg-lab-1" APP_REVISION="${TPC_REVISION}")
+target_compile_definitions(${PROJECT_NAME} PRIVATE APP_TITLEID="${VITA_TITLEID}" APP_VERSION="${VITA_VERSION}" APP_RELEASE="native-bg-lab-3" APP_REVISION="${TPC_REVISION}")
 
 if(CORDLESS_AUTOEXIT)
   target_compile_definitions(${PROJECT_NAME} PRIVATE CORDLESS_AUTOEXIT=1)

@@ -18,4 +18,9 @@ with ZipFile(sys.argv[1]) as z:
  assert a['ATTRIBUTE']==16814080 and b['ATTRIBUTE']==528384
  for k in ('INSTALL_DIR_ADDCONT','INSTALL_DIR_SAVEDATA'):assert b[k]==b'TPCBG0011'
  assert not any(x.startswith('data/plugins/') for x in z.namelist())
+ pcm=z.read("data/sounds/message.pcm")
+ assert 1920<=len(pcm)<=48000*2*3 and len(pcm)%1920==0
+ peak=max(abs(x[0]) for x in struct.iter_unpack("<h",pcm))
+ assert peak>=1024, "Message notification has insufficient PCM amplitude"
+ print("Verified message PCM bytes/peak",len(pcm),peak)
  print("Verified independent native background pair, no SceShell plugins")
