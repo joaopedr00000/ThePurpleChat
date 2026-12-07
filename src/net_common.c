@@ -13,7 +13,9 @@
 #include <psp2/appmgr.h>
 
 // sceNet memory pool shared by all sockets (gateway WSS + image + REST).
-#ifdef TPC_BG_LAB4
+#if defined(TPC_NATIVE_LAB) && defined(TPC_BG_LAB4)
+#define NET_MEMPOOL_SIZE (2 * 1024 * 1024)
+#elif defined(TPC_BG_LAB4)
 #define NET_MEMPOOL_SIZE (3 * 1024 * 1024)
 #else
 #define NET_MEMPOOL_SIZE (6 * 1024 * 1024)

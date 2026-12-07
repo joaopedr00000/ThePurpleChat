@@ -7,7 +7,17 @@
 #include <psp2/kernel/threadmgr.h>
 
 // Global presence-map capacity (~156 bytes per entry).
+#if defined(TPC_NATIVE_LAB) && defined(TPC_BG_LAB4)
+#define PRESENCE_MAX 64
+#define USER_MAX 128
+#define ROLE_MAX 32
+#define NOTE_MAX 8
+#else
 #define PRESENCE_MAX 4096
+#define USER_MAX 2048
+#define ROLE_MAX 4096
+#define NOTE_MAX 256
+#endif
 
 typedef struct {
     guild   guilds[MAX_GUILDS];
@@ -44,11 +54,11 @@ typedef struct {
     // comes from the presence map below.
     member_row friends[MAX_FRIENDS];
     int        friend_count;
-    struct {char id[24],name[80],avatar[40];} users[2048];
+    struct {char id[24],name[80],avatar[40];} users[USER_MAX];
     unsigned users_count,users_next;
 
     // Global role map (ids are unique snowflakes).
-    struct { char id[24]; char name[40]; unsigned color; } roles[4096];
+    struct { char id[24]; char name[40]; unsigned color; } roles[ROLE_MAX];
     int        role_count;
 
     // Presence by user id, seeded from READY_SUPPLEMENTAL and updated by
@@ -61,7 +71,7 @@ typedef struct {
     int        blocked_count;
 
     // Personal notes on users (from READY `notes`, edited via the profile popout).
-    struct { char id[24]; char text[256]; } notes[256];
+    struct { char id[24]; char text[256]; } notes[NOTE_MAX];
     int        notes_count;
 
     // Saved sidebar order (guild ids) from the user's settings (guild_folders).
@@ -415,7 +425,7 @@ void store_add_role(const char *id, const char *name, unsigned rgb)
             snprintf(S->roles[i].name, 40, "%s", name ? name : "");
             S->roles[i].color = abgr; return;
         }
-    if (S->role_count >= 4096) return;
+    if (S->role_count >= ROLE_MAX) return;
     snprintf(S->roles[S->role_count].id, 24, "%s", id);
     snprintf(S->roles[S->role_count].name, 40, "%s", name ? name : "");
     S->roles[S->role_count].color = abgr;
@@ -510,8 +520,8 @@ void store_user_cache(const char *id,const char *name,const char *avatar){
     unsigned slot=S->users_count;
     for(unsigned i=0;i<S->users_count;i++)if(!strcmp(S->users[i].id,id)){slot=i;break;}
     if(slot==S->users_count){
-        if(S->users_count<2048)S->users_count++;
-        else slot=S->users_next++%2048;
+        if(S->users_count<USER_MAX)S->users_count++;
+        else slot=S->users_next++%USER_MAX;
         memset(&S->users[slot],0,sizeof S->users[slot]);
     }
     snprintf(S->users[slot].id,sizeof S->users[slot].id,"%s",id);

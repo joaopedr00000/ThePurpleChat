@@ -95,6 +95,8 @@ jobs:
             arm-vita-eabi-readelf -r build/discord > build/relocations.txt
             if [ "$3" = ON ]; then cmake --build build --target tpc_bg_service_self tpc_bg_param -j2; fi
             cmake --build build -j2
+            arm-vita-eabi-size build/tpc_bg_service > build/native-size.txt
+            arm-vita-eabi-readelf -l build/tpc_bg_service >> build/native-size.txt
             python3 scripts/generate_sbom.py build/sbom.cdx.json
           ' bash "$voice" "$unsafe" "$bg"
           test -s build/discord.vpk
@@ -102,8 +104,8 @@ jobs:
           expected_ver=$(sed -n 's/^VITA_VERSION:STRING=//p' build/CMakeCache.txt)
           [[ "$expected_ver" =~ ^[0-9]{2}\.[0-9]{2}$ ]]
           python3 scripts/verify_native_lab.py build/discord.vpk
-          cp build/discord.vpk VitaParty-Native-Lab1.vpk
-          sha256sum VitaParty-Native-Lab1.vpk > VitaParty-Native-Lab1.sha256
+          cp build/discord.vpk VitaParty-Native-Lab2.vpk
+          sha256sum VitaParty-Native-Lab2.vpk > VitaParty-Native-Lab2.sha256
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: failure()
         with:
@@ -112,9 +114,10 @@ jobs:
           if-no-files-found: ignore
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: VitaParty-Native-Lab1
+          name: VitaParty-Native-Lab2
           path: |
-            VitaParty-Native-Lab1.vpk
-            VitaParty-Native-Lab1.sha256
+            VitaParty-Native-Lab2.vpk
+            VitaParty-Native-Lab2.sha256
             build/sbom.cdx.json
+            build/native-size.txt
           if-no-files-found: error

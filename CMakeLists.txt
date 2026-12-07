@@ -16,7 +16,7 @@ include("${VITASDK}/share/vita.cmake" REQUIRED)
 ## App identity ---------------------------------------------------------------
 set(VITA_APP_NAME  "VitaParty Native Lab")
 set(VITA_TITLEID   "TPCBG0011")
-set(VITA_VERSION   "01.64" CACHE STRING "Monotonic VPK APP_VER (NN.NN)")
+set(VITA_VERSION   "01.65" CACHE STRING "Monotonic VPK APP_VER (NN.NN)")
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_CXX_STANDARD 17)
@@ -246,7 +246,7 @@ if(TPC_INTEGRATED_BG AND VOICE_JOIN_ENABLE AND VOICE_DAVE_ENABLE AND VD_UNSAFE_V
   target_link_options(tpc_bg_service PRIVATE "-Wl,--defsym=__sce_headroom=0x4000" -Wl,--gc-sections)
   add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/eboot2.bin"
     COMMAND ${VITA_ELF_CREATE} $<TARGET_FILE:tpc_bg_service> "${CMAKE_CURRENT_BINARY_DIR}/bg-service.velf"
-    COMMAND ${VITA_MAKE_FSELF} -c -m 32768 -at 3 "${CMAKE_CURRENT_BINARY_DIR}/bg-service.velf" "${CMAKE_CURRENT_BINARY_DIR}/eboot2.bin"
+    COMMAND ${VITA_MAKE_FSELF} -c -m 16384 -at 3 "${CMAKE_CURRENT_BINARY_DIR}/bg-service.velf" "${CMAKE_CURRENT_BINARY_DIR}/eboot2.bin"
     DEPENDS tpc_bg_service VERBATIM)
   add_custom_target(tpc_bg_service_self ALL DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/eboot2.bin")
   add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/param2.sfo"

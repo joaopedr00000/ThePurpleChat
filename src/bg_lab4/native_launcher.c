@@ -52,7 +52,7 @@ int main(void){
    }
   }
   vita2d_start_drawing();vita2d_clear_screen();
-  vita2d_pgf_draw_text(font,32,55,0xffffffff,1.2f,"VitaParty Native Lab 1 - BGFTP architecture");
+  vita2d_pgf_draw_text(font,32,55,0xffffffff,1.2f,"VitaParty Native Lab 2 - 16 MiB total");
   vita2d_pgf_draw_text(font,32,120,0xffffffff,1.0f,"START: offline VOICE beep (no microphone, no account)");
   vita2d_pgf_draw_text(font,32,170,0xffffffff,1.0f,"X: Discord voice receive only (automatic vault only)");
   vita2d_pgf_draw_text(font,32,220,0xffffffff,1.0f,"Triangle: live mic after DAVE keys (consenting test call)");

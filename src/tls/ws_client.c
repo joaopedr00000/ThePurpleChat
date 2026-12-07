@@ -27,7 +27,9 @@
 #include "tls/ca_bundle.h"
 
 // Max payload of a single WebSocket frame.
-#ifdef TPC_BG_LAB4
+#if defined(TPC_NATIVE_LAB) && defined(TPC_BG_LAB4)
+#define WS_MAX_FRAME (2u * 1024u * 1024u)
+#elif defined(TPC_BG_LAB4)
 #define WS_MAX_FRAME (4u * 1024u * 1024u)
 #else
 #define WS_MAX_FRAME (16u * 1024u * 1024u)
