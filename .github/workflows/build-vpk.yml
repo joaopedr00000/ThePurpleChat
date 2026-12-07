@@ -104,8 +104,8 @@ jobs:
           expected_ver=$(sed -n 's/^VITA_VERSION:STRING=//p' build/CMakeCache.txt)
           [[ "$expected_ver" =~ ^[0-9]{2}\.[0-9]{2}$ ]]
           python3 scripts/verify_native_lab.py build/discord.vpk
-          cp build/discord.vpk VitaParty-Native-Lab4.vpk
-          sha256sum VitaParty-Native-Lab4.vpk > VitaParty-Native-Lab4.sha256
+          cp build/discord.vpk VitaParty-Native-Lab5.vpk
+          sha256sum VitaParty-Native-Lab5.vpk > VitaParty-Native-Lab5.sha256
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: failure()
         with:
@@ -114,10 +114,10 @@ jobs:
           if-no-files-found: ignore
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: VitaParty-Native-Lab4
+          name: VitaParty-Native-Lab5
           path: |
-            VitaParty-Native-Lab4.vpk
-            VitaParty-Native-Lab4.sha256
+            VitaParty-Native-Lab5.vpk
+            VitaParty-Native-Lab5.sha256
             build/sbom.cdx.json
             build/native-size.txt
           if-no-files-found: error

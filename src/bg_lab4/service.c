@@ -25,7 +25,17 @@ static int probe_adopt=-1,probe_rest=-1;
 static void native_heartbeat(uint64_t now){
  SceAppMgrBudgetInfo b={0};b.size=sizeof b;int rc=sceAppMgrGetBudgetInfo(&b);
  char line[320];int n=snprintf(line,sizeof line,"time_us=%llu rc=%d total_kib=%u free_kib=%u mode=%u frames=%u errors=%u peak=%u replays=%u adopt=%d rest=%d reopen=%u e2ee=%d decoded=%u\n",(unsigned long long)now,rc,b.total_user_rw_mem/1024,b.free_user_rw/1024,__atomic_load_n(&probe_mode,__ATOMIC_RELAXED),__atomic_load_n(&probe_frames,__ATOMIC_RELAXED),__atomic_load_n(&probe_errors,__ATOMIC_RELAXED),__atomic_load_n(&probe_peak,__ATOMIC_RELAXED),__atomic_load_n(&probe_replays,__ATOMIC_RELAXED),__atomic_load_n(&probe_adopt,__ATOMIC_RELAXED),__atomic_load_n(&probe_rest,__ATOMIC_RELAXED),__atomic_load_n(&probe_reopen,__ATOMIC_RELAXED),voice_e2ee_state(),voice_audio_received());
- if(n>0&&n<(int)sizeof line){SceUID f=sceIoOpen(BG4_DIR "/heartbeat.txt",SCE_O_WRONLY|SCE_O_CREAT|SCE_O_APPEND,0600);int rc=f;if(f>=0){int w=sceIoWrite(f,line,n);int sync=sceIoSyncByFd(f,0);sceIoClose(f);rc=w==n?sync:(w<0?w:-1);}if(rc<0)console_logf("[native] heartbeat write failed rc=%08x",(unsigned)rc);}
+ if(n>0&&n<(int)sizeof line){
+  /* Match the working session logger's permissions. Persist a snapshot by
+   * the same TRUNC path used by the active marker, even if append fails. */
+  int latest=bg4_write(BG4_DIR "/heartbeat-last.txt",line,n);
+  SceUID f=sceIoOpen(BG4_DIR "/heartbeat.txt",SCE_O_WRONLY|SCE_O_CREAT|SCE_O_APPEND,0666);
+  int wr=-1,sync=-1,cl=-1;
+  if(f>=0){wr=sceIoWrite(f,line,n);if(wr==n)sync=sceIoSyncByFd(f,0);cl=sceIoClose(f);}
+  if(f<0||wr!=n||sync<0||cl<0||!latest)console_logf("[native] heartbeat io open=%08x write=%08x sync=%08x close=%08x snapshot=%d",(unsigned)f,(unsigned)wr,(unsigned)sync,(unsigned)cl,latest);
+  /* Always retain the silent lifecycle trace in the working session log. */
+  if(__atomic_load_n(&probe_mode,__ATOMIC_RELAXED)==BG4_LIFE_PROBE)console_logf("[native-life] time_us=%llu total_kib=%u free_kib=%u budget_rc=%d",(unsigned long long)now,b.total_user_rw_mem/1024,b.free_user_rw/1024,rc);
+ }
 }
 #else
 #define BG_HEAP_KIB 16384u
@@ -122,7 +132,7 @@ int main(void){
  if(!bg4_write(BG4_ACTIVE,&start,sizeof start))goto end;
  const unsigned char mark=1;
 #ifdef TPC_NATIVE_LAB
- sceIoRemove(BG4_DIR "/heartbeat.txt");__atomic_store_n(&probe_mode,req.mic,__ATOMIC_RELAXED);
+ sceIoRemove(BG4_DIR "/heartbeat.txt");sceIoRemove(BG4_DIR "/heartbeat-last.txt");__atomic_store_n(&probe_mode,req.mic,__ATOMIC_RELAXED);
  if(brc<0||budget.total_user_rw_mem>16u*1024*1024){console_logf("[native] budget not verified or exceeds 16 MiB; aborting");goto end;}
 #endif
  __atomic_store_n(&monitor_run,1,__ATOMIC_RELEASE);

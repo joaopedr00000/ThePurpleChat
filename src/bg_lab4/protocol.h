@@ -9,7 +9,7 @@
 #include <psp2/io/stat.h>
 #include <psp2/kernel/threadmgr.h>
 #ifdef TPC_NATIVE_LAB
-#define BG4_DIR "ux0:data/TPC-Native-Lab4"
+#define BG4_DIR "ux0:data/TPC-Native-Lab5"
 #else
 #define BG4_DIR "ux0:data/discord/background"
 #endif

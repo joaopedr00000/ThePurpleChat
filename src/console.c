@@ -12,7 +12,7 @@
 #include <psp2/io/dirent.h>
 
 #if defined(TPC_NATIVE_LAB) && defined(TPC_BG_LAB4)
-#define LOG_DIR "ux0:data/TPC-Native-Lab4/"
+#define LOG_DIR "ux0:data/TPC-Native-Lab5/"
 #elif defined(TPC_BG_LAB4)
 #define LOG_DIR "ux0:data/discord/background/"
 #else
