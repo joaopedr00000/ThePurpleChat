@@ -9,7 +9,7 @@
 #include <psp2/io/stat.h>
 #include <psp2/kernel/threadmgr.h>
 #ifdef TPC_NATIVE_LAB
-#define BG4_DIR "ux0:data/TPC-Native-Lab3"
+#define BG4_DIR "ux0:data/TPC-Native-Lab4"
 #else
 #define BG4_DIR "ux0:data/discord/background"
 #endif
@@ -24,6 +24,7 @@
 #define BG4_SIM_MIC_MODE 3u
 #define BG4_MAIN_PROBE 4u
 #define BG4_BGM_PROBE 5u
+#define BG4_LIFE_PROBE 6u
 #define BG4_STOP BG4_DIR "/stop"
 #define BG4_ACTIVE BG4_DIR "/active"
 #define BG4_MAGIC TPC_BG_MAGIC

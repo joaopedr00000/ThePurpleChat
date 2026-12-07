@@ -31,7 +31,7 @@ static int preview(void){
 }
 static void stop(void){unsigned char one=1;bg4_write(BG4_STOP,&one,1);}
 int main(void){
- sceIoMkdir(BG4_DIR,0777);event("Native Lab3 launcher main",0);
+ sceIoMkdir(BG4_DIR,0777);event("Native Lab4 launcher main",0);
  vita2d_init();vita2d_pgf *font=vita2d_load_default_pgf();if(!font){vita2d_fini();return 1;}
  const char *status="Close normal Discord and other BG apps before testing.";
  uint64_t waiting=0;int real=0,armed=0;unsigned prev=0;
@@ -46,8 +46,8 @@ int main(void){
   if(press&SCE_CTRL_CIRCLE){if(waiting)stop();break;}
   if(press&SCE_CTRL_SQUARE){stop();waiting=0;status="Stop requested. Wait for service to end.";}
   if(!waiting&&(press&SCE_CTRL_LTRIGGER)){status=preview()?"Preview submitted: did you hear the Discord sound?":"Preview failed. Send launcher.txt.";
-  }else if(!waiting&&(press&(SCE_CTRL_START|SCE_CTRL_SELECT|SCE_CTRL_RTRIGGER|SCE_CTRL_CROSS|SCE_CTRL_TRIANGLE))){
-   bg4_request r={0};r.mic=(press&SCE_CTRL_START)?BG4_SIM_MODE:(press&SCE_CTRL_SELECT)?BG4_MAIN_PROBE:(press&SCE_CTRL_RTRIGGER)?BG4_BGM_PROBE:!!(press&SCE_CTRL_TRIANGLE);
+  }else if(!waiting&&(press&(SCE_CTRL_START|SCE_CTRL_SELECT|SCE_CTRL_RTRIGGER|SCE_CTRL_CROSS|SCE_CTRL_TRIANGLE|SCE_CTRL_DOWN))){
+   bg4_request r={0};r.mic=(press&SCE_CTRL_DOWN)?BG4_LIFE_PROBE:(press&SCE_CTRL_START)?BG4_SIM_MODE:(press&SCE_CTRL_SELECT)?BG4_MAIN_PROBE:(press&SCE_CTRL_RTRIGGER)?BG4_BGM_PROBE:!!(press&SCE_CTRL_TRIANGLE);
    if(bg4_live()||bg4_pending()){status="Service already active. Square stops it.";}
    else if(r.mic<BG4_SIM_MODE&&!config(&r)){status="Missing channel.txt: guild channel account IDs.";}
    else{
@@ -63,14 +63,14 @@ int main(void){
    }
   }
   vita2d_start_drawing();vita2d_clear_screen();
-  vita2d_pgf_draw_text(font,32,55,0xffffffff,1.2f,"VitaParty Native Lab 3 - Discord notification");
+  vita2d_pgf_draw_text(font,32,55,0xffffffff,1.2f,"VitaParty Native Lab 4 - Game transition");
   vita2d_pgf_draw_text(font,32,120,0xffffffff,1.0f,"L: preview notification in foreground (MAIN)");
   vita2d_pgf_draw_text(font,32,170,0xffffffff,1.0f,"START: VOICE | SELECT: MAIN | R: BGM (offline)");
   vita2d_pgf_draw_text(font,32,220,0xffffffff,1.0f,"X: receive-only call | Triangle: live mic after DAVE");
   vita2d_pgf_draw_text(font,32,270,0xffffffff,1.0f,"Square: stop | Circle: exit | Max 5 minutes");
   vita2d_pgf_draw_text(font,32,330,0xffffffff,0.85f,status);
-  vita2d_pgf_draw_text(font,32,385,0xffffffff,0.8f,"Logs: ux0:data/TPC-Native-Lab3/");
-  vita2d_pgf_draw_text(font,32,435,0xffffffff,0.8f,"No plugin. After acknowledgement open a game; keep LiveArea card.");
+  vita2d_pgf_draw_text(font,32,385,0xffffffff,0.8f,"DOWN: lifecycle control (no sound) | Logs: TPC-Native-Lab4");
+  vita2d_pgf_draw_text(font,32,435,0xffffffff,0.8f,"Open game after 5-10s; audio port reopens once at 20s.");
   vita2d_end_drawing();vita2d_swap_buffers();sceKernelDelayThread(16000);
  }
  vita2d_free_pgf(font);vita2d_fini();sceKernelExitProcess(0);return 0;

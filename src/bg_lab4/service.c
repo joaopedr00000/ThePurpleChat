@@ -20,11 +20,12 @@
 #endif
 #ifdef TPC_NATIVE_LAB
 #define BG_HEAP_KIB 7168u
-static unsigned probe_frames,probe_errors,probe_mode,probe_peak,probe_replays;
+static unsigned probe_frames,probe_errors,probe_mode,probe_peak,probe_replays,probe_reopen;
+static int probe_adopt=-1,probe_rest=-1;
 static void native_heartbeat(uint64_t now){
  SceAppMgrBudgetInfo b={0};b.size=sizeof b;int rc=sceAppMgrGetBudgetInfo(&b);
- char line[256];int n=snprintf(line,sizeof line,"time_us=%llu rc=%d total_kib=%u free_kib=%u mode=%u frames=%u errors=%u peak=%u replays=%u e2ee=%d decoded=%u\n",(unsigned long long)now,rc,b.total_user_rw_mem/1024,b.free_user_rw/1024,__atomic_load_n(&probe_mode,__ATOMIC_RELAXED),__atomic_load_n(&probe_frames,__ATOMIC_RELAXED),__atomic_load_n(&probe_errors,__ATOMIC_RELAXED),__atomic_load_n(&probe_peak,__ATOMIC_RELAXED),__atomic_load_n(&probe_replays,__ATOMIC_RELAXED),voice_e2ee_state(),voice_audio_received());
- if(n>0&&n<(int)sizeof line){SceUID f=sceIoOpen(BG4_DIR "/heartbeat.txt",SCE_O_WRONLY|SCE_O_CREAT|SCE_O_APPEND,0600);if(f>=0){sceIoWrite(f,line,n);sceIoSyncByFd(f,0);sceIoClose(f);}}
+ char line[320];int n=snprintf(line,sizeof line,"time_us=%llu rc=%d total_kib=%u free_kib=%u mode=%u frames=%u errors=%u peak=%u replays=%u adopt=%d rest=%d reopen=%u e2ee=%d decoded=%u\n",(unsigned long long)now,rc,b.total_user_rw_mem/1024,b.free_user_rw/1024,__atomic_load_n(&probe_mode,__ATOMIC_RELAXED),__atomic_load_n(&probe_frames,__ATOMIC_RELAXED),__atomic_load_n(&probe_errors,__ATOMIC_RELAXED),__atomic_load_n(&probe_peak,__ATOMIC_RELAXED),__atomic_load_n(&probe_replays,__ATOMIC_RELAXED),__atomic_load_n(&probe_adopt,__ATOMIC_RELAXED),__atomic_load_n(&probe_rest,__ATOMIC_RELAXED),__atomic_load_n(&probe_reopen,__ATOMIC_RELAXED),voice_e2ee_state(),voice_audio_received());
+ if(n>0&&n<(int)sizeof line){SceUID f=sceIoOpen(BG4_DIR "/heartbeat.txt",SCE_O_WRONLY|SCE_O_CREAT|SCE_O_APPEND,0600);int rc=f;if(f>=0){int w=sceIoWrite(f,line,n);int sync=sceIoSyncByFd(f,0);sceIoClose(f);rc=w==n?sync:(w<0?w:-1);}if(rc<0)console_logf("[native] heartbeat write failed rc=%08x",(unsigned)rc);}
 }
 #else
 #define BG_HEAP_KIB 16384u
@@ -37,7 +38,6 @@ static int monitor_worker(SceSize args,void *arg){
  uint64_t hb_next=0;
 #endif
  while(__atomic_load_n(&monitor_run,__ATOMIC_ACQUIRE)){
-  console_pump();
   uint64_t now=(uint64_t)sceKernelGetSystemTimeWide();
   if(bg4_stopping())voice_audio_set_muted(1);
   #ifndef TPC_SHELL_VOICE
@@ -49,6 +49,7 @@ static int monitor_worker(SceSize args,void *arg){
 #ifdef TPC_NATIVE_LAB
   if(now>=hb_next){native_heartbeat(now);hb_next=now+1000000ULL;}
 #endif
+  console_pump();
   sceKernelDelayThread(500000);
  }
  return 0;
@@ -67,10 +68,20 @@ static int offline_probe(uint64_t deadline,unsigned mode){
  int vol=probe_set_volume(port);
  int len=sceAudioOutGetConfig(port,SCE_AUDIO_OUT_CONFIG_TYPE_LEN),rate=sceAudioOutGetConfig(port,SCE_AUDIO_OUT_CONFIG_TYPE_FREQ),format=sceAudioOutGetConfig(port,SCE_AUDIO_OUT_CONFIG_TYPE_MODE);
  console_logf("[native-probe] volume_rc=%08x len=%d rate=%d mode=%d adopt=%d",(unsigned)vol,len,rate,format,sceAudioOutGetAdopt(type));
- unsigned frames=0,errors=0,peak=0,replays=0,bank=0;uint64_t next_log=0,next_play=0;int ready=0;
+ unsigned frames=0,errors=0,peak=0,replays=0,bank=0;uint64_t next_log=0,next_play=0,reopen_at=sceKernelGetSystemTimeWide()+20000000ULL;int ready=0,reopened=0;
  if(vol<0||len!=PROBE_GRAIN||rate!=48000||format!=SCE_AUDIO_OUT_MODE_MONO)goto done;
  while(!bg4_stopping()&&sceKernelGetSystemTimeWide()<deadline){
   uint64_t now=sceKernelGetSystemTimeWide();
+  if(!reopened&&now>=reopen_at){
+   reopened=1;__atomic_store_n(&probe_reopen,1,__ATOMIC_RELAXED);
+   console_logf("[native-probe] timed reopen before route=%d adopt=%d rest=%d frames=%u",type,sceAudioOutGetAdopt(type),sceAudioOutGetRestSample(port),frames);
+   int released=sceAudioOutReleasePort(port);console_logf("[native-probe] timed release rc=%08x",(unsigned)released);if(released<0){errors++;break;}port=-1;
+   port=sceAudioOutOpenPort(type,PROBE_GRAIN,48000,SCE_AUDIO_OUT_MODE_MONO);
+   console_logf("[native-probe] timed reopen rc=%08x",(unsigned)port);if(port<0){errors++;break;}
+   if(probe_set_volume(port)<0||sceAudioOutGetConfig(port,SCE_AUDIO_OUT_CONFIG_TYPE_LEN)!=PROBE_GRAIN||sceAudioOutGetConfig(port,SCE_AUDIO_OUT_CONFIG_TYPE_FREQ)!=48000||sceAudioOutGetConfig(port,SCE_AUDIO_OUT_CONFIG_TYPE_MODE)!=SCE_AUDIO_OUT_MODE_MONO){errors++;break;}
+   if(fd>=0)sceIoClose(fd);fd=probe_open_sample();if(fd<0){errors++;break;}next_play=0;
+   console_logf("[native-probe] timed reopen adopt=%d",sceAudioOutGetAdopt(type));__atomic_store_n(&probe_reopen,2,__ATOMIC_RELAXED);
+  }
   int16_t *pcm=probe_pcm[bank++&1];memset(pcm,0,PROBE_BYTES);
   if(now>=next_play){
    if(fd<0){fd=probe_open_sample();if(fd<0){errors++;break;}}
@@ -84,10 +95,10 @@ static int offline_probe(uint64_t deadline,unsigned mode){
   __atomic_store_n(&probe_frames,frames,__ATOMIC_RELAXED);__atomic_store_n(&probe_errors,errors,__ATOMIC_RELAXED);__atomic_store_n(&probe_peak,peak,__ATOMIC_RELAXED);__atomic_store_n(&probe_replays,replays,__ATOMIC_RELAXED);
   /* Acknowledgement only after nonzero PCM was submitted. */
   if(!ready&&peak){const unsigned char mark=1;ready=bg4_write(BG4_READY,&mark,1);}
-  if(now>=next_log){SceAppMgrBudgetInfo b={0};b.size=sizeof b;int br=sceAppMgrGetBudgetInfo(&b);console_logf("[native-probe] route=%d frames=%u errors=%u peak=%u replays=%u adopt=%d budget_rc=%d free_kib=%u",type,frames,errors,peak,replays,sceAudioOutGetAdopt(type),br,b.free_user_rw/1024);next_log=now+1000000ULL;}
+  if(now>=next_log){__atomic_store_n(&probe_adopt,sceAudioOutGetAdopt(type),__ATOMIC_RELAXED);__atomic_store_n(&probe_rest,sceAudioOutGetRestSample(port),__ATOMIC_RELAXED);SceAppMgrBudgetInfo b={0};b.size=sizeof b;int br=sceAppMgrGetBudgetInfo(&b);console_logf("[native-probe] route=%d frames=%u errors=%u peak=%u replays=%u adopt=%d budget_rc=%d free_kib=%u",type,frames,errors,peak,replays,sceAudioOutGetAdopt(type),br,b.free_user_rw/1024);next_log=now+1000000ULL;}
  }
 done:
- if(fd>=0)sceIoClose(fd);sceAudioOutOutput(port,NULL);sceAudioOutReleasePort(port);
+ if(fd>=0)sceIoClose(fd);if(port>=0)sceAudioOutReleasePort(port);
  console_logf("[native-probe] END route=%d frames=%u errors=%u peak=%u replays=%u",type,frames,errors,peak,replays);return ready&&errors==0;
 }
 #endif
@@ -107,7 +118,7 @@ int main(void){
  SceAppMgrBudgetInfo budget={0};budget.size=sizeof budget;int brc=sceAppMgrGetBudgetInfo(&budget);
  console_logf("[bg-real] START budget_rc=%d total_kib=%u free_kib=%u heap_kib=%u",brc,budget.total_user_rw_mem/1024,budget.free_user_rw/1024,BG_HEAP_KIB);
  if(!bg4_read(BG4_REQUEST,&req,sizeof req)){console_logf("[bg4] no request");goto end;}
- if(sceIoRemove(BG4_REQUEST)<0||req.magic!=BG4_MAGIC||(req.mic>2&&req.mic!=BG4_MAIN_PROBE&&req.mic!=BG4_BGM_PROBE)||req.ptt>1||req.deaf>1||start<req.issued||start-req.issued>30000000ULL||(req.mic<BG4_SIM_MODE&&(!bg4_id(req.guild,1)||!bg4_id(req.channel,0)||!bg4_id(req.account,0)))||bg4_stopping()){console_logf("[bg4] invalid or expired request");goto end;}
+ if(sceIoRemove(BG4_REQUEST)<0||req.magic!=BG4_MAGIC||(req.mic>2&&req.mic!=BG4_MAIN_PROBE&&req.mic!=BG4_BGM_PROBE&&req.mic!=BG4_LIFE_PROBE)||req.ptt>1||req.deaf>1||start<req.issued||start-req.issued>30000000ULL||(req.mic<BG4_SIM_MODE&&(!bg4_id(req.guild,1)||!bg4_id(req.channel,0)||!bg4_id(req.account,0)))||bg4_stopping()){console_logf("[bg4] invalid or expired request");goto end;}
  if(!bg4_write(BG4_ACTIVE,&start,sizeof start))goto end;
  const unsigned char mark=1;
 #ifdef TPC_NATIVE_LAB
@@ -119,6 +130,11 @@ int main(void){
  if(monitor<0)goto end;
  if(sceKernelStartThread(monitor,0,NULL)<0){sceKernelDeleteThread(monitor);monitor=-1;goto end;}
  #ifdef TPC_NATIVE_LAB
+ if(req.mic==BG4_LIFE_PROBE){
+   console_logf("[native-life] no audio, network or mic; lifecycle control");ever_ready=bg4_write(BG4_READY,&mark,1);
+   while(ever_ready&&!bg4_stopping()&&sceKernelGetSystemTimeWide()<deadline)sceKernelDelayThread(250000);
+   goto end;
+ }
  if(req.mic>=BG4_SIM_MODE){ever_ready=offline_probe(deadline,req.mic);goto end;}
  #else
  if(req.mic>1)goto end;
