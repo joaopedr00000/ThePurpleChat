@@ -2,6 +2,8 @@
 
 ## Original project and credits
 
+Special thanks to **Clapz_on_yt** for sharing practical PS Vita native background-app research from his screen-capture project, particularly the 16 MiB total memory budget, audio resource contention, secondary executable registration and lifecycle advice. His testing helped guide the experimental VitaParty native background architecture.
+
 **ThePurpleChat is an independent fork of [Cordless](https://github.com/Brendonm17/Cordless), originally created by [Brendon Moncada (Brendonm17)](https://github.com/Brendonm17).** Full credit for the original PS Vita client and its foundation belongs to Brendon and the [Cordless contributors](https://github.com/Brendonm17/Cordless/graphs/contributors). This fork builds on their work; it is not a replacement for Cordless and does not imply endorsement by its original developer. Please support the original project and follow its development.
 
 We also acknowledge the upstream dependencies and adapted work, including LifeLua (photo/camera dialog layouts), mbedTLS, mlspp (Cisco), jsmn, stb_image, Nayuki (QR-Code-generator), Inter, Twemoji and the Mozilla CA bundle. The original MIT copyright and third-party licenses remain preserved. See the [original Cordless README](https://github.com/Brendonm17/Cordless/blob/main/README.md) for upstream acknowledgments.

@@ -1,5 +1,6 @@
 #include "api/discord.h"
 #include "voice/voice.h"
+#include "bg_lab4/native_memory.h"
 #include "voice/voice_audio.h"
 #include "media/sounds.h"
 #include "model/store.h"
@@ -551,7 +552,9 @@ retry:
     s_dave = NULL; s_dave_ver = 0; s_dave_pending_tid = -1;
     memset(s_ssrc_map, 0, sizeof s_ssrc_map);
     s_dave_mtx = sceKernelCreateMutex("cl_dave", 0, 0, NULL);
+    native_memory("before DAVE session");
     s_dave = dave_session_create(s_user, str_to_u64(s_chan));
+    native_memory("after DAVE session");
     if (!s_dave) console_logf("[dave] session create failed -- E2EE disabled this call");
 #endif
 
@@ -642,8 +645,10 @@ retry:
                     if(s_dave_ver>0&&s_dave){
                         uint8_t kp[8192];size_t kl=0;
                         dave_lock();
+                        native_memory("before DAVE key package");
                         int kr=dave_make_key_package(s_dave,kp,&kl,sizeof kp);
                         dave_unlock();
+                        native_memory("after DAVE key package");
                         if(kr==0){dave_send_binary(ws,DAVE_OP_KEY_PACKAGE,kp,kl);console_logf("[dave] initial key package sent");}
                         else console_logf("[dave] initial key package failed");
                     }
@@ -659,7 +664,9 @@ retry:
                         // register the E2EE key resolvers before the audio threads start
                         voice_audio_set_dave(&s_dave_audio_hooks);
 #endif
+                        native_memory("before Opus audio");
                         int ar=voice_audio_start(s_udp,s_ssrc,s_secret,s_mode,voice_send_speaking);
+                        native_memory("after Opus audio");
                         if(ar==0){memcpy(audio_key,s_secret,32);audio_started=1;}
                         else{audio_started=0;s_status="Audio init failed";console_logf("[voice] audio start failed");}
                     }
@@ -782,7 +789,9 @@ static int voice_join_impl(const char *guild_id,const char *channel_id,const cha
         s_crypto_checked = 1;
         int err = voice_audio_selftest();
 #if VOICE_DAVE_ENABLE
+        native_memory("before DAVE selftest");
         err |= dave_selftest();
+        native_memory("after DAVE selftest");
 #endif
         if (err) { s_crypto_checked = 0; console_logf("[voice] selftest failed: %d", err); return -1; }
     }

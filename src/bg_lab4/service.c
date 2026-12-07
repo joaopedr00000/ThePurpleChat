@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT -- real voice-only background service, experimental. */
 #include "bg_lab4/protocol.h"
+#include "bg_lab4/native_memory.h"
 #include "model/settings.h"
 #include "model/store.h"
 #include "auth/tokenstore.h"
@@ -123,6 +124,7 @@ int main(void){
  if(req.mic>1)goto end;
  #endif
  bg4_write(BG4_READY,&mark,1);
+ native_memory("before vault");
  settings_load();
  #ifdef TPC_SHELL_VOICE
  extern int tpc_bg_take_auth(uint64_t issued,char *out);
@@ -131,20 +133,25 @@ int main(void){
  if(tokenstore_protection()!=TOKENSTORE_AUTOMATIC||!tokenstore_open(NULL,false)||!tokenstore_load(token,sizeof token)){console_logf("[bg4] legacy service requires automatic vault");goto end;}
  tokenstore_lock();
  #endif
+ native_memory("after vault");
  g_settings.push_to_talk=!!req.ptt;voice_audio_ptt_set(0);
  int use_mic=req.mic&&!req.ptt&&!req.deaf;
  voice_audio_bg_mic_allowed(use_mic);
  console_logf("[bg-real] session accepted; mic=%d ptt=%u deaf=%u",use_mic,req.ptt,req.deaf);
  store_init();if(!store_bg_initialized()){console_logf("[bg4] store allocation failed");goto end;}
+ native_memory("after store");
  net_app_path(ca,sizeof ca,"data/cacert.pem");ca_bundle_init(ca);
  if(!ca_bundle_get()||net_init()!=0){console_logf("[bg4] network/CA init failed");goto end;}net=1;
+ native_memory("after network and CA");
  if(!net_wait_for_connection(10000)||bg4_stopping())goto end;
  discord_user me={0};int rc=discord_get_me(token,ca,&me);
  console_logf("[bg4] identity HTTP=%d",rc);if(rc!=200||strcmp(me.id,req.account)){console_logf("[bg-real] identity mismatch or failure");goto end;}
  store_lock();store_set_me(me.username,me.global_name,me.id,me.avatar);store_unlock();
  if(gateway_start(token,ca)!=0)goto end;
  gw=1;
+ native_memory("gateway thread started");
  if(!wait_gateway((uint64_t)sceKernelGetSystemTimeWide()+30000000ULL)){console_logf("[bg-real] gateway timeout");goto end;}
+ native_memory("gateway connected");
  if(bg4_stopping())goto end;
  if(voice_join(req.guild,req.channel,token,ca)!=0){console_logf("[bg4] voice join refused");goto end;}joined=1;
  if(req.deaf)voice_set_deafened(1);
@@ -155,6 +162,7 @@ int main(void){
   uint64_t now=sceKernelGetSystemTimeWide();int ready=voice_media_ready();
   if(!ever_ready&&now>=join_deadline){console_logf("[bg-real] media handshake timeout");break;}
   if(ready&&!was_ready){
+   native_memory("encrypted media ready");
    console_logf("[bg-real] media ready mic_requested=%d",req.mic);
    if(!ever_ready){
     if(use_mic&&!voice_audio_mic_available()){console_logf("[bg-real] microphone unavailable; continuing muted");use_mic=0;}
