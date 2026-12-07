@@ -8,7 +8,11 @@
 #include <psp2/io/fcntl.h>
 #include <psp2/io/stat.h>
 #include <psp2/kernel/threadmgr.h>
+#ifdef TPC_NATIVE_LAB
+#define BG4_DIR "ux0:data/TPC-Native-Lab1"
+#else
 #define BG4_DIR "ux0:data/discord/background"
+#endif
 #define BG4_LAUNCH_LOG BG4_DIR "/launcher.txt"
 #define BG4_ENTRY_LOG BG4_DIR "/service-entry.txt"
 #define BG4_READY BG4_DIR "/ready"

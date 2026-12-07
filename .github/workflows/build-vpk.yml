@@ -41,15 +41,13 @@ jobs:
         run: |
           command -v ffmpeg >/dev/null || (sudo apt-get update -qq && sudo apt-get install -y ffmpeg)
           python3 scripts/prepare_sounds.py
-      - name: Fetch pinned QuickMenuReborn V2.5 release assets
-        run: bash scripts/prepare_qmr.sh
       - name: Build with official VitaSDK image
         env:
           VD_NOTICE_PUBLIC_KEY: ${{ vars.VD_NOTICE_PUBLIC_KEY }}
         run: |
           voice=ON
           unsafe=ON
-          bg=OFF
+          bg=ON
           docker run --rm -e VD_NOTICE_PUBLIC_KEY -v "$PWD:/workspace" -w /workspace vitasdk/vitasdk:2026.08 bash -ec '
             # Upstream VitaSDK PR #298 fixes BASE_PREL/GOT relocation handling.
             # Pin source rather than ignoring unsupported relocations.
@@ -93,14 +91,6 @@ jobs:
             test -x "$converter"
             bash scripts/build_dave.sh
             cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE="$VITASDK/share/vita.toolchain.cmake" -DVITA_ELF_CREATE="$converter" -DVOICE_JOIN_ENABLE="$1" -DVOICE_DAVE_ENABLE="$1" -DVD_UNSAFE_VPK="$2" -DTPC_INTEGRATED_BG="$3" -DVD_NOTICE_PUBLIC_KEY="$VD_NOTICE_PUBLIC_KEY"
-            cmake --build build --target VitaPartyBridge_elf VitaPartyQuickMenu_elf -j2
-            for lab in VitaPartyBridge VitaPartyQuickMenu; do
-              arm-vita-eabi-nm --defined-only "build/${lab}_elf" | grep -E " [Tt] module_start$"
-              arm-vita-eabi-nm --defined-only "build/${lab}_elf" | grep -E " [Tt] module_stop$"
-            done
-            cmake --build build --target VitaPartyBridge_self VitaPartyQuickMenu_self -j2
-            cmake --build build --target VitaPartyVoice_self -j2
-            arm-vita-eabi-nm --defined-only build/VitaPartyVoice_elf | grep -E " [Tt] module_start$"
             cmake --build build --target discord -j2
             arm-vita-eabi-readelf -r build/discord > build/relocations.txt
             if [ "$3" = ON ]; then cmake --build build --target tpc_bg_service_self tpc_bg_param -j2; fi
@@ -111,10 +101,9 @@ jobs:
           python3 scripts/verify_modern_assets.py build/discord.vpk
           expected_ver=$(sed -n 's/^VITA_VERSION:STRING=//p' build/CMakeCache.txt)
           [[ "$expected_ver" =~ ^[0-9]{2}\.[0-9]{2}$ ]]
-          python3 scripts/verify_foreground_package.py build/discord.vpk "$expected_ver"
-          python3 scripts/verify_party_labs.py build/discord.vpk
-          cp build/discord.vpk ThePurpleChat.vpk
-          sha256sum ThePurpleChat.vpk > ThePurpleChat.sha256
+          python3 scripts/verify_native_lab.py build/discord.vpk
+          cp build/discord.vpk VitaParty-Native-Lab1.vpk
+          sha256sum VitaParty-Native-Lab1.vpk > VitaParty-Native-Lab1.sha256
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: failure()
         with:
@@ -123,9 +112,9 @@ jobs:
           if-no-files-found: ignore
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: ThePurpleChat
+          name: VitaParty-Native-Lab1
           path: |
-            ThePurpleChat.vpk
-            ThePurpleChat.sha256
+            VitaParty-Native-Lab1.vpk
+            VitaParty-Native-Lab1.sha256
             build/sbom.cdx.json
           if-no-files-found: error

@@ -11,7 +11,9 @@
 #include <psp2/io/stat.h>
 #include <psp2/io/dirent.h>
 
-#ifdef TPC_BG_LAB4
+#if defined(TPC_NATIVE_LAB) && defined(TPC_BG_LAB4)
+#define LOG_DIR "ux0:data/TPC-Native-Lab1/"
+#elif defined(TPC_BG_LAB4)
 #define LOG_DIR "ux0:data/discord/background/"
 #else
 #define LOG_DIR "ux0:data/discord/logs/"

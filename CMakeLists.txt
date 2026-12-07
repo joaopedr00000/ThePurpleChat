@@ -14,9 +14,9 @@ project(discord C CXX)
 include("${VITASDK}/share/vita.cmake" REQUIRED)
 
 ## App identity ---------------------------------------------------------------
-set(VITA_APP_NAME  "Discord")
-set(VITA_TITLEID   "VDSC00001")
-set(VITA_VERSION   "01.63" CACHE STRING "Monotonic VPK APP_VER (NN.NN)")
+set(VITA_APP_NAME  "VitaParty Native Lab")
+set(VITA_TITLEID   "TPCBG0011")
+set(VITA_VERSION   "01.64" CACHE STRING "Monotonic VPK APP_VER (NN.NN)")
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_CXX_STANDARD 17)
@@ -112,7 +112,7 @@ execute_process(COMMAND git -c safe.directory=${CMAKE_SOURCE_DIR} rev-parse --sh
 if(NOT TPC_REVISION MATCHES "^[0-9a-f]+$")
   set(TPC_REVISION "unknown")
 endif()
-target_compile_definitions(${PROJECT_NAME} PRIVATE APP_TITLEID="${VITA_TITLEID}" APP_VERSION="${VITA_VERSION}" APP_RELEASE="1.0.1-beta.3" APP_REVISION="${TPC_REVISION}")
+target_compile_definitions(${PROJECT_NAME} PRIVATE APP_TITLEID="${VITA_TITLEID}" APP_VERSION="${VITA_VERSION}" APP_RELEASE="native-bg-lab-1" APP_REVISION="${TPC_REVISION}")
 
 if(CORDLESS_AUTOEXIT)
   target_compile_definitions(${PROJECT_NAME} PRIVATE CORDLESS_AUTOEXIT=1)
@@ -236,7 +236,12 @@ if(TPC_INTEGRATED_BG AND VOICE_JOIN_ENABLE AND VOICE_DAVE_ENABLE AND VD_UNSAFE_V
   list(REMOVE_ITEM BG_DEFS TPC_INTEGRATED_BG=1)
   target_include_directories(tpc_bg_service PRIVATE ${BG_INCLUDES})
   target_link_libraries(tpc_bg_service ${BG_LIBS})
-  target_compile_definitions(tpc_bg_service PRIVATE ${BG_DEFS} TPC_BG_LAB4=1 VD_UNSAFE_VPK=1)
+  target_compile_definitions(tpc_bg_service PRIVATE ${BG_DEFS} TPC_BG_LAB4=1 TPC_NATIVE_LAB=1 VD_UNSAFE_VPK=1)
+  # Independent, small launcher; only the service contains the voice stack.
+  set_property(TARGET ${PROJECT_NAME} PROPERTY SOURCES src/bg_lab4/native_launcher.c)
+  target_compile_definitions(${PROJECT_NAME} PRIVATE TPC_NATIVE_LAB=1)
+  target_compile_options(${PROJECT_NAME} PRIVATE -ffunction-sections -fdata-sections)
+  target_link_options(${PROJECT_NAME} PRIVATE -Wl,--gc-sections)
   target_compile_options(tpc_bg_service PRIVATE -ffunction-sections -fdata-sections)
   target_link_options(tpc_bg_service PRIVATE "-Wl,--defsym=__sce_headroom=0x4000" -Wl,--gc-sections)
   add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/eboot2.bin"
@@ -245,9 +250,9 @@ if(TPC_INTEGRATED_BG AND VOICE_JOIN_ENABLE AND VOICE_DAVE_ENABLE AND VD_UNSAFE_V
     DEPENDS tpc_bg_service VERBATIM)
   add_custom_target(tpc_bg_service_self ALL DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/eboot2.bin")
   add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/param2.sfo"
-    COMMAND ${VITA_MKSFOEX} -e -s APP_VER=${VITA_VERSION} -d ATTRIBUTE=528384 -d ATTRIBUTE2=0 -d PARENTAL_LEVEL=1 -d REGION_DENY=0 -d SAVEDATA_MAX_SIZE=1048576 -s VERSION=01.00 -s CONTENT_ID=HB0001-TPCBG0010_00-0000000000000000 -s CATEGORY=gdd -s INSTALL_DIR_ADDCONT=VDSC00001 -s INSTALL_DIR_SAVEDATA=VDSC00001 -s TITLE_ID=TPCBG0010 -s STITLE=TPC-Voice -s TITLE=TPC-Voice "${CMAKE_CURRENT_BINARY_DIR}/param2.sfo" VERBATIM)
+    COMMAND ${VITA_MKSFOEX} -s APP_VER=${VITA_VERSION} -d ATTRIBUTE=528384 -d ATTRIBUTE2=0 -d PARENTAL_LEVEL=1 -d REGION_DENY=0 -d SAVEDATA_MAX_SIZE=1048576 -s VERSION=01.00 -s CONTENT_ID=HB0001-TPCBG0012_00-0000000000000000 -s CATEGORY=gdd -s INSTALL_DIR_ADDCONT=TPCBG0011 -s INSTALL_DIR_SAVEDATA=TPCBG0011 -s TITLE_ID=TPCBG0012 -s STITLE=TPC-Voice -s TITLE=TPC-Voice TPC-Voice "${CMAKE_CURRENT_BINARY_DIR}/param2.sfo" VERBATIM)
   add_custom_target(tpc_bg_param ALL DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/param2.sfo")
-  set(VITA_MKSFOEX_FLAGS "-d ATTRIBUTE=16814080 -d ATTRIBUTE_MINOR=17 -d ATTRIBUTE2=0 -d PARENTAL_LEVEL=1 -s PSP2_DISP_VER=03.600 -d PSP2_SYSTEM_VER=56623104 -s CONTENT_ID=HB0001-VDSC00001_00-0000000000000000 -s CATEGORY=gdc -s PUBTOOLINFO=has_bg=1")
+  set(VITA_MKSFOEX_FLAGS "-d ATTRIBUTE=16814080 -d ATTRIBUTE_MINOR=17 -d ATTRIBUTE2=0 -d PARENTAL_LEVEL=1 -s PSP2_DISP_VER=03.600 -d PSP2_SYSTEM_VER=56623104 -s CONTENT_ID=HB0001-TPCBG0011_00-0000000000000000 -s CATEGORY=gdc -s PUBTOOLINFO=has_bg=1")
   set(TPC_BG_VPK_FILES FILE "${CMAKE_CURRENT_BINARY_DIR}/eboot2.bin" eboot2.bin FILE "${CMAKE_CURRENT_BINARY_DIR}/param2.sfo" sce_sys/param2.sfo)
 endif()
 # Voice-only module, loaded on explicit handoff, never in tai config.
@@ -274,7 +279,10 @@ if(TPC_SHELL_VOICE AND VOICE_JOIN_ENABLE AND VOICE_DAVE_ENABLE AND VD_UNSAFE_VPK
   list(APPEND TPC_PARTY_FILES FILE "${CMAKE_CURRENT_BINARY_DIR}/VitaPartyVoice.suprx" "data/plugins/VitaPartyVoice.suprx")
 endif()
 # Optional, explicitly enabled by the tester outside the app. Never auto-edit tai config.
-option(TPC_PARTY_LABS "Bundle experimental SceShell plugins" ON)
+option(TPC_PARTY_LABS "Bundle experimental SceShell plugins" OFF)
+if(NOT TPC_INTEGRATED_BG OR TPC_PARTY_LABS)
+  message(FATAL_ERROR "Native lab requires TPC_INTEGRATED_BG=ON and TPC_PARTY_LABS=OFF")
+endif()
 if(TPC_PARTY_LABS)
   list(APPEND TPC_PARTY_FILES
     FILE "${CMAKE_SOURCE_DIR}/assets/qmr/QuickMenuReborn.suprx" "data/plugins/QuickMenuReborn.suprx"
