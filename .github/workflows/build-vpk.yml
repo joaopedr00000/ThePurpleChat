@@ -97,6 +97,13 @@ jobs:
             cmake --build build -j2
             arm-vita-eabi-size build/tpc_bg_service > build/native-size.txt
             arm-vita-eabi-readelf -l build/tpc_bg_service >> build/native-size.txt
+            cp build/discord.vpk VitaParty-Native-Lab6-8M.vpk
+            cp build/native-size.txt native-size-8M.txt
+            cmake -S . -B build -DTPC_NATIVE_MIN_BUDGET_KIB=4096
+            cmake --build build -j2
+            arm-vita-eabi-size build/tpc_bg_service > native-size-4M.txt
+            arm-vita-eabi-readelf -l build/tpc_bg_service >> native-size-4M.txt
+            cp build/discord.vpk VitaParty-Native-Lab6-4M.vpk
             python3 scripts/generate_sbom.py build/sbom.cdx.json
           ' bash "$voice" "$unsafe" "$bg"
           test -s build/discord.vpk
@@ -104,8 +111,9 @@ jobs:
           expected_ver=$(sed -n 's/^VITA_VERSION:STRING=//p' build/CMakeCache.txt)
           [[ "$expected_ver" =~ ^[0-9]{2}\.[0-9]{2}$ ]]
           python3 scripts/verify_native_lab.py build/discord.vpk
-          cp build/discord.vpk VitaParty-Native-Lab5.vpk
-          sha256sum VitaParty-Native-Lab5.vpk > VitaParty-Native-Lab5.sha256
+          python3 scripts/verify_native_lab.py VitaParty-Native-Lab6-8M.vpk
+          python3 scripts/verify_native_lab.py VitaParty-Native-Lab6-4M.vpk
+          sha256sum VitaParty-Native-Lab6-8M.vpk VitaParty-Native-Lab6-4M.vpk > VitaParty-Native-Lab6.sha256
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: failure()
         with:
@@ -114,10 +122,12 @@ jobs:
           if-no-files-found: ignore
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: VitaParty-Native-Lab5
+          name: VitaParty-Native-Lab6
           path: |
-            VitaParty-Native-Lab5.vpk
-            VitaParty-Native-Lab5.sha256
+            VitaParty-Native-Lab6-8M.vpk
+            VitaParty-Native-Lab6-4M.vpk
+            VitaParty-Native-Lab6.sha256
             build/sbom.cdx.json
-            build/native-size.txt
+            native-size-8M.txt
+            native-size-4M.txt
           if-no-files-found: error

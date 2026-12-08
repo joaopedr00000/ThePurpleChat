@@ -16,7 +16,7 @@ include("${VITASDK}/share/vita.cmake" REQUIRED)
 ## App identity ---------------------------------------------------------------
 set(VITA_APP_NAME  "VitaParty Native Lab")
 set(VITA_TITLEID   "TPCBG0011")
-set(VITA_VERSION   "01.68" CACHE STRING "Monotonic VPK APP_VER (NN.NN)")
+set(VITA_VERSION   "01.69" CACHE STRING "Monotonic VPK APP_VER (NN.NN)")
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_CXX_STANDARD 17)
@@ -112,7 +112,7 @@ execute_process(COMMAND git -c safe.directory=${CMAKE_SOURCE_DIR} rev-parse --sh
 if(NOT TPC_REVISION MATCHES "^[0-9a-f]+$")
   set(TPC_REVISION "unknown")
 endif()
-target_compile_definitions(${PROJECT_NAME} PRIVATE APP_TITLEID="${VITA_TITLEID}" APP_VERSION="${VITA_VERSION}" APP_RELEASE="native-bg-lab-5" APP_REVISION="${TPC_REVISION}")
+target_compile_definitions(${PROJECT_NAME} PRIVATE APP_TITLEID="${VITA_TITLEID}" APP_VERSION="${VITA_VERSION}" APP_RELEASE="native-bg-lab-6" APP_REVISION="${TPC_REVISION}")
 
 if(CORDLESS_AUTOEXIT)
   target_compile_definitions(${PROJECT_NAME} PRIVATE CORDLESS_AUTOEXIT=1)
@@ -229,24 +229,28 @@ if(TPC_INTEGRATED_BG AND VOICE_JOIN_ENABLE AND VOICE_DAVE_ENABLE AND VD_UNSAFE_V
   target_link_libraries(${PROJECT_NAME} SceBgAppUtil_stub)
   get_target_property(BG_SOURCES ${PROJECT_NAME} SOURCES)
   list(REMOVE_ITEM BG_SOURCES src/main.c)
-  add_executable(tpc_bg_service src/bg_lab4/service.c ${BG_SOURCES})
+  set(TPC_NATIVE_MIN_BUDGET_KIB "8192" CACHE STRING "Minimal native control USER_RW budget in KiB")
+  if(NOT TPC_NATIVE_MIN_BUDGET_KIB MATCHES "^(4096|8192)$")
+    message(FATAL_ERROR "Minimal lab supports 4096 or 8192 KiB only")
+  endif()
+  add_executable(tpc_bg_service src/bg_lab4/minimal_service.c)
   get_target_property(BG_INCLUDES ${PROJECT_NAME} INCLUDE_DIRECTORIES)
   get_target_property(BG_LIBS ${PROJECT_NAME} LINK_LIBRARIES)
   get_target_property(BG_DEFS ${PROJECT_NAME} COMPILE_DEFINITIONS)
   list(REMOVE_ITEM BG_DEFS TPC_INTEGRATED_BG=1)
   target_include_directories(tpc_bg_service PRIVATE ${BG_INCLUDES})
-  target_link_libraries(tpc_bg_service ${BG_LIBS})
-  target_compile_definitions(tpc_bg_service PRIVATE ${BG_DEFS} TPC_BG_LAB4=1 TPC_NATIVE_LAB=1 VD_UNSAFE_VPK=1)
+  target_link_libraries(tpc_bg_service SceLibKernel_stub SceKernelThreadMgr_stub SceProcessmgr_stub SceIofilemgr_stub SceAppMgr_stub SceAudio_stub)
+  target_compile_definitions(tpc_bg_service PRIVATE ${BG_DEFS} TPC_BG_LAB4=1 TPC_NATIVE_LAB=1 VD_UNSAFE_VPK=1 TPC_NATIVE_MIN_BUDGET_KIB=${TPC_NATIVE_MIN_BUDGET_KIB})
   # Independent, small launcher; only the service contains the voice stack.
-  set_property(TARGET ${PROJECT_NAME} PROPERTY SOURCES src/bg_lab4/native_launcher.c)
-  target_compile_definitions(${PROJECT_NAME} PRIVATE TPC_NATIVE_LAB=1)
+  set_property(TARGET ${PROJECT_NAME} PROPERTY SOURCES src/bg_lab4/minimal_launcher.c)
+  target_compile_definitions(${PROJECT_NAME} PRIVATE TPC_NATIVE_LAB=1 TPC_NATIVE_MIN_BUDGET_KIB=${TPC_NATIVE_MIN_BUDGET_KIB})
   target_compile_options(${PROJECT_NAME} PRIVATE -ffunction-sections -fdata-sections)
   target_link_options(${PROJECT_NAME} PRIVATE -Wl,--gc-sections)
   target_compile_options(tpc_bg_service PRIVATE -ffunction-sections -fdata-sections)
   target_link_options(tpc_bg_service PRIVATE "-Wl,--defsym=__sce_headroom=0x4000" -Wl,--gc-sections)
   add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/eboot2.bin"
     COMMAND ${VITA_ELF_CREATE} $<TARGET_FILE:tpc_bg_service> "${CMAKE_CURRENT_BINARY_DIR}/bg-service.velf"
-    COMMAND ${VITA_MAKE_FSELF} -c -m 16384 -at 3 "${CMAKE_CURRENT_BINARY_DIR}/bg-service.velf" "${CMAKE_CURRENT_BINARY_DIR}/eboot2.bin"
+    COMMAND ${VITA_MAKE_FSELF} -c -m ${TPC_NATIVE_MIN_BUDGET_KIB} -at 3 "${CMAKE_CURRENT_BINARY_DIR}/bg-service.velf" "${CMAKE_CURRENT_BINARY_DIR}/eboot2.bin"
     DEPENDS tpc_bg_service VERBATIM)
   add_custom_target(tpc_bg_service_self ALL DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/eboot2.bin")
   add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/param2.sfo"

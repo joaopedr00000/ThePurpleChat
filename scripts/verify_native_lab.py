@@ -16,6 +16,7 @@ with ZipFile(sys.argv[1]) as z:
  assert a['TITLE_ID']==b'TPCBG0011' and a['CATEGORY']==b'gdc'
  assert b['TITLE_ID']==b'TPCBG0012' and b['CATEGORY']==b'gdd'
  assert a['ATTRIBUTE']==16814080 and b['ATTRIBUTE']==528384
+ assert a['APP_VER']==b['APP_VER']==b'01.69'
  for k in ('INSTALL_DIR_ADDCONT','INSTALL_DIR_SAVEDATA'):assert b[k]==b'TPCBG0011'
  assert not any(x.startswith('data/plugins/') for x in z.namelist())
  pcm=z.read("data/sounds/message.pcm")

@@ -8,7 +8,13 @@
 #include <psp2/io/fcntl.h>
 #include <psp2/io/stat.h>
 #include <psp2/kernel/threadmgr.h>
-#ifdef TPC_NATIVE_LAB
+#if defined(TPC_NATIVE_MIN_BUDGET_KIB)
+#if TPC_NATIVE_MIN_BUDGET_KIB == 4096
+#define BG4_DIR "ux0:data/TPC-Native-Lab6-4M"
+#else
+#define BG4_DIR "ux0:data/TPC-Native-Lab6-8M"
+#endif
+#elif defined(TPC_NATIVE_LAB)
 #define BG4_DIR "ux0:data/TPC-Native-Lab5"
 #else
 #define BG4_DIR "ux0:data/discord/background"
